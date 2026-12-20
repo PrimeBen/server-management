@@ -13,7 +13,10 @@ class UdpClient extends EventEmitter {
     this.password = password;
     this.connected = false;
     this.sock = dgram.createSocket('udp4');
-    this.sock.on('message', buf => this.onPacket(buf.toString('latin1').split('\n')));
+    // only the game server: any local program could write to this socket
+    this.sock.on('message', (buf, from) => {
+      if (from.address === '127.0.0.1' && from.port === this.port) this.onPacket(buf.toString('latin1').split('\n'));
+    });
     this.sock.on('error', () => {});
     this.timer = setInterval(() => this.tick(), 2000);
     this.lastKeepAlive = 0;
@@ -49,7 +52,7 @@ class LiveTiming extends UdpClient {
     super(port, password);
     this.reset();
   }
-  reset() { this.state = { event: null, session: null, weather: null, riders: {} }; this.seen = new Set(); }
+  reset() { this.state = { event: null, session: null, weather: null, riders: Object.create(null) }; this.seen = new Set(); } // riders: keys come from the network, no __proto__
   onConnected() { this.send('START', '0', '0'); }
   onPacket(lines) {
     const head = super.onPacket(lines);

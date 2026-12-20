@@ -120,3 +120,19 @@ test('live timing: a resent MSG with the same id is acknowledged but not counted
   assert.equal(sent, 2, 'both copies must be ACKed');
   assert.equal(laps, 1);
 });
+
+test('live timing: packets from anyone but the game server are ignored, rider "__proto__" pollutes nothing', async () => {
+  const srv = await fakeServer(54923, (lines, reply) => {
+    if (lines[0] === 'CONNECT') reply('OK');
+    if (lines[0] === 'START') reply('DATA', 'ENTRY', '__proto__', 'x', 'polluted', '', '');
+  });
+  const live = new LiveTiming(54923, 'pw');
+  await new Promise(r => live.on('update', r));
+  // another program on the machine (or a spoofed sender) writing to the panel's socket
+  const other = dgram.createSocket('udp4');
+  await new Promise(r => other.send(pkt('DATA', 'ENTRY', '5', 'Fake', 'Bike', ''), live.sock.address().port, '127.0.0.1', r));
+  await new Promise(r => setTimeout(r, 100));
+  live.close(); srv.close(); other.close();
+  assert.equal(({}).bike, undefined);
+  assert.equal(live.state.riders['5'], undefined);
+});
