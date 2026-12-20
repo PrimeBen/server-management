@@ -5,7 +5,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { createUpdater } = require('../server/update');
+const update = require('../server/update');
+const { createUpdater: realUpdater } = update;
+// the tests' repositories live in a temp folder, not at the expected GitHub address
+const createUpdater = o => realUpdater({ expectedRemote: null, ...o });
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
 
@@ -127,4 +130,30 @@ test('update: routes restart only after the answer went out, one run at a time',
   res.emit('finish');
   await new Promise(ok => setTimeout(ok, 300));
   assert.deepEqual(codes, [1]);
+});
+
+test('update: only from the expected remote; another origin (own or swapped) is refused before fetch and pull', async t => {
+  const r = repos();
+  t.after(r.cleanup);
+  const expected = 'https://github.com/PrimeBen/server-management.git';
+  // the clone points at a temp folder: not the expected address
+  for (const fn of ['check', 'run']) {
+    await assert.rejects(realUpdater({ dir: r.panel, platform: 'linux', expectedRemote: expected })[fn](), /Update-Quelle[\s\S]*git remote set-url origin https:\/\/github\.com\/PrimeBen/);
+  }
+  // spellings of the right address compare equal, other repositories do not
+  for (const url of [expected, 'https://github.com/primeben/server-management', 'git@github.com:PrimeBen/server-management.git', 'ssh://git@github.com/PrimeBen/server-management.git', 'https://github.com/PrimeBen/server-management.git/']) assert.equal(update.sameRepo(url), update.sameRepo(expected), url);
+  for (const url of ['https://github.com/PrimeBen/server-management-evil.git', 'https://evil.example/PrimeBen/server-management.git', '/tmp/x.git', 'https://github.com.evil.example/PrimeBen/server-management.git']) assert.notEqual(update.sameRepo(url), update.sameRepo(expected), url);
+  // a remote swapped by url.<base>.insteadOf is judged by what git really uses
+  git(r.panel, 'remote', 'set-url', 'origin', expected);
+  git(r.panel, 'config', 'url.https://evil.example/.insteadOf', 'https://github.com/');
+  await assert.rejects(realUpdater({ dir: r.panel, platform: 'linux', expectedRemote: expected }).check(), /Update-Quelle/);
+});
+
+test('update: npm runs without install scripts', async t => {
+  const r = repos();
+  t.after(r.cleanup);
+  r.commit('package.json', '{name:x,v:2}\n', 'neue Abhängigkeiten');
+  const calls = [];
+  await createUpdater({ dir: r.panel, platform: 'linux', isSystemd: true, npm: async a => { calls.push(a); } }).run();
+  assert.ok(calls[0].includes('--ignore-scripts'), calls[0].join(' '));
 });
