@@ -139,7 +139,14 @@ const sendAll = msg => {
     if (c.writableLength > 1 << 20) { clients.delete(c); c.destroy(); } else c.write(msg);
   }
 };
-const broadcast = (type, data) => { if (clients.size) sendAll(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); };
+// Events of the same 20 ms go out as one write per client (a busy console is up to thousands of lines a second).
+let pending = '', pendingTimer = null;
+const flushPending = () => { clearTimeout(pendingTimer); pendingTimer = null; const m = pending; pending = ''; if (m) sendAll(m); };
+const broadcast = (type, data) => {
+  if (!clients.size) return;
+  pending += `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  pendingTimer ??= setTimeout(flushPending, 20);
+};
 setInterval(() => sendAll(': ping\n\n'), 25000).unref();
 function closeStale() {
   for (const c of clients) if (!sessions.alive(c.token)) { clients.delete(c); c.end(); }
@@ -151,6 +158,7 @@ app.get('/api/events', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   // games: status of every game, so a reconnect also corrects Minecraft and Assetto Corsa
   const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, g.proc.status()]));
+  flushPending(); // lines still waiting are already in the log below: the new client must not get them twice
   res.write(`event: init\ndata: ${JSON.stringify({ log: mx.proc.log, status: mx.proc.status(), games, jobs: [...jobs.values()], live: mx.liveState() })}\n\n`);
   res.token = cookie(req);
   clients.add(res);

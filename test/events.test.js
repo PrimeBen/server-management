@@ -61,3 +61,44 @@ test('events: logging out the others ends their live connection; init carries ev
     assert.equal(JSON.parse((await req('GET', '/api/me', { cookie: mine })).data).authed, false);
   } finally { await stopPanel(); }
 });
+
+test('events: lines of a busy console are batched, but arrive in order and exactly once (also for a client joining midway)', async () => {
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-ev-'));
+  const port = PORT + 1;
+  const env = { ...process.env, MXB_DATA: DATA, PORT: String(port) };
+  execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });
+  const panel = spawn(process.execPath, ['-r', path.join(__dirname, '..', 'scripts', 'bench-hook.cjs'), INDEX], { env, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
+  await new Promise(r => panel.stdout.on('data', d => /läuft auf/.test(d) && r()));
+  const ask = (cmd, extra) => new Promise(r => { panel.once('message', r); panel.send({ cmd, id: 1, ...extra }); });
+  const streams = [];
+  try {
+    const cookie = await new Promise(r => {
+      const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/login', headers: { 'Content-Type': 'application/json' } }, res => { res.resume(); r(res.headers['set-cookie'][0].split(';')[0]); });
+      q.end(JSON.stringify({ password: 'geheim123' }));
+    });
+    const open = () => { const c = { text: '' }; streams.push(http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { Cookie: cookie } }, res => res.on('data', d => { c.text += d; })).on('error', () => {})); return c; };
+    const nums = text => {
+      const out = [];
+      for (const m of text.matchAll(/event: (init|log)\ndata: (.*)\n/g)) {
+        const d = JSON.parse(m[2]);
+        for (const l of m[1] === 'init' ? d.log : [d]) { const n = /^\[bench\] (\d+) /.exec(l)?.[1]; if (n) out.push(Number(n)); }
+      }
+      return out;
+    };
+    const a = open();
+    await new Promise(r => setTimeout(r, 100));
+    await ask('pump', { rate: 3000 });
+    await new Promise(r => setTimeout(r, 300));
+    const b = open(); // joins while lines are flowing
+    await new Promise(r => setTimeout(r, 300));
+    await ask('pump', { rate: 0 });
+    await new Promise(r => setTimeout(r, 200));
+    const ra = nums(a.text), rb = nums(b.text);
+    assert.ok(ra.length > 300, `got ${ra.length} lines`);
+    assert.deepEqual(ra, ra.map((_, i) => i + 1), 'client A: every line once, in order');
+    assert.equal(rb.at(-1), ra.at(-1), 'client B ends with the same line');
+    assert.deepEqual(rb, rb.map((_, i) => rb[0] + i), 'client B: no gap and no duplicate between init and the following events');
+    assert.ok(a.text.split('event: log').length - 1 === ra.length);
+    for (const q of streams) q.destroy();
+  } finally { panel.kill('SIGKILL'); }
+});

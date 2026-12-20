@@ -168,7 +168,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 .split > * { min-width: 0; }
 .console {
   background: #1d1f22; color: #d8dadd; border-radius: var(--r); padding: 16px;
-  height: 480px; overflow: auto; margin: 0 0 8px; font: 13px/1.5 var(--mono); white-space: pre-wrap; contain: content;
+  height: 480px; overflow: auto; margin: 0 0 8px; font: 13px/1.5 var(--mono); white-space: pre-wrap;
 }
 .console:empty::before { content: "Noch keine Ausgabe."; color: #8a8d92; }
 .cfg { display: grid; gap: 12px; }
