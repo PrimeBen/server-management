@@ -93,6 +93,7 @@ test('minecraft: saveSettings writes white-list explicitly and validates', () =>
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, 'enable-rcon=false\nmotd=x\n');
   mc.saveSettings({ motd: 'Hallo', 'online-mode': 'false', memoryMb: '2048' });
+  assert.ok(!fs.existsSync(path.join(dataDir, 'state.json')) || !('memoryMb' in JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))), 'no second RAM setting');
   const p = parseProps(fs.readFileSync(file, 'utf8'));
   assert.equal(p['enable-rcon'], 'false');
   assert.equal(p.motd, 'Hallo');
@@ -109,7 +110,13 @@ test('minecraft: saveSettings writes white-list explicitly and validates', () =>
   assert.equal(p2.pvp, 'false');
   assert.equal(p2['spawn-protection'], '0');
   assert.equal(p2.hardcore, 'true');
-  assert.throws(() => mc.saveSettings({ 'simulation-distance': '99' }), /simulation-distance/);
+  assert.throws(() => mc.saveSettings({ 'simulation-distance': '99' }), /^Error: Simulationsweite \(Chunks\): bitte eine Zahl von 2 bis 32$/);
+  // a value out of range set by hand in server.properties does not block saving the other fields
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8') + 'view-distance=64\n');
+  mc.saveSettings({ 'view-distance': '64', motd: 'Neu' });
+  assert.equal(parseProps(fs.readFileSync(file, 'utf8')).motd, 'Neu');
+  assert.equal(parseProps(fs.readFileSync(file, 'utf8'))['view-distance'], '64');
+  assert.throws(() => mc.saveSettings({ 'view-distance': '65' }), /Sichtweite/);
   assert.equal(fields.find(f => f.key === 'white-list').value, false);
 });
 
@@ -177,6 +184,12 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
     const searchUrl = new URL(calls.find(u => u.startsWith('/modrinth/search')), 'http://x');
     assert.deepEqual(JSON.parse(searchUrl.searchParams.get('facets')), [['project_type:mod'], ['categories:fabric'], ['versions:26.1']]);
 
+    // B24: names with characters safeFile() would replace are deleted by their exact name
+    fs.writeFileSync(path.join(sdir, 'mods', "odd [1]!&'.jar"), 'x');
+    mc.content.remove("odd [1]!&'.jar");
+    assert.ok(!fs.existsSync(path.join(sdir, 'mods', "odd [1]!&'.jar")));
+    assert.throws(() => mc.content.remove('gibtsnicht.jar'), /Mod nicht gefunden/);
+    assert.throws(() => mc.content.remove('../state.json'), /Mod nicht gefunden/);
     mc.content.remove('b-1.0.jar');
     assert.ok(!fs.existsSync(path.join(sdir, 'mods', 'b-1.0.jar')));
     assert.ok(!('B' in JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))));

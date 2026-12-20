@@ -195,7 +195,7 @@ function start() {
   if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt. Warte kurz.');
   if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
   ensureServerFiles();
-  const mem = resources.get('minecraft').ramMb || Number(state().memoryMb) || defaultMemory();
+  const mem = resources.get('minecraft').ramMb || defaultMemory();
   proc.push(`[Panel] Starte Minecraft ${state().mcVersion} mit ${mem} MB RAM. Beim ersten Start lädt Fabric den Server nach, das dauert etwas.`);
   proc.start(...resources.wrap('minecraft', javaBin(state().javaMajor), [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS, '-jar', JAR, 'nogui'], proc.push), { cwd: serverDir() });
 }
@@ -257,9 +257,12 @@ function settingsFields() {
 }
 
 function saveSettings(values = {}) {
+  const shown = Object.fromEntries(settingsFields().map(f => [f.key, f]));
   const num = (key, min, max) => {
     const n = Number(values[key]);
-    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${key}: bitte eine Zahl von ${min} bis ${max}`);
+    // an unchanged value (e.g. set by hand in server.properties) must not block saving the other fields
+    if (String(values[key]).trim() === String(shown[key]?.value ?? '')) return String(values[key]).trim();
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${shown[key]?.label || key}: bitte eine Zahl von ${min} bis ${max}`);
     return n;
   };
   const props = {};
@@ -281,7 +284,6 @@ function saveSettings(values = {}) {
   if ('spawn-protection' in values) props['spawn-protection'] = num('spawn-protection', 0, 1000);
   if ('simulation-distance' in values) props['simulation-distance'] = num('simulation-distance', 2, 32);
   const patch = {};
-  if ('memoryMb' in values) patch.memoryMb = num('memoryMb', 512, 65536);
   if ('mcVersion' in values) {
     const v = String(values.mcVersion).trim();
     if (v && !/^[\w.\-]+$/.test(v)) throw new Error('Ungültige Minecraft-Version');
@@ -404,7 +406,11 @@ function listMods() {
 }
 
 function removeMod(id) {
-  const name = safeFile(id);
+  // the exact name from the mods/ listing: safeFile() would turn "a [1].jar" into a file that doesn't exist
+  let present = [];
+  try { present = fs.readdirSync(modsDir()); } catch {}
+  const name = String(id);
+  if (name !== path.basename(name) || !name.endsWith('.jar') || !present.includes(name)) throw new Error('Mod nicht gefunden');
   fs.rmSync(path.join(modsDir(), name), { force: true });
   const tracked = readJson(modsFile(), {});
   for (const [k, t] of Object.entries(tracked)) if (t.file === name) delete tracked[k];
@@ -490,7 +496,7 @@ async function createBackupUnlocked(reason, keep) {
 }
 
 async function locked(fn) {
-  if (backupBusy) throw new Error('Es läuft schon ein Backup');
+  if (backupBusy) throw new Error('Backup oder Wiederherstellung läuft gerade. Warte kurz.');
   backupBusy = true;
   try { return await fn(); } finally { backupBusy = false; }
 }
