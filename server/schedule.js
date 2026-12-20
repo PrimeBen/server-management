@@ -19,8 +19,7 @@ function due(entries, now) {
   return null;
 }
 
-function tick() {
-  const now = new Date();
+function tick(now = new Date()) {
   const key = `${now.toDateString()} ${hhmm(now)}`; // local minute, matches how entries are compared
   if (key === lastFired) return;
   lastFired = key;
@@ -29,7 +28,8 @@ function tick() {
     const running = s.status().running;
     Promise.resolve().then(() => {
       if (action === 'start' && !running) { s.push('[Panel] Zeitplan: Server wird gestartet.'); return s.start(); }
-      if (action === 'stop' && running) { s.push('[Panel] Zeitplan: Server wird gestoppt.'); return s.stop(); }
+      // stop() also when down: a crash restart may be waiting and would bring it back after the stop time
+      if (action === 'stop') { if (running) s.push('[Panel] Zeitplan: Server wird gestoppt.'); return s.stop(); }
     }).catch(e => s.push(`[Panel] Zeitplan: ${e.message}`));
   }
 }
@@ -46,6 +46,6 @@ function validate(entries, games = ['mxbikes']) {
   });
 }
 
-const run = s => { servers = s; return setInterval(tick, 20000); };
+const run = s => { servers = s; return setInterval(() => tick(), 20000); };
 
-module.exports = { due, validate, run };
+module.exports = { due, validate, run, tick };

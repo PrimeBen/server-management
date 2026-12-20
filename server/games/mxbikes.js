@@ -190,8 +190,8 @@ function closeClients() {
 const liveState = () => (live ? { connected: live.connected, ...live.state } : null);
 
 function stop() {
+  stopRequested = true; // also when not running: a crash restart may be waiting (supervisor.js)
   if (!proc) return;
-  stopRequested = true;
   push('[Panel] Server wird gestoppt …');
   const p = proc;
   try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, 'SIGTERM'); } catch {}

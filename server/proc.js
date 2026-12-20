@@ -81,9 +81,9 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
 
   // stopCommand (e.g. "stop" for Minecraft) is written to stdin; after `grace` ms signals follow.
   function stop({ stopCommand, grace = 15000 } = {}) {
+    stopRequested = true; // also when not running: a crash restart may be waiting (supervisor.js)
     if (!proc) return;
     const p = proc;
-    stopRequested = true;
     push(`[Panel] ${name} wird gestoppt …`);
     const kill = sig => {
       try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, sig); } catch {}
