@@ -59,14 +59,25 @@ function getRotation(ini) {
   return out;
 }
 
+// Layout and paint of a track that stays in the rotation move with it to its new slot.
 function setRotation(ini, tracks) {
   if (tracks.length > MAX_TRACKS) throw new Error(`Maximal ${MAX_TRACKS} Strecken möglich`);
+  const keep = {};
+  const first = get(ini, 'event', 'track');
+  if (first) keep[first] = { layout: get(ini, 'event', 'track_layout'), paint: get(ini, 'event', 'track_paint') };
+  for (let i = 2; i <= MAX_TRACKS; i++) {
+    const t = get(ini, 'events', `track${i}`);
+    if (t && !keep[t]) keep[t] = { layout: get(ini, 'events', `track${i}_layout`), paint: get(ini, 'events', `track${i}_paint`) };
+  }
+  const old = t => (Object.hasOwn(keep, t) ? keep[t] : {});
   set(ini, 'event', 'track', tracks[0] ?? '');
-  set(ini, 'event', 'track_layout', '');
+  set(ini, 'event', 'track_layout', old(tracks[0]).layout ?? '');
+  if (old(tracks[0]).paint || get(ini, 'event', 'track_paint') !== undefined) set(ini, 'event', 'track_paint', old(tracks[0]).paint ?? '');
   remove(ini, 'events', /^track\d+(_layout|_paint)?$/i);
   tracks.slice(1).forEach((t, i) => {
     set(ini, 'events', `track${i + 2}`, t);
-    set(ini, 'events', `track${i + 2}_layout`, '');
+    set(ini, 'events', `track${i + 2}_layout`, old(t).layout ?? '');
+    if (old(t).paint) set(ini, 'events', `track${i + 2}_paint`, old(t).paint);
   });
   const ev = findSection(ini, 'events');
   if (ev && !ev.entries.length) ini.splice(ini.indexOf(ev), 1);

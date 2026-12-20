@@ -7,6 +7,7 @@ const store = require('./store');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
+const modsources = require('./modsources');
 const playit = require('./playit');
 const upnp = require('./upnp');
 const { download } = require('./download');
@@ -184,6 +185,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const allowed = (ini.get(cfg, 'event', 'allowed_bikes') || '').split('/').filter(Boolean);
     const src = readSources();
     const { tracks, bikes } = files.listInstalled(modsDir());
+    // The game's own tracks (no delete); a mod track with the same name wins.
+    const stockTracks = files.stockTracks(store.get().gameDir).filter(s => !tracks.some(t => t.name === s.name));
     // Update check against the cached mxb-mods list; refresh it in the background when stale.
     const posts = {};
     for (const kind of ['track', 'bike']) {
@@ -201,7 +204,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         post: post || null,
       });
     }
-    return { tracks, bikes, rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '' };
+    return {
+      tracks, bikes, stockTracks,
+      trackPacks: modsources.groupPacks(tracks, src), bikePacks: modsources.groupPacks(bikes, src),
+      rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '',
+    };
   }));
 
   app.post('/api/rotation', wrap(req => {
@@ -221,7 +228,31 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.delete('/api/mods/:kind', wrap(req => {
     files.removeMod(modsDir(), req.params.kind, req.query.category, req.query.file);
     if (req.params.kind === 'track') dropFromRotation(String(req.query.file || '').replace(/\.pkz$/i, ''));
+    forgetSources([String(req.query.file)]);
   }));
+
+  // A whole pack (all files from one download), key from /api/installed.
+  app.delete('/api/packs/:kind', wrap(req => {
+    const kind = req.params.kind === 'bike' ? 'bike' : 'track';
+    const key = String(req.query.key || '');
+    const src = readSources();
+    const installed = files.listInstalled(modsDir());
+    const pool = kind === 'track' ? installed.tracks : installed.bikes;
+    const gone = pool.filter(m => key && modsources.packKey(src[m.file]) === key);
+    if (!gone.length) throw new Error('Paket nicht gefunden. Lade die Seite neu.');
+    for (const m of gone) {
+      files.removeMod(modsDir(), kind, m.category, m.file);
+      if (kind === 'track') dropFromRotation(m.name);
+    }
+    forgetSources(gone.map(m => m.file));
+  }));
+
+  function forgetSources(list) {
+    const src = readSources();
+    if (!list.some(f => Object.hasOwn(src, f))) return;
+    for (const f of list) delete src[f];
+    fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+  }
 
   // A deleted or replaced track must not stay in the rotation (the server would fail to load it).
   function dropFromRotation(name, replacement) {
@@ -247,12 +278,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   });
   app.get('/api/mxb-details', wrap(req => mxb.details(String(req.query.url || ''))));
 
-  // After an update with a new file name: delete the old file of the same mod and keep its rotation slot.
-  function replaceOldVersions(src, postUrl, placed, kind) {
+  // After an update with a new file name: delete the old file of the same download and keep its rotation slot.
+  function replaceOldVersions(src, postUrl, url, offered, placed, kind) {
     const installed = files.listInstalled(modsDir());
     const pool = kind === 'track' ? installed.tracks : installed.bikes;
-    for (const [file, s] of Object.entries(src)) {
-      if (s.link !== postUrl || placed.includes(file)) continue;
+    for (const file of modsources.superseded(src, { postUrl, url, offered, placed })) {
       const old = pool.find(m => m.file === file);
       delete src[file];
       if (!old) continue;
@@ -271,14 +301,14 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     if (!link) throw new Error('Link gehört nicht zu dieser Mod-Seite');
     const id = crypto.randomUUID();
     job(id, { id, title: String(title || ''), state: 'lädt', progress: 0 });
-    installMod({ postUrl, link, kind, title, image, types }, patch => job(id, patch))
+    installMod({ postUrl, link, offered: links.map(l => l.url), kind, title, image, types }, patch => job(id, patch))
       .then(placed => job(id, { state: 'fertig', placed }))
       .catch(e => job(id, { state: 'fehler', error: e.message }));
     return { id };
   }));
 
   // Downloads one mod link, sorts it into mods/ and remembers where it came from. Returns the placed file names.
-  async function installMod({ postUrl, link, kind, title, image, types }, report = () => {}) {
+  async function installMod({ postUrl, link, offered, kind, title, image, types }, report = () => {}) {
     let file;
     try {
       let last = 0;
@@ -290,8 +320,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       report({ state: 'entpackt', progress: 1 });
       const placed = (await files.installFile(file, kind, mxb.trackCategory(types), modsDir(), store.paths.tmp)).map(p => path.basename(p));
       const src = readSources();
-      replaceOldVersions(src, postUrl, placed, kind);
-      for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, image: String(image || ''), installedAt: new Date().toISOString() };
+      replaceOldVersions(src, postUrl, link.url, offered, placed, kind);
+      for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, url: link.url, image: String(image || ''), installedAt: new Date().toISOString() };
       fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
       return placed;
     } finally {
@@ -310,7 +340,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       if (!link) continue;
       onNote(`lädt „${t.title}“ …`);
       try {
-        const placed = await installMod({ postUrl: t.link, link, kind: 'track', title: t.title, image: t.image, types: t.types });
+        const placed = await installMod({ postUrl: t.link, link, offered: links.map(l => l.url), kind: 'track', title: t.title, image: t.image, types: t.types });
         const pkz = placed.find(p => /\.pkz$/i.test(p)) || placed[0];
         if (pkz) return { title: t.title, name: pkz.replace(/\.pkz$/i, '') };
       } catch {} // dead link: try the next track

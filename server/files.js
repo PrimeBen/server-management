@@ -101,6 +101,22 @@ function listInstalled(modsDir) {
   return { tracks, bikes };
 }
 
+// Tracks that come with the game (PiBoSo's own) in <gameDir>/tracks: a .pkz or a folder is one track, its
+// name (without .pkz) is the track id for dedicated.ini. Category folders (motocross, ...) are looked into.
+function stockTracks(gameDir) {
+  const out = new Map();
+  const list = dir => { try { return entries(dir); } catch { return []; } };
+  const walk = (dir, depth) => {
+    for (const e of list(dir)) {
+      if (e.isDirectory() && depth < 2 && TRACK_CATEGORIES.includes(e.name.toLowerCase())) walk(path.join(dir, e.name), depth + 1);
+      else if (e.isDirectory() || /\.pkz$/i.test(e.name)) out.set(modName(e.name).toLowerCase(), { name: modName(e.name), file: e.name });
+    }
+  };
+  const top = gameDir ? list(gameDir).find(e => e.isDirectory() && e.name.toLowerCase() === 'tracks') : null;
+  if (top) walk(path.join(gameDir, top.name), 0);
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 // Only plain file names inside known folders may be deleted.
 function removeMod(modsDir, kind, category, file) {
   if (!file || file !== path.basename(file) || file.startsWith('.')) throw new Error('Ungültiger Name');
@@ -109,4 +125,4 @@ function removeMod(modsDir, kind, category, file) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
-module.exports = { TAR, extract, move, placeTree, installFile, listInstalled, removeMod, TRACK_CATEGORIES };
+module.exports = { TAR, extract, move, placeTree, installFile, listInstalled, stockTracks, removeMod, TRACK_CATEGORIES };
