@@ -1148,7 +1148,7 @@ function playitBlock(p, id, info) {
   if (p.preview) return '<p class="muted">playit.gg läuft nur auf dem Linux-Server, nicht in der Vorschau unter Windows.</p>';
   if (claimRunning(c)) {
     const live = c.state === 'verbindet'
-      ? (c.phase === 'Tunnel' ? 'Bestätigt. Tunnel wird angelegt …' : 'Bestätigt. playit-Agent wird eingerichtet …')
+      ? (c.phase === 'Tunnel' ? (p.agentWaiting ? 'Bestätigt. Warte, bis der playit-Agent online ist …' : 'Bestätigt. Tunnel wird angelegt …') : 'Bestätigt. playit-Agent wird eingerichtet …')
       : CLAIM_PHASE[c.phase] || 'Wartet auf playit.gg …';
     return `<div class="claim">
       <ol class="claim-steps">
@@ -1177,6 +1177,8 @@ function playitBlock(p, id, info) {
   return `<p class="playit-status"><i class="dot${p.agent?.running && !p.revoked ? ' on' : ''}"></i>Verbunden mit playit.gg · ${agent} · ${p.tunnels} Tunnel</p>
     ${p.revoked ? '<p class="err">Der playit-Schlüssel gilt nicht mehr, z. B. weil der Agent im playit-Konto gelöscht wurde.</p><div class="row"><button class="btn primary" data-relink="' + id + '">Trennen und neu verbinden</button></div>' : ''}
     ${p.agentError ? `<p class="err">${esc(p.agentError)}</p>` : ''}
+    ${p.agentLog?.length ? `<details><summary>Log des playit-Agenten</summary><pre class="console">${esc(p.agentLog.join('\n'))}</pre></details>` : ''}
+    ${p.agentWaiting ? '<p class="muted">Warte, bis der playit-Agent online ist …</p>' : ''}
     ${!p.revoked && !p.agent?.running && !p.agentStarting ? '<div class="row"><button class="btn" data-agent>playit-Agent starten</button></div>' : ''}
     ${mine ? `<p class="err">${esc(mine)}</p>` : ''}
     ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Der Port hat sich geändert. Starte den Server neu.</p>' : ''}
@@ -1253,9 +1255,9 @@ document.addEventListener('click', async e => {
     if (b.hasAttribute('data-unlink') || b.dataset.relink) {
       if (b.hasAttribute('data-unlink') && !confirm('playit.gg trennen? Die Tunnel, die das Panel angelegt hat, verschwinden dann aus deinem playit-Konto.')) return;
       setState(st, 'playit wird getrennt …');
-      await post('/api/playit/reset');
+      const r = await post('/api/playit/reset');
       if (b.dataset.relink) await post('/api/playit/claim', { game: b.dataset.relink });
-      setState(st, '');
+      setState(st, r.warning || '', r.warning ? 'bad' : '');
       await renderReach(true);
       return;
     }

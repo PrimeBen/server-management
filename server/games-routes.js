@@ -168,7 +168,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.post('/api/playit/agent', wrap(() => playit.startAgent()));
   app.post('/api/playit/reset', wrap(async () => {
     for (const g of Object.values(GAMES)) if (playit.gameInfo(g.id).on) g.usePlayit(false);
-    await playit.reset();
+    return playit.reset(); // { warning } when tunnels may be left in the playit account
   }));
 
   // mode: 'playit' or 'router'. For playit the game moves to the public port playit hands out.

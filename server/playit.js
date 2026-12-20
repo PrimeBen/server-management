@@ -9,9 +9,11 @@ const EventEmitter = require('events');
 const store = require('./store');
 const { createProc } = require('./proc');
 
+// playitd builds per CPU (release asset names); other CPUs have none.
+const ARCH = { x64: 'amd64', arm64: 'aarch64', arm: 'armv7', ia32: 'i686' };
 const cfg = {
   api: 'https://api.playit.gg',
-  binUrl: 'https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-linux-amd64',
+  binUrl: ARCH[process.arch] && `https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-linux-${ARCH[process.arch]}`,
 };
 const dir = () => path.join(store.paths.data, 'playit');
 const secretFile = () => path.join(dir(), 'playit.toml');
@@ -53,6 +55,8 @@ const MESSAGES = {
   CodeExpired: 'Der Link ist abgelaufen. Erzeuge einen neuen.',
   InvalidCode: 'Der Link ist ungültig. Erzeuge einen neuen.',
   UserRejected: 'Auf playit.gg abgelehnt. Erzeuge einen neuen Link, wenn du es noch einmal versuchen willst.',
+  // playit's answer to /tunnels/create while the freshly started agent has not registered yet
+  AgentVersionTooOld: 'Der playit-Agent ist noch nicht mit playit.gg verbunden. Warte kurz und klick dann noch einmal auf „Über playit.gg“.',
 };
 const REVOKED = new Set(['InvalidAgentKey', 'NoLongerValid', 'AccountDoesNotExist']);
 let revoked = false; // the stored secret was refused: the UI offers "trennen und neu verbinden"
@@ -191,28 +195,54 @@ const claimView = () => claim && {
 
 // Unlink: delete the tunnels the panel made (best effort, otherwise they linger in the account and count
 // against the free plan's limit), stop the agent, forget the key.
+// Returns { warning } when tunnels may be left in the account, so the user can remove them there.
 async function reset() {
   claim = null;
   fs.rmSync(claimFile(), { force: true });
+  let warning = '';
   if (secret() && !revoked) {
     try {
       const run = await api('/v1/agents/rundata');
+      let left = 0;
       for (const t of [...run.tunnels, ...run.pending]) {
-        if (String(t.name).startsWith('panel-') && t.id) await api('/tunnels/delete', { tunnel_id: t.id }).catch(() => {});
+        if (String(t.name).startsWith('panel-') && t.id) await api('/tunnels/delete', { tunnel_id: t.id }).catch(() => { left++; });
       }
-    } catch {}
+      if (left) warning = `${left} Tunnel ${left === 1 ? 'konnte' : 'konnten'} nicht gelöscht werden. Entferne sie bitte im playit-Konto auf playit.gg.`;
+    } catch (e) {
+      warning = `Die Tunnel konnten nicht abgefragt werden (${e.message}) Sieh im playit-Konto auf playit.gg nach und entferne übrige Tunnel dort.`;
+    }
   }
   agent.stop();
   fs.rmSync(secretFile(), { force: true });
   saveState({ games: {} });
   revoked = false;
   agentError = '';
+  crashes = [];
   changed();
+  return { warning };
 }
 
 // ---------- The agent process ----------
 let agentJob = null;
 let agentError = '';
+const logFile = () => path.join(dir(), 'playit.log');
+
+// Last lines of what the agent said: its own log file (-l) and its output, for the error in the UI.
+function agentLog(n = 8) {
+  let file = [];
+  try {
+    const fd = fs.openSync(logFile(), 'r');
+    try {
+      const size = fs.fstatSync(fd).size, len = Math.min(size, 16384), buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      file = buf.toString('utf8').split(/\r?\n/).filter(l => l.trim());
+    } finally { fs.closeSync(fd); }
+  } catch {}
+  return [...file.slice(-n), ...agent.log.filter(l => !l.startsWith('[Panel]')).slice(-n)].slice(-n);
+}
+// "[Panel] playit beendet (Code 1)." or "[Panel] Fehler beim Start: …", pushed by proc.js
+const lastExit = () => [...agent.log].reverse().find(l => /^\[Panel\] (playit beendet|Fehler beim Start)/.test(l))?.slice(8) || 'playit beendet';
+const exitMessage = () => `Der playit-Agent ist ausgegangen (${lastExit().replace(/\.$/, '')}). Die letzten Zeilen aus seinem Log stehen unten.`;
 
 // Single flight: claim end, route start and a manual retry may all ask at once.
 function startAgent() {
@@ -223,18 +253,45 @@ function startAgent() {
 }
 
 async function runAgent() {
-  if (process.platform === 'win32') return; // preview on Windows: never run a tunnel from the user's PC
+  if (process.platform === 'win32' && !cfg.command) return; // preview on Windows: never run a tunnel from the user's PC
   if (agent.status().running || !secret()) return;
-  if (!fs.existsSync(binFile())) {
+  const [cmd, pre] = cfg.command || [binFile(), []]; // cfg.command: tests run a stand-in
+  if (!cfg.command && !fs.existsSync(binFile())) {
     agent.push('[Panel] playit-Agent wird heruntergeladen …');
     await download();
     if (!secret()) return; // unlinked (reset) during the download: an agent without key would ask for its own claim
   }
-  agent.start(binFile(), ['--secret-path', secretFile(), '--socket-path', path.join(dir(), 'playitd.sock'), '-l', path.join(dir(), 'playit.log')], { cwd: dir() });
+  agent.start(cmd, [...pre, '--secret-path', secretFile(), '--socket-path', path.join(dir(), 'playitd.sock'), '-l', logFile()], { cwd: dir() });
+  // A wrong binary or key ends it within a moment; report that here instead of "läuft".
+  const ended = new Promise(r => {
+    const on = s => { if (!s.running) { agent.events.off('status', on); r(true); } };
+    agent.events.on('status', on);
+    setTimeout(() => { agent.events.off('status', on); r(false); }, cfg.startCheckMs ?? 3000).unref?.();
+  });
+  if (await ended) throw new Error(exitMessage());
 }
+
+// A crash after a good start: restart after a pause, at most 3 times in 10 minutes.
+let crashes = [];
+agent.events.on('status', s => {
+  if (s.running || agentJob || agent.wasStopped() || !secret() || revoked) return; // startup failures: runAgent reports them
+  crashes = crashes.filter(t => Date.now() - t < 10 * 60e3);
+  if (crashes.length >= 3) {
+    agentError = `${exitMessage()} Er ist 3-mal in 10 Minuten abgestürzt, das Panel startet ihn nicht mehr von selbst. Prüf das Log und klick dann auf „playit-Agent starten“.`;
+    return changed();
+  }
+  crashes.push(Date.now());
+  agentError = `${exitMessage()} Neuer Start in ${Math.round((cfg.restartMs ?? 10000) / 1000)} Sekunden …`;
+  changed();
+  setTimeout(() => {
+    if (agent.status().running || agent.wasStopped() || !secret()) return;
+    startAgent().catch(() => {});
+  }, cfg.restartMs ?? 10000).unref?.();
+});
 
 // Three tries, then a German error the UI shows with a retry button.
 async function download() {
+  if (!cfg.binUrl) throw new Error(`playit.gg bietet für diesen Prozessor (${process.arch}) kein Programm an. Gib den Port stattdessen im Router frei.`);
   let last;
   for (let i = 0; i < 3; i++) {
     if (i) await sleep(pollMs() * 2 ** i);
@@ -260,6 +317,25 @@ const tunnelName = (game, key) => `panel-${game}-${key}`;
 const portOf = addr => Number(String(addr).match(/:(\d+)$/)?.[1]) || null;
 const ensuring = {}; // per game: a double click must not create the tunnels twice
 
+// Right after linking, playitd needs a while to register with playit.gg. Until then /tunnels/create
+// answers AgentVersionTooOld (the website says "Agent is offline"). Wait for it, up to ~2 minutes.
+let agentWaiting = 0; // calls waiting right now (two games may wait at once)
+async function untilAgentOnline(fn) {
+  const until = Date.now() + (cfg.agentWaitMs ?? 120000);
+  let waits = false;
+  try {
+    for (;;) {
+      try { return await fn(); } catch (e) {
+        if (e.reason !== 'AgentVersionTooOld' || Date.now() >= until || !secret()) throw e;
+        if (!waits) { waits = true; agentWaiting++; changed(); }
+        await sleep(cfg.agentPollMs ?? 5000);
+      }
+    }
+  } finally {
+    if (waits) { agentWaiting--; changed(); }
+  }
+}
+
 // specs: [{ key, portType: 'udp'|'tcp'|'both', tunnelType: null|'minecraft-java', localPort: null|number }]
 // Returns { key: { address, port } }. Reuses tunnels the panel created earlier (matched by name).
 function ensureTunnels(game, specs) {
@@ -274,7 +350,7 @@ async function createTunnels(game, specs) {
   for (const s of specs) {
     const name = tunnelName(game, s.key);
     if ([...run.tunnels, ...run.pending].some(t => t.name === name)) continue;
-    await api('/tunnels/create', {
+    await untilAgentOnline(() => api('/tunnels/create', {
       name,
       tunnel_type: s.tunnelType || null,
       port_type: s.portType,
@@ -284,7 +360,7 @@ async function createTunnels(game, specs) {
       alloc: null,
       firewall_id: null,
       proxy_protocol: null,
-    });
+    }));
   }
   // New tunnels get their address after a few seconds.
   const out = {};
@@ -326,6 +402,8 @@ function status() {
     agent: agent.status(),
     agentStarting: !!agentJob,
     agentError,
+    agentLog: agentError ? agentLog() : [],
+    agentWaiting: agentWaiting > 0,
     preview: process.platform === 'win32',
     games,
     tunnels: Object.values(games).filter(g => g.on).reduce((n, g) => n + Object.keys(g.ports || {}).length, 0),
