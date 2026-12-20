@@ -181,20 +181,24 @@ app.post('/api/settings/password', wrap(async req => {
 app.post('/api/settings/logout-others', wrap(req => sessions.keepOnly(cookie(req))));
 
 // Game servers run detached; without this a panel restart (systemctl restart) would leave them running orphaned.
+// The update exits with code 1 so systemd (Restart=on-failure) starts the new version.
 let quitting = false;
-for (const sig of ['SIGTERM', 'SIGINT']) {
-  process.on(sig, () => {
-    if (quitting) return;
-    quitting = true;
-    for (const g of Object.values(GAMES)) g.stop();
-    require('./playit').agent.stop();
-    setTimeout(() => process.exit(0), 8000).unref();
-    const check = setInterval(() => {
-      if (Object.values(GAMES).every(g => !g.proc.status().running)) process.exit(0);
-    }, 300);
-    check.unref();
-  });
+function shutdown(code = 0) {
+  if (quitting) return;
+  quitting = true;
+  for (const g of Object.values(GAMES)) g.stop();
+  require('./playit').agent.stop();
+  setTimeout(() => process.exit(code), 8000).unref();
+  const check = setInterval(() => {
+    if (Object.values(GAMES).every(g => !g.proc.status().running)) process.exit(code);
+  }, 300);
+  check.unref();
 }
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => shutdown(0));
+
+// ---------- Panel update from GitHub (gear) ----------
+const update = require('./update');
+update.routes(app, wrap, update.createUpdater(), shutdown);
 
 const port = Number(process.env.PORT) || store.get().panelPort;
 const server = app.listen(port, () => console.log(`Server Management läuft auf http://localhost:${port}`));

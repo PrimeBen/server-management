@@ -1,0 +1,106 @@
+// Updates the panel from GitHub: the panel folder is a git checkout of REPO (branch main).
+// check() fetches and lists the new commits; run() pulls, installs dependencies if they changed and
+// lets systemd (Restart=on-failure) start the new version by exiting with a non-zero code.
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+
+const REPO = 'https://github.com/PrimeBen/server-management.git';
+const CONVERT = ['git init -b main', `git remote add origin ${REPO}`, 'git fetch origin', 'git reset --hard origin/main', 'git branch -u origin/main'];
+const NO_GIT = 'git ist auf dem Server nicht installiert. Installiere es mit: sudo apt install git';
+const notCheckout = dir => `Dieses Panel wurde nicht per git installiert, deshalb kann es sich nicht selbst aktualisieren. Führe einmal im Panel-Ordner (${dir}) diese Befehle aus, Einstellungen und Spiele in data/ bleiben erhalten:\n${CONVERT.join('\n')}`;
+
+function exec(file, args, opts) {
+  return new Promise((resolve, reject) => execFile(file, args, { windowsHide: true, maxBuffer: 4 << 20, ...opts }, (err, stdout, stderr) => {
+    if (err) { err.stderr = String(stderr || ''); return reject(err); }
+    resolve(String(stdout).trim());
+  }));
+}
+// First meaningful line of git's error output, for messages
+const detail = e => (e.stderr || e.message || '').split('\n').map(s => s.trim()).find(Boolean) || '';
+
+function createUpdater({
+  dir = path.join(__dirname, '..'),
+  platform = process.platform,
+  isSystemd = !!process.env.INVOCATION_ID, // systemd sets this for every service it starts
+  gitBin = 'git',
+  npm = args => exec(fs.existsSync(path.join(path.dirname(process.execPath), 'npm')) ? path.join(path.dirname(process.execPath), 'npm') : 'npm', args, { cwd: dir, timeout: 5 * 60e3 }),
+} = {}) {
+  let busy = false;
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  const git = (args, timeout = 15e3) => exec(gitBin, args, { cwd: dir, timeout, env }).catch(e => {
+    if (e.code === 'ENOENT') throw new Error(NO_GIT);
+    throw e;
+  });
+
+  // The folder itself must be the top of a checkout, not a ZIP install unpacked inside some other repository.
+  async function ensureCheckout() {
+    let top;
+    try { top = await git(['rev-parse', '--show-toplevel']); }
+    catch (e) { if (e.message === NO_GIT) throw e; throw new Error(notCheckout(dir)); }
+    const same = (a, b) => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+    if (!same(fs.realpathSync(top), fs.realpathSync(dir))) throw new Error(notCheckout(dir));
+    try { await git(['remote', 'get-url', 'origin']); } catch { throw new Error(notCheckout(dir)); }
+  }
+  async function fetchOrigin() {
+    try { await git(['fetch', 'origin'], 30e3); }
+    catch (e) {
+      const why = e.killed ? 'keine Antwort nach 30 Sekunden' : detail(e);
+      throw new Error(`GitHub ist nicht erreichbar. Prüfe die Internetverbindung des Servers und versuch es nochmal. (${why})`);
+    }
+    try { await git(['rev-parse', '--verify', 'origin/main']); } catch { throw new Error(notCheckout(dir)); }
+  }
+  async function dirtyFiles() {
+    const out = await git(['diff', '--name-only', 'HEAD']); // tracked files changed, staged or not
+    return out ? out.split('\n') : [];
+  }
+  const locked = fn => async () => {
+    if (busy) throw new Error('Ein Update läuft gerade. Warte kurz.');
+    busy = true;
+    try { return await fn(); } finally { busy = false; }
+  };
+
+  const check = locked(async () => {
+    await ensureCheckout();
+    await fetchOrigin();
+    const [commit, date] = (await git(['log', '-1', '--format=%h%x09%cI', 'HEAD'])).split('\t');
+    const behind = Number(await git(['rev-list', '--count', 'HEAD..origin/main']));
+    const subjects = behind ? (await git(['log', '--format=%s', '-n', '20', 'HEAD..origin/main'])).split('\n') : [];
+    return { commit, date, behind, subjects, dirty: await dirtyFiles(), canRun: platform !== 'win32', systemd: isSystemd };
+  });
+
+  const run = locked(async () => {
+    if (platform === 'win32') throw new Error('Unter Windows aktualisiert sich das Panel nicht selbst. Das geht nur auf dem Linux-Server.');
+    await ensureCheckout();
+    const dirty = await dirtyFiles();
+    if (dirty.length) throw new Error(`Im Panel-Ordner gibt es lokale Änderungen an: ${dirty.join(', ')}. Sichere sie oder verwirf sie mit "git checkout -- <datei>" und versuch es dann nochmal.`);
+    await fetchOrigin();
+    const old = await git(['rev-parse', 'HEAD']);
+    if (Number(await git(['rev-list', '--count', 'HEAD..origin/main'])) === 0) return { updated: false, message: 'Das Panel ist schon auf dem neuesten Stand.' };
+    try { await git(['pull', '--ff-only', 'origin', 'main'], 60e3); }
+    catch (e) { throw new Error(`git pull hat nicht geklappt: ${detail(e)}. Im Panel-Ordner gibt es vermutlich eigene Commits. Prüfe mit "git status".`); }
+    const changed = await git(['diff', '--name-only', old, 'HEAD', '--', 'package.json', 'package-lock.json']);
+    if (changed) {
+      // --no-save: npm must not rewrite package-lock.json, otherwise the next update sees a local change
+      try { await npm(['install', '--omit=dev', '--no-save', '--no-fund', '--no-audit']); }
+      catch (e) { throw new Error(`Der neue Stand ist geladen, aber npm install hat nicht geklappt: ${detail(e)}. Führe im Panel-Ordner "npm install --omit=dev" aus und starte das Panel neu.`); }
+    }
+    const commit = await git(['log', '-1', '--format=%h', 'HEAD']);
+    if (!isSystemd) return { updated: true, restarting: false, commit, message: `Aktualisiert auf ${commit}. Das Panel läuft nicht als Dienst, starte es jetzt selbst neu, damit der neue Stand gilt.` };
+    return { updated: true, restarting: true, commit, message: `Aktualisiert auf ${commit}. Spielserver werden gestoppt, das Panel startet neu.` };
+  });
+
+  return { check, run, get busy() { return busy; } };
+}
+
+// Routes; register after the auth middleware. The restart happens after the answer has gone out.
+function routes(app, wrap, updater, shutdown) {
+  app.get('/api/update/check', wrap(() => updater.check()));
+  app.post('/api/update/run', wrap(async (req, res) => {
+    const r = await updater.run();
+    if (r.restarting) res.on('finish', () => setTimeout(() => shutdown(1), 200));
+    return r;
+  }));
+}
+
+module.exports = { createUpdater, routes, CONVERT };
