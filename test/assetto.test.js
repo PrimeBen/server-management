@@ -12,6 +12,8 @@ const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 const { TAR } = require('../server/files');
 const ac = require('../server/games/assetto');
+// settingsFields() refreshes the release list in the background: never let that reach GitHub.
+ac._test.urls.list = 'http://127.0.0.1:1/releases';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
 const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
@@ -325,7 +327,7 @@ test('setLineup: patches an existing config, keeps other lines, writes entry lis
 
 test('setLineup: creates a default config with the panel ports and playit lobby flag', () => {
   fs.rmSync(path.join(ac._test.dir(), 'cfg'), { recursive: true, force: true });
-  assert.deepEqual(ac.settingsFields(), []);
+  assert.deepEqual(ac.settingsFields().map(f => f.key), ['version'], 'version is choosable before any config exists');
   ac.setLineup({ track: 'magione', cars: { ks_mazda_mx5_cup: 2 } });
   const text = fs.readFileSync(cfgFile(), 'latin1');
   assert.doesNotMatch(text, /[^\r]\n/, 'CRLF only');
@@ -395,4 +397,96 @@ test('extra settings: assists, damage, weather; a pack weather stays selectable'
   assert.strictEqual(w.value, 'sol_01_clear');
   assert.strictEqual(w.options[0][0], 'sol_01_clear');
   ac.saveSettings({ weather: 'sol_01_clear' });
+});
+
+// Fake GitHub for the version choice: release list, latest, tags and per-tag tarballs (AssettoServer contains the tag).
+function fakeGithub(list, latest = 'v0.0.55') {
+  const seen = [];
+  const tarballs = {};
+  const tarball = tag => {
+    if (tarballs[tag]) return tarballs[tag];
+    const src = tmp();
+    fs.writeFileSync(path.join(src, 'AssettoServer'), tag);
+    const file = path.join(src, 'a.tar.gz');
+    execFileSync(TAR, ['-czf', file, '-C', src, 'AssettoServer']);
+    return (tarballs[tag] = fs.readFileSync(file));
+  };
+  const server = http.createServer((req, res) => {
+    seen.push(req.url);
+    const port = server.address().port;
+    const rel = tag => ({ tag_name: tag, assets: [{ name: 'assetto-server-linux-x64.tar.gz', browser_download_url: `http://127.0.0.1:${port}/dl/${tag}` }] });
+    if (req.url === '/releases') return res.end(JSON.stringify(list));
+    if (req.url === '/latest') return res.end(JSON.stringify(rel(latest)));
+    if (req.url.startsWith('/tags/')) return res.end(JSON.stringify(rel(req.url.slice(6))));
+    if (req.url.startsWith('/dl/')) return res.end(tarball(req.url.slice(4)));
+    res.statusCode = 404;
+    res.end();
+  });
+  return { server, seen };
+}
+const linux = [{ name: 'assetto-server-linux-x64.tar.gz' }];
+const RELEASES = [
+  { tag_name: 'v0.0.56-pre2', prerelease: true, assets: linux },
+  { tag_name: 'v0.0.57', draft: true, assets: linux },
+  { tag_name: 'v0.0.56', assets: [{ name: 'assetto-server-win-x64.zip' }] },
+  { tag_name: 'v0.0.55', assets: linux },
+  { tag_name: 'v0.0.55-pre9', prerelease: true, assets: linux },
+  { tag_name: 'v0.0.54', assets: linux },
+];
+
+test('version list: stable linux releases, newest prerelease only, cache and offline fallback', async () => {
+  const cache = path.join(ac._test.dir(), '..', 'releases.json');
+  const { server } = fakeGithub(RELEASES);
+  const port = await listen(server);
+  ac._test.urls.list = `http://127.0.0.1:${port}/releases`;
+  try {
+    await ac._test.refreshReleases();
+  } finally {
+    ac._test.urls.list = 'http://127.0.0.1:1/releases';
+    server.close();
+  }
+  const opts = ac._test.versionOptions();
+  assert.deepEqual(opts, [
+    ['latest', 'Immer die neueste stabile (empfohlen, zurzeit v0.0.55)'],
+    ['v0.0.55', 'v0.0.55 (neueste)'],
+    ['v0.0.54', 'v0.0.54 (stable, getestet)'],
+    ['v0.0.56-pre2', 'v0.0.56-pre2 (Vorabversion, ungetestet)'],
+  ]);
+  // offline with a stale cache: the background refresh fails quietly, the cached list stays
+  fs.writeFileSync(cache, JSON.stringify({ ...JSON.parse(fs.readFileSync(cache, 'utf8')), at: 0 }));
+  await assert.rejects(ac._test.refreshReleases());
+  assert.deepEqual(ac._test.versionOptions(), opts);
+  // offline without any cache: the two fixed choices
+  fs.rmSync(cache);
+  assert.deepEqual(ac._test.versionOptions(), [['latest', 'Immer die neueste stabile (empfohlen)'], ['v0.0.54', 'v0.0.54 (stable, getestet)']]);
+});
+
+test('version choice: invalid tags rejected, a fixed tag downloads that release, latest switches back', async () => {
+  for (const v of ['../x', 'v9.9.10', 'v0.0.54/../../x', '']) assert.throws(() => ac.saveSettings({ version: v }), /Unbekannte AssettoServer-Version/, v);
+  ac.saveSettings({ version: 'v0.0.54' });
+  assert.equal(ac.checks().wanted, 'v0.0.54');
+  assert.equal(ac.settingsFields()[0].value, 'v0.0.54');
+  assert.match(ac.settingsFields()[0].hint, /Installiert: v9\.9\.9\. Zum Wechseln/);
+  const { server, seen } = fakeGithub(RELEASES);
+  const port = await listen(server);
+  const old = { ...ac._test.urls };
+  Object.assign(ac._test.urls, { release: `http://127.0.0.1:${port}/latest`, tag: `http://127.0.0.1:${port}/tags/` });
+  const bin = () => fs.readFileSync(path.join(ac._test.dir(), 'AssettoServer'), 'utf8');
+  try {
+    assert.equal(await ac.install(), 'v0.0.54');
+    assert.equal(bin(), 'v0.0.54');
+    assert.deepEqual(seen, ['/tags/v0.0.54', '/dl/v0.0.54']);
+    assert.ok(fs.existsSync(cfgFile()), 'config kept when switching versions');
+    assert.doesNotMatch(ac.settingsFields()[0].hint, /Zum Wechseln/);
+    ac.saveSettings({ version: 'latest' });
+    assert.equal(await ac.install(), 'v0.0.55');
+    assert.equal(bin(), 'v0.0.55');
+    assert.equal(ac.checks().version, 'v0.0.55');
+    seen.length = 0;
+    assert.equal(await ac.install(), 'v0.0.55');
+    assert.deepEqual(seen, ['/latest'], 'same version: no download');
+  } finally {
+    Object.assign(ac._test.urls, old);
+    server.close();
+  }
 });

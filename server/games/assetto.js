@@ -15,8 +15,11 @@ const resources = require('../resources');
 const UA = 'mxb-panel/2.0';
 const urls = {
   release: 'https://api.github.com/repos/compujuckel/AssettoServer/releases/latest',
+  tag: 'https://api.github.com/repos/compujuckel/AssettoServer/releases/tags/',
+  list: 'https://api.github.com/repos/compujuckel/AssettoServer/releases?per_page=100',
   asset: 'assetto-server-linux-x64.tar.gz',
 };
+const GH = { 'User-Agent': UA, Accept: 'application/vnd.github+json' };
 
 const base = () => path.join(store.paths.data, 'games', 'assetto');
 const dir = () => path.join(base(), 'server');
@@ -33,6 +36,51 @@ function saveState(patch) {
   const file = path.join(base(), 'assetto.json');
   fs.writeFileSync(file + '.tmp', JSON.stringify({ ...state(), ...patch }, null, 2));
   fs.renameSync(file + '.tmp', file);
+}
+
+// Version choice: 'latest' (GitHub's latest stable) or a fixed tag. The panel was tested with v0.0.54.
+const TESTED = 'v0.0.54';
+const TAG_RE = /^v\d+\.\d+\.\d+(-[\w.]+)?$/;
+const RELEASES_TTL = 6 * 3600e3;
+const releasesFile = () => path.join(base(), 'releases.json');
+const cachedReleases = () => { try { return JSON.parse(fs.readFileSync(releasesFile(), 'utf8')); } catch { return null; } };
+let nextTry = 0;
+
+// GitHub release list (first page, newest first) -> [{ tag, pre }] with the Linux download only.
+async function refreshReleases() {
+  nextTry = Date.now() + 10 * 60e3; // offline: don't ask again on every settings load
+  const res = await fetch(urls.list, { headers: GH, signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`GitHub nicht erreichbar (${res.status})`);
+  const list = (await res.json())
+    .filter(r => !r.draft && TAG_RE.test(r.tag_name || '') && (r.assets || []).some(a => a.name === urls.asset))
+    .map(r => ({ tag: r.tag_name, pre: !!r.prerelease }));
+  fs.mkdirSync(base(), { recursive: true });
+  fs.writeFileSync(releasesFile(), JSON.stringify({ at: Date.now(), list }));
+  return list;
+}
+
+// Options for the select. Stable releases, plus the newest prerelease if it is newer than the newest stable.
+function versionOptions() {
+  const cache = cachedReleases();
+  if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {});
+  const list = cache?.list || [];
+  const stable = list.filter(r => !r.pre);
+  const newest = stable[0]?.tag;
+  const label = tag => {
+    const notes = [tag === newest && 'neueste', tag === TESTED && 'stable, getestet'].filter(Boolean);
+    return notes.length ? `${tag} (${notes.join(', ')})` : tag;
+  };
+  const opts = [['latest', `Immer die neueste stabile (empfohlen${newest ? `, zurzeit ${newest}` : ''})`], ...stable.map(r => [r.tag, label(r.tag)])];
+  const pre = list.findIndex(r => r.pre);
+  if (pre >= 0 && (pre < list.findIndex(r => !r.pre) || !stable.length)) opts.push([list[pre].tag, `${list[pre].tag} (Vorabversion, ungetestet)`]);
+  for (const tag of [TESTED, state().wantVersion]) if (tag && !opts.some(([v]) => v === tag)) opts.push([tag, label(tag)]);
+  return opts;
+}
+
+function saveVersion(v) {
+  v = String(v).trim();
+  if (v !== 'latest' && (!TAG_RE.test(v) || !versionOptions().some(([o]) => o === v))) throw new Error('Unbekannte AssettoServer-Version');
+  saveState({ wantVersion: v === 'latest' ? '' : v });
 }
 
 // server_cfg.ini is written by CM as ANSI: read/write latin1 and only touch the keys we change.
@@ -68,14 +116,17 @@ function checks() {
   return {
     installed,
     version: installed ? state().version || '' : '',
+    wanted: state().wantVersion || 'latest',
     missing: process.platform === 'linux' ? [] : ['Linux (Assetto Corsa läuft im Panel nur auf dem Linux-Server)'],
   };
 }
 
 async function install(onProgress = () => {}, onStep = () => {}) {
-  onStep('Suche neueste AssettoServer-Version …');
-  const res = await fetch(urls.release, { headers: { 'User-Agent': UA, Accept: 'application/vnd.github+json' } });
-  if (!res.ok) throw new Error(`GitHub nicht erreichbar (${res.status})`);
+  const want = state().wantVersion;
+  if (want && !TAG_RE.test(want)) throw new Error('Unbekannte AssettoServer-Version');
+  onStep(want ? `Suche AssettoServer ${want} …` : 'Suche neueste AssettoServer-Version …');
+  const res = await fetch(want ? urls.tag + want : urls.release, { headers: GH });
+  if (!res.ok) throw new Error(res.status === 404 ? `AssettoServer ${want} gibt es auf GitHub nicht` : `GitHub nicht erreichbar (${res.status})`);
   const rel = await res.json();
   const asset = (rel.assets || []).find(a => a.name === urls.asset);
   if (!asset) throw new Error('AssettoServer-Download für Linux nicht gefunden');
@@ -230,13 +281,22 @@ function entryCars() {
 
 const SESSIONS = [['PRACTICE', 'Training'], ['QUALIFY', 'Qualifying'], ['RACE', 'Rennen']];
 
+function versionField() {
+  const { version, wanted } = checks();
+  const target = wanted === 'latest' ? cachedReleases()?.list.find(r => !r.pre)?.tag : wanted;
+  const differs = !!target && target !== version;
+  return { key: 'version', label: 'AssettoServer-Version', type: 'select', value: wanted, options: versionOptions(),
+    hint: `Installiert: ${version || '–'}.${differs ? ' Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken.' : ''}` };
+}
+
 function settingsFields() {
   const c = parsedCfg();
-  if (!c) return [];
+  if (!c) return [versionField()];
   const g = k => cfgGet(c, 'SERVER', k) ?? '';
   const cars = entryCars();
   const layout = g('CONFIG_TRACK');
   const fields = [
+    versionField(),
     { key: 'name', label: 'Servername', type: 'text', value: g('NAME') },
     { key: 'password', label: 'Passwort zum Beitreten', type: 'text', value: g('PASSWORD'), hint: 'Leer = offen für alle' },
     { key: 'adminPassword', label: 'Admin-Passwort', type: 'text', value: g('ADMIN_PASSWORD'), hint: 'Im Spiel mit /admin <Passwort>. Wird auch fürs Panel (RCON) gebraucht, leer = wird beim Start erzeugt. Nur einfache Zeichen ohne Umlaute' },
@@ -279,7 +339,9 @@ const weatherNow = c => cfgGet(c, 'WEATHER_0', 'GRAPHICS') ?? '';
 const weatherOptions = c => (WEATHER.some(([v]) => v === weatherNow(c)) ? WEATHER : [[weatherNow(c), weatherNow(c)], ...WEATHER]);
 
 function saveSettings(values = {}) {
+  if (values.version !== undefined) saveVersion(values.version);
   const c = parsedCfg();
+  if (!c && Object.keys(values).every(k => k === 'version')) return;
   if (!c) throw new Error(NO_CFG);
   const changes = [];
   // AssettoServer reads server_cfg.ini as ASCII (ini-parser default), so anything else would arrive as "?".
@@ -637,5 +699,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { urls, rcon, fetchPlayers, dir, uiName },
+  _test: { urls, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
 };
