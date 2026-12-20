@@ -12,7 +12,7 @@ const PAGE = 'https://mx-bikes.com/?page=downloads';
 async function installerUrl(page = PAGE) {
   const html = await (await fetch(page, { headers: { 'User-Agent': UA } })).text();
   const m = html.match(/href="([^"]*mxbikes-[\w.-]+\.exe)"/i);
-  if (!m) throw new Error('Auf mx-bikes.com wurde kein Download gefunden. Bitte die Spieldateien als ZIP hochladen.');
+  if (!m) throw new Error('Auf mx-bikes.com wurde kein Download gefunden. Lade die Spieldateien als ZIP hoch: „Von Hand einrichten“ → „Spieldateien hochladen“.');
   const url = new URL(m[1], page);
   if (page === PAGE && url.hostname !== 'mx-bikes.com' && !url.hostname.endsWith('.mx-bikes.com')) throw new Error('Unerwarteter Download-Server');
   return url.href;
@@ -23,7 +23,7 @@ async function installerUrl(page = PAGE) {
 function skipToZip(limit = 16 << 20) {
   let head = Buffer.alloc(0);
   let left = -1; // bytes of the ZIP still to pass on; -1 = not found yet
-  const unknown = () => new Error('Der Installer hat ein unbekanntes Format. Bitte die Spieldateien als ZIP hochladen.');
+  const unknown = () => new Error('Der Installer hat ein unbekanntes Format. Lade die Spieldateien als ZIP hoch: „Von Hand einrichten“ → „Spieldateien hochladen“.');
   return new Transform({
     transform(chunk, _enc, cb) {
       if (left < 0) {

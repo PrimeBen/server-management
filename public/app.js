@@ -261,7 +261,7 @@ async function loadSetup() {
   routerInfo = { port: c.gamePort, ip: c.ips[0] || 'die IP des Servers' };
   renderRouter();
   if (c.game) loadBasics(c.gamePort);
-  else setState($('#basicsState'), 'Erst die Spieldateien installieren, dann lassen sich die Grundeinstellungen ändern.');
+  else setState($('#basicsState'), 'Die Grundeinstellungen kannst du ändern, sobald die Spieldateien installiert sind.');
 }
 
 // ---------- One-click setup ----------
@@ -299,19 +299,19 @@ function renderSetupJob(j) {
   done.hidden = running;
   if (running) return;
   if (j.state === 'fehler') {
-    done.innerHTML = `<p>Das hat nicht geklappt. Den Grund siehst du oben, Details unter „Server“ in der Konsole. Danach einfach noch mal auf „Alles einrichten“ drücken, Erledigtes wird übersprungen.</p>`;
+    done.innerHTML = `<p>Das hat nicht geklappt. Den Grund siehst du oben, mehr steht in der Konsole unter „Server“. Wenn das behoben ist, drück noch mal auf „Alles einrichten“. Erledigte Schritte werden übersprungen.</p>`;
     return;
   }
   const r = j.result || {};
   const host = r.upnp && r.external ? r.external : 'deine öffentliche IP';
   done.innerHTML = r.cgnat ? `
-    <p>Eingerichtet, aber von außen kommt niemand auf den Server: Der Internetanschluss hat keine eigene öffentliche IPv4-Adresse (CGNAT oder DS-Lite, das ist bei Kabel und Glasfaser häufig). Frag deinen Anbieter nach einer öffentlichen IPv4-Adresse („Dual Stack“), oft kostet das nichts. Danach hier noch mal auf „Alles einrichten“ drücken.</p>` : `
-    <p>Fertig. Im Spiel findest du den Server im Serverbrowser unter seinem Namen. Direkt verbinden geht mit</p>
+    <p>Der Server ist eingerichtet, aber von außen kommt niemand drauf. Dein Anschluss hat keine eigene öffentliche IPv4-Adresse (CGNAT oder DS-Lite, häufig bei Kabel und Glasfaser). Verbinde unten unter „Erreichbarkeit“ playit.gg. Oder frag deinen Anbieter nach einer öffentlichen IPv4-Adresse („Dual Stack“, oft kostenlos) und drück danach noch mal auf „Alles einrichten“.</p>` : `
+    <p>Fertig. Im Spiel findest du den Server im Serverbrowser unter seinem Namen. Zum direkten Verbinden:</p>
     <p class="addr">${esc(host.includes(":") ? host : `${host}:${r.port}`)}</p>
-    ${r.upnp ? '' :'<p>Den Port konnte das Panel nicht selbst freigeben. Die Anleitung für deinen Router steht unten unter „Port freigeben“. Bei einer FRITZ!Box reicht oft: unter „Internet“ → „Freigaben“ beim Server „Selbstständige Portfreigaben erlauben“ anhaken und hier noch mal auf „Alles einrichten“ drücken.</p>'}
+    ${r.upnp ? '' :'<p>Das Panel konnte den Port nicht selbst freigeben. Die Anleitung für deinen Router steht unten unter „Port freigeben“. Bei einer FRITZ!Box reicht oft: unter „Internet“ → „Freigaben“ beim Server „Selbstständige Portfreigaben erlauben“ anhaken und noch mal auf „Alles einrichten“ drücken. Ohne Router geht es mit playit.gg unter „Erreichbarkeit“.</p>'}
     ${j.steps.find(x => x.key === 'start')?.state === 'ok'
       ? '<p>Der Server läuft. Weitere Strecken gibt es unter <a href="#mods">Mods finden</a>.</p>'
-      : '<p>Als Nächstes: unter <a href="#mods">Mods finden</a> eine Strecke installieren, unter <a href="#installed">Auf dem Server</a> anhaken und auf „Starten“ drücken.</p>'}`;
+      : '<p>Als Nächstes: Unter <a href="#mods">Mods finden</a> eine Strecke installieren, unter <a href="#installed">Auf dem Server</a> anhaken und auf „Starten“ drücken.</p>'}`;
   if (!r.upnp) {
     $('#manual').open = true;
     document.querySelector('.step[data-step="ports"]').open = true;
@@ -331,7 +331,7 @@ $('#btnGameUpload').addEventListener('click', async () => {
 
 $('#btnWine').addEventListener('click', async () => {
   $('#btnWine').disabled = true;
-  setState($('#wineState'), 'Läuft, die Ausgabe steht in der Konsole unter „Server“');
+  setState($('#wineState'), 'Läuft. Die Ausgabe steht in der Konsole unter „Server“.');
   try { await post('/api/setup/wine'); setState($('#wineState'), 'Wine ist eingerichtet', 'ok'); loadSetup(); }
   catch (e) { setState($('#wineState'), e.message, 'bad'); }
   $('#btnWine').disabled = false;
@@ -512,7 +512,7 @@ $('#cfgForm').addEventListener('submit', async e => {
     if (!el.name || el.closest('[hidden]')) continue; // hidden race-length fields stay untouched
     values[el.name] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
   }
-  try { await post('/api/config', { values }); setState($('#cfgState'), 'Gespeichert. Gilt nach dem nächsten Neustart.', 'ok'); loadServer(); }
+  try { await post('/api/config', { values }); setState($('#cfgState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); loadServer(); }
   catch (err) { setState($('#cfgState'), err.message, 'bad'); }
 });
 $('#btnRawSave').addEventListener('click', async () => {
@@ -616,8 +616,8 @@ async function openDetail(item, kind) {
   $('#detail').showModal();
   try {
     const d = await api(`/api/mxb-details?url=${encodeURIComponent(currentItem.link)}`);
-    if (d.shop) return void ($('#dLinks').innerHTML = '<p>Diese Mod gibt es nur im MXB-Shop. Kauf und lade sie dort herunter, dann lade sie unter „Auf dem Server“ hoch.</p>');
-    if (!d.links.length) return void ($('#dLinks').innerHTML = '<p>Keine Download-Links gefunden. Öffne die Seite auf mxb-mods.com.</p>');
+    if (d.shop) return void ($('#dLinks').innerHTML = '<p>Diese Mod gibt es nur im MXB-Shop. Kauf sie dort, lade sie herunter und dann unter „Auf dem Server“ → „Eigene Datei hochladen“ hoch.</p>');
+    if (!d.links.length) return void ($('#dLinks').innerHTML = '<p>Keine Download-Links gefunden. Schau auf der Seite bei mxb-mods.com nach.</p>');
     // Server versions first: that's what belongs on the server.
     const links = [...d.links].sort((a, b) => b.server - a.server);
     $('#dLinks').innerHTML = links.map((l, i) => `
@@ -684,7 +684,7 @@ function renderTracks() {
     lastCat = t.category;
     return head + row(t);
   }).join('');
-  $('#trackList').innerHTML = installed.tracks.length ? inRot.map(row).join('') + restHtml : '<li class="empty">Noch keine Strecken. Unter „Mods finden“ welche installieren oder unten hochladen.</li>';
+  $('#trackList').innerHTML = installed.tracks.length ? inRot.map(row).join('') + restHtml : '<li class="empty">Noch keine Strecken. Installier welche unter „Mods finden“ oder lade sie unten hoch.</li>';
 }
 
 function renderBikes() {
@@ -694,14 +694,14 @@ function renderBikes() {
       <span class="name" title="${esc(b.file)}">${esc(b.title || b.name)}</span>
       ${modExtras(b, 'bike')}
       <button class="btn small danger" data-del="bike" data-file="${esc(b.file)}">Löschen</button>
-    </li>`).join('') : '<li class="empty">Keine Mod-Bikes installiert. Die Original-Bikes des Spiels gehen immer.</li>';
+    </li>`).join('') : '<li class="empty">Keine Mod-Bikes installiert. Die Bikes aus dem Spiel sind immer erlaubt.</li>';
 }
 
 $('#trackList').addEventListener('change', e => {
   const n = e.target.dataset.track;
   if (!n) return;
   if (e.target.checked) {
-    if (rotation.length >= 10) { e.target.checked = false; return setState($('#rotState'), 'Mehr als 10 Strecken gehen nicht', 'bad'); }
+    if (rotation.length >= 10) { e.target.checked = false; return setState($('#rotState'), 'Höchstens 10 Strecken', 'bad'); }
     rotation.push(n);
   } else rotation = rotation.filter(x => x !== n);
   renderTracks();
@@ -731,12 +731,12 @@ $('#trackList').addEventListener('click', onListClick);
 $('#bikeList').addEventListener('click', onListClick);
 
 $('#btnRotation').addEventListener('click', async () => {
-  try { await post('/api/rotation', { tracks: rotation }); setState($('#rotState'), 'Gespeichert. Gilt nach dem nächsten Neustart.', 'ok'); }
+  try { await post('/api/rotation', { tracks: rotation }); setState($('#rotState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
   catch (e) { setState($('#rotState'), e.message, 'bad'); }
 });
 $('#btnBikes').addEventListener('click', async () => {
   const bikes = [...document.querySelectorAll('[data-bike]:checked')].map(c => c.dataset.bike);
-  try { await post('/api/bikes/allowed', { bikes, category: $('#category').value.trim() }); setState($('#bikeState'), 'Gespeichert. Gilt nach dem nächsten Neustart.', 'ok'); }
+  try { await post('/api/bikes/allowed', { bikes, category: $('#category').value.trim() }); setState($('#bikeState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
   catch (e) { setState($('#bikeState'), e.message, 'bad'); }
 });
 
@@ -777,7 +777,7 @@ function renderLive(st) {
   if (!st.connected) {
     liveSince ||= Date.now();
     parts.push(Date.now() - liveSince > 30000
-      ? 'Das Live-Timing antwortet nicht. Startet der Server noch, oder ist er abgestürzt? Die Ausgabe steht unter „Server“.'
+      ? 'Das Live-Timing antwortet nicht. Entweder startet der Server noch oder er ist abgestürzt. Schau in die Konsole unter „Server“.'
       : 'Verbinde mit dem Live-Timing des Servers …');
   } else liveSince = 0;
   if (st.event) parts.push(`${st.event.name || 'Event'} auf ${st.event.track}`);
@@ -808,7 +808,7 @@ function renderLive(st) {
 async function adminAction(body, label) {
   try {
     const r = await post('/api/admin', body);
-    if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ob der Server es annimmt, ist unsicher, weil das Live-Timing nicht verbunden ist.`);
+    if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Live-Timing kann das Panel nicht prüfen, ob es angekommen ist.`);
     else setState($('#adminState'), `${label}: vom Server bestätigt`, 'ok');
     return true;
   } catch (e) { setState($('#adminState'), e.message, 'bad'); return false; }
@@ -817,7 +817,7 @@ const ADMIN_LABELS = { session: 'Session starten', trackreset: 'Strecke zurücks
 $('#view-live').addEventListener('click', e => {
   const action = e.target.dataset.admin;
   if (!action) return;
-  const ask = { ban: 'Fahrer wirklich vom Server sperren?', restart: 'Das Event wirklich neu starten?', session: 'Die laufende Session beenden und die gewählte starten?' }[action];
+  const ask = { ban: 'Diesen Fahrer wirklich sperren?', restart: 'Das Event wirklich neu starten?', session: 'Die laufende Session beenden und die gewählte starten?' }[action];
   if (ask && !confirm(ask)) return;
   adminAction({ action, rider: e.target.dataset.rider, session: $('#adminSession').value }, ADMIN_LABELS[action]);
 });
@@ -871,7 +871,7 @@ $('#profileList').addEventListener('click', async e => {
     if (load) {
       if (!confirm(`Profil „${load}“ laden? Die aktuellen Einstellungen werden ersetzt.`)) return;
       await post('/api/profiles/load', { name: load });
-      setState($('#profileState'), `„${load}“ geladen. Gilt nach dem nächsten Neustart.`, 'ok');
+      setState($('#profileState'), `„${load}“ geladen. Gilt ab dem nächsten Start.`, 'ok');
       loadServer();
     } else if (del) {
       if (!confirm(`Profil „${del}“ löschen?`)) return;
@@ -1023,7 +1023,7 @@ $('#gInstallRow').addEventListener('click', async e => {
     return;
   }
   if (e.target.id !== 'btnGInstall') return;
-  try { await post(`/api/g/${currentGame}/install`); setState($('#gState'), 'Läuft, den Fortschritt siehst du unter „Aufgaben“.'); }
+  try { await post(`/api/g/${currentGame}/install`); setState($('#gState'), 'Läuft, Fortschritt unter „Aufgaben“'); }
   catch (err) { setState($('#gState'), err.message, 'bad'); }
 });
 
@@ -1046,14 +1046,14 @@ $('#gCmdForm').addEventListener('submit', async e => {
 
 function renderSettings(fields, installed) {
   const f = $('#gSettings');
-  if (!installed) { f.innerHTML = '<p class="muted">Erst unter „Übersicht“ installieren.</p>'; return; }
+  if (!installed) { f.innerHTML = '<p class="muted">Installier den Server zuerst unter „Übersicht“.</p>'; return; }
   f.innerHTML = fields.map(x => {
     const id = `gs-${x.key}`;
     const hint = x.hint ? `<span class="muted">${esc(x.hint)}</span>` : '';
     if (x.type === 'check') return `<label class="check"><input type="checkbox" name="${esc(x.key)}" ${String(x.value) === 'true' || String(x.value) === '1' ? 'checked' : ''}> ${esc(x.label)}</label>${hint}`;
     if (x.type === 'select') return `<label>${esc(x.label)} <select name="${esc(x.key)}">${x.options.map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(x.value) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>${hint}</label>`;
     return `<label>${esc(x.label)} <input name="${esc(x.key)}" type="${x.type === 'number' ? 'number' : 'text'}" value="${esc(x.value)}">${hint}</label>`;
-  }).join('') + '<div><button class="btn primary">Speichern</button> <span class="muted">Gilt nach dem nächsten Neustart.</span></div><p class="state" id="gSetState" role="status"></p>';
+  }).join('') + '<div><button class="btn primary">Speichern</button> <span class="muted">Gilt ab dem nächsten Start.</span></div><p class="state" id="gSetState" role="status"></p>';
 }
 $('#gSettings').addEventListener('submit', async e => {
   e.preventDefault();
@@ -1064,8 +1064,8 @@ $('#gSettings').addEventListener('submit', async e => {
 });
 
 const UPLOAD_HINT = {
-  assetto: 'Auto- oder Strecken-Mod hochladen (.zip, .7z, .rar), z. B. von assettoworld.com: dort ganz normal herunterladen und die Datei hier auswählen. Das Panel nimmt nur, was der Server braucht. Auch die ZIP vom PC-Programm oder ein Content-Manager-Paket kommt hier hoch.',
-  minecraft: 'Eigene Mod als .jar hochladen (muss eine Fabric-Mod für dieselbe Minecraft-Version sein).',
+  assetto: 'Auto- oder Strecken-Mods als .zip, .7z oder .rar, z. B. von assettoworld.com. Das Panel behält nur, was der Server braucht. Die ZIP vom PC-Programm und Content-Manager-Pakete gehen auch.',
+  minecraft: 'Eigene Mod als .jar. Es muss eine Fabric-Mod für dieselbe Minecraft-Version sein.',
 };
 // ['Auto: a', 'Auto: b', 'Strecke: c', 'Übersprungen: d'] -> short text, the full list only when it is short
 function summarise(list) {
@@ -1102,7 +1102,7 @@ async function gSearch() {
 $('#gGrid').addEventListener('click', async e => {
   const b = e.target.closest('[data-ginst]');
   if (!b) return;
-  try { await post(`/api/g/${currentGame}/content`, { id: b.dataset.ginst, title: b.dataset.title }); b.textContent = 'Wird installiert …'; b.disabled = true; setState($('#gSearchState'), `${b.dataset.title} wird installiert, Fortschritt unter „Aufgaben“.`); }
+  try { await post(`/api/g/${currentGame}/content`, { id: b.dataset.ginst, title: b.dataset.title }); b.textContent = 'Wird installiert …'; b.disabled = true; setState($('#gSearchState'), `${b.dataset.title} wird installiert, Fortschritt unter „Aufgaben“`); }
   catch (err) { setState($('#gSearchState'), err.message, 'bad'); }
 });
 $('#gContent').addEventListener('click', async e => {
@@ -1145,7 +1145,7 @@ function tickClaim() {
 function playitBlock(p, id, info) {
   const c = p.claim;
   const addrs = Object.values(info?.on ? info.ports || {} : {}).map(x => x.address);
-  if (p.preview) return '<p class="muted">In der Vorschau unter Windows ist playit.gg abgeschaltet, es läuft nur auf dem Linux-Server.</p>';
+  if (p.preview) return '<p class="muted">playit.gg läuft nur auf dem Linux-Server, nicht in der Vorschau unter Windows.</p>';
   if (claimRunning(c)) {
     const live = c.state === 'verbindet'
       ? (c.phase === 'Tunnel' ? 'Bestätigt. Tunnel wird angelegt …' : 'Bestätigt. playit-Agent wird eingerichtet …')
@@ -1154,7 +1154,7 @@ function playitBlock(p, id, info) {
       <ol class="claim-steps">
         <li>Öffne den Link und melde dich bei playit.gg an. Ein kostenloses Konto reicht, du kannst es dort anlegen.</li>
         <li>Bestätige dort, dass der Agent zu deinem Konto gehört („Accept“ bzw. „Agent hinzufügen“).</li>
-        <li>Das Panel merkt das von selbst und legt den Tunnel an. Dieses Fenster kannst du offen lassen.</li>
+        <li>Das Panel merkt das von selbst und legt den Tunnel an.</li>
       </ol>
       <div class="row">
         <a class="btn primary" href="${esc(c.url)}" target="_blank" rel="noopener">playit.gg-Link öffnen</a>
@@ -1162,12 +1162,12 @@ function playitBlock(p, id, info) {
         <button class="link" data-claim-cancel>Abbrechen</button>
       </div>
       <p class="claim-live"><span>${esc(live)}</span> <span class="muted" data-claim-elapsed></span></p>
-      ${c.note ? `<p class="err">${esc(c.note)} Es wird weiter versucht.</p>` : ''}
+      ${c.note ? `<p class="err">${esc(c.note)} Das Panel versucht es weiter.</p>` : ''}
     </div>`;
   }
   if (!p.linked) {
     const again = c?.state === 'abgelaufen' || c?.state === 'fehler';
-    return `${c?.state === 'abgelaufen' ? '<p class="err">Der Link ist abgelaufen, ohne dass er bestätigt wurde.</p>' : ''}
+    return `${c?.state === 'abgelaufen' ? '<p class="err">Der Link ist abgelaufen, bevor du ihn bestätigt hast.</p>' : ''}
       ${c?.state === 'fehler' ? `<p class="err">${esc(c.error)}</p>` : ''}
       <div class="row"><button class="btn primary" data-claim="${id}">${again ? 'Neuen Link erzeugen' : 'Mit playit.gg verbinden'}</button>
       <button class="btn" data-mode="router" data-id="${id}">Über den Router</button></div>`;
@@ -1179,7 +1179,7 @@ function playitBlock(p, id, info) {
     ${p.agentError ? `<p class="err">${esc(p.agentError)}</p>` : ''}
     ${!p.revoked && !p.agent?.running && !p.agentStarting ? '<div class="row"><button class="btn" data-agent>playit-Agent starten</button></div>' : ''}
     ${mine ? `<p class="err">${esc(mine)}</p>` : ''}
-    ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Bitte den Server neu starten, der Port hat sich geändert.</p>' : ''}
+    ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Der Port hat sich geändert. Starte den Server neu.</p>' : ''}
     ${addrs.length ? `<ul class="addr-list">${addrs.map(a => `<li><span class="addr">${esc(a)}</span><button class="btn small" data-copy-text="${esc(a)}">Kopieren</button></li>`).join('')}</ul>` : ''}
     <div class="row">
       <button class="btn${addrs.length ? '' : ' primary'}" data-mode="playit" data-id="${id}">${addrs.length ? 'Tunnel prüfen' : 'Über playit.gg'}</button>
@@ -1212,7 +1212,7 @@ async function renderReach(fresh) {
     const st = el.querySelector('[data-reach-state]');
     if (st.textContent.startsWith('Panel gerade nicht erreichbar')) setState(st, '');
     setHTML(el.querySelector('.reach-body'), `<h2>Erreichbarkeit</h2>
-      <p class="muted">Über <b>playit.gg</b> kommen Freunde auch ohne Portfreigabe und ohne eigene IPv4 auf den Server. Über den <b>Router</b> geht es direkt, wenn der Anschluss eine eigene IPv4 hat.${premium ? ' Assetto Corsa braucht bei playit.gg TCP, das gibt es dort nur mit Premium.' : ''}</p>
+      <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${premium ? ' Assetto Corsa braucht bei playit.gg TCP, und das gibt es nur mit Premium.' : ''}</p>
       ${playitBlock(p, id, p.games?.[id])}
       <div class="reach-more">
         <button class="link" data-check="${id}">Verbindung prüfen</button>
@@ -1251,7 +1251,7 @@ document.addEventListener('click', async e => {
     if (b.hasAttribute('data-claim-cancel')) { await post('/api/playit/claim/cancel'); await renderReach(true); return; }
     if (b.hasAttribute('data-agent')) { setState(st, 'playit-Agent wird gestartet …'); await post('/api/playit/agent'); setState(st, ''); await renderReach(true); return; }
     if (b.hasAttribute('data-unlink') || b.dataset.relink) {
-      if (b.hasAttribute('data-unlink') && !confirm('playit.gg trennen? Die Tunnel, die das Panel angelegt hat, werden aus deinem playit-Konto gelöscht.')) return;
+      if (b.hasAttribute('data-unlink') && !confirm('playit.gg trennen? Die Tunnel, die das Panel angelegt hat, verschwinden dann aus deinem playit-Konto.')) return;
       setState(st, 'playit wird getrennt …');
       await post('/api/playit/reset');
       if (b.dataset.relink) await post('/api/playit/claim', { game: b.dataset.relink });
@@ -1260,11 +1260,11 @@ document.addEventListener('click', async e => {
       return;
     }
     if (b.dataset.mode) {
-      setState(st, b.dataset.mode === 'playit' ? 'Tunnel wird angelegt, das dauert ein paar Sekunden …' : 'Router wird gefragt …');
+      setState(st, b.dataset.mode === 'playit' ? 'Tunnel wird angelegt …' : 'Router wird gefragt …');
       const before = Object.values(playitState?.games?.[b.dataset.id]?.on ? playitState.games[b.dataset.id].ports || {} : {}).map(x => x.address);
       const r = await post(`/api/g/${b.dataset.id}/reach`, { mode: b.dataset.mode });
       // the port only changes when playit handed out a new address
-      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart && !before.includes(r.address) ? '. Bitte den Server neu starten, der Port hat sich geändert.' : ''}`
+      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart && !before.includes(r.address) ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
         : typeof r.router === 'string' ? `Router: ${r.router}` : `Port im Router freigegeben${r.router?.external ? `, Adresse: ${r.router.external}` : ''}`;
       setState(st, msg, 'ok');
       renderReach(true);
@@ -1293,7 +1293,7 @@ async function loadAdmin() {
   const row = (n, tag, acts) => `<li><span class="name">${esc(n)}</span><span class="cat">${tag}</span>${acts}</li>`;
   setHTML($('#gWl'), [
     ...l.whitelist.map(n => row(n, 'Whitelist', `<button class="btn small" data-act="whitelist-remove" data-name="${esc(n)}">Entfernen</button>`)),
-    ...l.ops.map(n => row(n, 'OP', `<button class="btn small" data-act="deop" data-name="${esc(n)}">OP weg</button>`)),
+    ...l.ops.map(n => row(n, 'OP', `<button class="btn small" data-act="deop" data-name="${esc(n)}">OP entziehen</button>`)),
     ...l.banned.map(n => row(n, 'gesperrt', `<button class="btn small" data-act="pardon" data-name="${esc(n)}">Entsperren</button>`)),
   ].join('') || '<li class="empty">Noch niemand auf der Whitelist.</li>');
 }
@@ -1326,22 +1326,22 @@ async function loadBackups(fresh) {
     <span class="cat">${(b.size / 2 ** 20).toFixed(0)} MB</span>
     <a class="link" href="/api/g/${currentGame}/backups/${encodeURIComponent(b.name)}">Herunterladen</a>
     <button class="btn small" data-restore="${esc(b.name)}">Wiederherstellen</button>
-    <button class="btn small danger" data-bdel="${esc(b.name)}">Löschen</button></li>`).join('') || '<li class="empty">Noch keine Sicherung.</li>');
+    <button class="btn small danger" data-bdel="${esc(b.name)}">Löschen</button></li>`).join('') || '<li class="empty">Noch kein Backup.</li>');
 }
 $('#btnBackup').addEventListener('click', async () => {
-  setState($('#gBackupState'), 'Wird gesichert …');
-  try { await post(`/api/g/${currentGame}/backups`); setState($('#gBackupState'), 'Gesichert', 'ok'); loadBackups(); }
+  setState($('#gBackupState'), 'Backup läuft …');
+  try { await post(`/api/g/${currentGame}/backups`); setState($('#gBackupState'), 'Backup erstellt', 'ok'); loadBackups(); }
   catch (e) { setState($('#gBackupState'), e.message, 'bad'); }
 });
 $('#gBackups').addEventListener('click', async e => {
   const r = e.target.dataset.restore, d = e.target.dataset.bdel;
   try {
-    if (r && confirm('Die aktuelle Welt durch diese Sicherung ersetzen? Vorher wird die aktuelle Welt noch gesichert.')) {
+    if (r && confirm('Die aktuelle Welt durch dieses Backup ersetzen? Von der aktuellen Welt macht das Panel vorher noch ein Backup.')) {
       setState($('#gBackupState'), 'Wird wiederhergestellt …');
       await post(`/api/g/${currentGame}/backups/restore`, { name: r });
       setState($('#gBackupState'), 'Wiederhergestellt', 'ok');
     }
-    if (d && confirm('Sicherung löschen?')) await api(`/api/g/${currentGame}/backups/${encodeURIComponent(d)}`, { method: 'DELETE' });
+    if (d && confirm('Backup löschen?')) await api(`/api/g/${currentGame}/backups/${encodeURIComponent(d)}`, { method: 'DELETE' });
     loadBackups();
   } catch (err) { setState($('#gBackupState'), err.message, 'bad'); }
 });
@@ -1356,7 +1356,7 @@ async function renderAutostart() {
     try { a = await api(`/api/g/${id}/autostart`); } catch { continue; }
     el.innerHTML = `<h2>Automatik</h2>
       <label class="check"><input type="checkbox" data-as="restart" ${a.restart ? 'checked' : ''}> Nach einem Absturz neu starten</label>
-      <label class="check"><input type="checkbox" data-as="boot" ${a.boot ? 'checked' : ''}> Mit dem Server-Rechner starten (auch nach einem Neustart)</label>
+      <label class="check"><input type="checkbox" data-as="boot" ${a.boot ? 'checked' : ''}> Starten, wenn der Server-Rechner hochfährt</label>
       <p class="state" data-as-state role="status"></p>`;
     el.onchange = async () => {
       const v = k => el.querySelector(`[data-as="${k}"]`).checked;
@@ -1427,7 +1427,7 @@ $('#gLineup').addEventListener('submit', async e => {
   for (const i of document.querySelectorAll('#luCars [data-car]')) cars[i.dataset.car] = Number(i.value) || 0;
   try {
     await post(`/api/g/${currentGame}/lineup`, { track: $('#luTrack').value, layout: $('#luLayout').value, cars });
-    setState($('#luState'), 'Gespeichert. Gilt nach dem nächsten Start des Servers.', 'ok');
+    setState($('#luState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok');
   } catch (err) { setState($('#luState'), err.message, 'bad'); }
 });
 
@@ -1435,7 +1435,7 @@ $('#gLineup').addEventListener('submit', async e => {
 async function loadSettings() {
   let r;
   try { r = await api('/api/settings'); } catch (e) { return setState($('#resState'), e.message, 'bad'); }
-  $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. 0 = keine Grenze. Gilt beim nächsten Start des Spiels.`;
+  $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. 0 = keine Grenze. Gilt ab dem nächsten Start.`;
   $('#resForm').innerHTML = r.games.map(g => `<div class="res-row" data-id="${g.id}">
       <span class="name">${esc(g.name)}</span>
       <label>CPU-Kerne <input type="number" min="0" max="${r.cpus}" value="${g.cores}" data-f="cores"></label>
@@ -1449,7 +1449,7 @@ $('#resForm').addEventListener('click', async e => {
   const v = f => Number(row.querySelector(`[data-f="${f}"]`)?.value || 0);
   try {
     await post('/api/settings/resources', { id: row.dataset.id, cores: v('cores'), ramMb: v('ramMb') });
-    setState($('#resState'), `${row.querySelector('.name').textContent}: gespeichert. Gilt beim nächsten Start.`, 'ok');
+    setState($('#resState'), `${row.querySelector('.name').textContent}: gespeichert. Gilt ab dem nächsten Start.`, 'ok');
   } catch (err) { setState($('#resState'), err.message, 'bad'); }
 });
 $('#pwForm').addEventListener('submit', async e => {

@@ -179,7 +179,7 @@ function start() {
   const c = checks();
   if (!c.installed) throw new Error('Minecraft ist noch nicht installiert');
   if (proc.status().running) throw new Error('Minecraft läuft bereits');
-  if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt, bitte kurz warten');
+  if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt. Warte kurz.');
   if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
   ensureServerFiles();
   const mem = resources.get('minecraft').ramMb || Number(state().memoryMb) || defaultMemory();
@@ -231,7 +231,7 @@ function settingsFields() {
     { key: 'view-distance', label: 'Sichtweite (Chunks)', type: 'number', value: p['view-distance'] },
     { key: 'level-seed', label: 'Welt-Seed', type: 'text', value: p['level-seed'], hint: 'Wirkt nur bei einer neuen Welt' },
     { key: 'online-mode', label: 'Nur echte Minecraft-Accounts', type: 'check', value: p['online-mode'] === 'true' },
-    { key: 'white-list', label: 'Whitelist an', type: 'check', value: p['white-list'] === 'true', hint: 'Spieler mit "whitelist add <Name>" in der Konsole freischalten' },
+    { key: 'white-list', label: 'Whitelist an', type: 'check', value: p['white-list'] === 'true', hint: 'Spieler trägst du unter „Übersicht“ in die Whitelist ein' },
     { key: 'pvp', label: 'Spieler können sich angreifen (PvP)', type: 'check', value: p.pvp !== 'false' },
     { key: 'allow-flight', label: 'Fliegen erlauben (für Mods wie Jetpacks)', type: 'check', value: p['allow-flight'] === 'true' },
     { key: 'hardcore', label: 'Hardcore (ein Leben)', type: 'check', value: p.hardcore === 'true', hint: 'Wirkt nur bei einer neuen Welt' },
@@ -239,7 +239,7 @@ function settingsFields() {
     { key: 'spawn-protection', label: 'Spawn-Schutz (Blöcke)', type: 'number', value: p['spawn-protection'] ?? '16', hint: '0 = aus' },
     { key: 'simulation-distance', label: 'Simulationsweite (Chunks)', type: 'number', value: p['simulation-distance'] ?? '10' },
     { key: 'mcVersion', label: 'Minecraft-Version', type: 'text', value: s.wantedVersion || '',
-      hint: `Leer = neueste. Installiert: ${s.mcVersion || '–'}. Nach Änderung "Installieren/Update" ausführen.` },
+      hint: `Leer = neueste. Installiert: ${s.mcVersion || '–'}. Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken.` },
   ];
 }
 
@@ -289,7 +289,7 @@ const applyPublicPorts = () => {}; // playit forwards to 25565, nothing to chang
 const usePlayit = () => {};
 const routerPorts = () => [{ proto: 'tcp', port: PORT }];
 const connectHint = address => address
-  ? `In Minecraft (Java, Version ${state().mcVersion || 'passend'}) auf "Mehrspieler" → "Server hinzufügen" und ${address} eintragen.`
+  ? `In Minecraft (Java, Version ${state().mcVersion || 'passend'}) auf „Mehrspieler“ → „Server hinzufügen“ und ${address} eintragen.`
   : `Im selben Netzwerk: Mehrspieler → Direkt verbinden → IP dieses Servers (Port ${PORT}).`;
 
 // --- mods (Modrinth) ----------------------------------------------------

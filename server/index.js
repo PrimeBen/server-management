@@ -94,14 +94,14 @@ app.post('/api/login', async (req, res) => {
   const ip = req.socket.remoteAddress;
   const f = fails.get(ip);
   if (f?.until > Date.now()) {
-    return res.status(429).json({ error: `Zu viele Fehlversuche. Bitte in ${Math.ceil((f.until - Date.now()) / 60e3)} Minuten noch mal versuchen.` });
+    return res.status(429).json({ error: `Zu viele Fehlversuche. Versuch es in ${Math.ceil((f.until - Date.now()) / 60e3)} Minuten noch mal.` });
   }
   if (!await verify(String(req.body?.password || ''), passwordHash)) {
     const count = (f?.until ? 0 : f?.count || 0) + 1; // after a lockout the count starts over
     fails.set(ip, { count, until: count >= MAX_FAILS ? Date.now() + LOCK_MS : 0, at: Date.now() });
     await new Promise(r => setTimeout(r, 1000)); // slows down guessing
     const left = MAX_FAILS - count;
-    return res.status(401).json({ error: left > 0 ? `Falsches Passwort (noch ${left} ${left === 1 ? "Versuch" : "Versuche"})` : 'Falsches Passwort. Login für 15 Minuten gesperrt.' });
+    return res.status(401).json({ error: left > 0 ? `Falsches Passwort (noch ${left} ${left === 1 ? "Versuch" : "Versuche"})` : 'Falsches Passwort. Anmeldung für 15 Minuten gesperrt.' });
   }
   fails.delete(ip);
   const token = crypto.randomBytes(24).toString('hex');

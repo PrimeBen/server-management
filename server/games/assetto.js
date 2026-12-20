@@ -90,7 +90,7 @@ function saveVersion(v) {
 
 // server_cfg.ini is written by CM as ANSI: read/write latin1 and only touch the keys we change.
 const readCfg = () => { try { return fs.readFileSync(cfgPath('server_cfg.ini'), 'latin1'); } catch { return null; } };
-const NO_CFG = 'Erst unter „Autos & Strecken“ eine Strecke und Autos auswählen (oder ein Content-Manager-Paket hochladen).';
+const NO_CFG = 'Wähl zuerst unter „Autos & Strecken“ eine Strecke und Autos aus oder lade ein Content-Manager-Paket hoch.';
 function patchCfg(changes) { // changes: [[section, key, value]]
   const text = readCfg();
   if (text == null) throw new Error(NO_CFG);
@@ -308,7 +308,7 @@ function settingsFields() {
     versionField(),
     { key: 'name', label: 'Servername', type: 'text', value: g('NAME') },
     { key: 'password', label: 'Passwort zum Beitreten', type: 'text', value: g('PASSWORD'), hint: 'Leer = offen für alle' },
-    { key: 'adminPassword', label: 'Admin-Passwort', type: 'text', value: g('ADMIN_PASSWORD'), hint: 'Im Spiel mit /admin <Passwort>. Wird auch fürs Panel (RCON) gebraucht, leer = wird beim Start erzeugt. Nur einfache Zeichen ohne Umlaute' },
+    { key: 'adminPassword', label: 'Admin-Passwort', type: 'text', value: g('ADMIN_PASSWORD'), hint: 'Im Spiel: /admin <Passwort>. Das Panel braucht es auch (RCON). Leer = wird beim Start erzeugt. Keine Umlaute oder Akzente' },
     { key: 'maxClients', label: 'Max. Spieler', type: 'number', value: g('MAX_CLIENTS'),
       hint: `Die Plätze bestimmt die entry_list.ini (${cars.length} Autos). Strecke: ${g('TRACK')}${layout ? ` (${layout})` : ''}. Autos: ${[...new Set(cars)].join(', ') || '–'}` },
   ];
@@ -362,7 +362,7 @@ function saveSettings(values = {}) {
     if (key === 'name') v = v.replace(/[äöüÄÖÜß]/g, ch => UML[ch]);
     if (/[^\x20-\x7e]/.test(v)) throw new Error(`${label}: nur einfache Zeichen ohne Umlaute/Akzente erlaubt`);
     if (required && !v) throw new Error(`${label} darf nicht leer sein`);
-    if (key === 'name' && /x:\w+$/.test(v)) throw new Error('Der Servername darf nicht auf "x:…" enden');
+    if (key === 'name' && /x:\w+$/.test(v)) throw new Error('Der Servername darf nicht auf „x:…“ enden');
     changes.push(['SERVER', iniKey, v]);
   };
   const num = (key, sec, iniKey, label, min, max) => {
@@ -514,7 +514,7 @@ function findPackRoot(root, depth = 0) {
   return null;
 }
 
-const PACK_HELP = 'In Content Manager: Server-Preset → „Pack“, Ziel „Linux 64-bit“, „Include executable“ aus, Server-Details nicht „Via ID in name“.';
+const PACK_HELP = 'So packst du es in Content Manager: Server-Preset → „Pack“, Ziel „Linux 64-bit“, „Include executable“ aus, bei den Server-Details nicht „Via ID in name“.';
 
 // The pack (or a new default config) brings its own ports and lobby flag: put back what the panel set.
 function reapplyPanel() {
@@ -545,7 +545,7 @@ function installMods(root) {
       else if (depth < 5) walk(full, depth + 1);
     }
   })(root, 1);
-  if (!found.length) throw new Error('Kein Auto und keine Strecke im Archiv gefunden. Erwartet wird z. B. ein Ordner mit data.acd (Auto) oder data/surfaces.ini (Strecke), oder ein Content-Manager-Pack.');
+  if (!found.length) throw new Error('Kein Auto und keine Strecke im Archiv gefunden. Erwartet wird z. B. ein Ordner mit data.acd (Auto) oder data/surfaces.ini (Strecke), oder ein Content-Manager-Paket.');
   // A whole AC install often has a folder or two with odd names: skip those instead of failing.
   const bad = found.filter(([, id]) => !/^[\w.\-]+$/.test(id) || id.startsWith('.'));
   const ok = found.filter(f => !bad.includes(f));
@@ -563,11 +563,11 @@ function installMods(root) {
 function autoLineup() {
   const l = lineup();
   if (l.slots && l.tracks.some(x => x.id === l.track)) return ''; // a deleted track counts as not chosen
-  if (!l.tracks.length || !l.cars.length) throw new Error('Noch keine Autos und Strecken auf dem Server. Unter „Autos & Strecken“ das PC-Programm laden, ausführen und die ZIP hochladen.');
+  if (!l.tracks.length || !l.cars.length) throw new Error('Noch keine Autos und Strecken auf dem Server. Lade unter „Autos & Strecken“ das PC-Programm herunter, starte es und lade die ZIP hoch.');
   const t = l.tracks.find(x => x.id === l.track) || l.tracks[0];
   const car = l.cars[0];
   setLineup({ track: t.id, layout: t.layouts[0]?.id || '', cars: { [car.id]: 10 } });
-  return `Rennen festgelegt: ${t.name} mit ${car.name}. Unter „Autos & Strecken“ änderbar.`;
+  return `Rennen festgelegt: ${t.name} mit ${car.name}. Ändern kannst du das unter „Autos & Strecken“.`;
 }
 
 // ---- race lineup (track + cars) without Content Manager ----
@@ -618,7 +618,7 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   layout = String(layout || '');
   const layouts = layoutsOf(track).map(l => l.id);
   if (layout && !layouts.includes(layout)) throw new Error('Dieses Layout gibt es bei der Strecke nicht');
-  if (!layout && layouts.length && !hasSurfaces(contentDir('tracks', track))) throw new Error('Bitte ein Layout der Strecke auswählen');
+  if (!layout && layouts.length && !hasSurfaces(contentDir('tracks', track))) throw new Error('Die Strecke hat mehrere Layouts. Wähl eins aus.');
   const have = ls('cars');
   const pick = [];
   for (const [id, n] of Object.entries(cars || {})) {

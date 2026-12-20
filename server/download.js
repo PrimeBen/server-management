@@ -42,7 +42,7 @@ async function megaToFile(url, dir, onProgress) {
   const { File } = require('megajs');
   const f = File.fromURL(url);
   await f.loadAttributes();
-  if (f.directory) throw new Error('MEGA-Ordner werden nicht unterstützt, bitte selbst herunterladen und hochladen');
+  if (f.directory) throw new Error('MEGA-Ordner kann das Panel nicht laden. Lade die Dateien selbst herunter und unter „Auf dem Server“ hoch.');
   const file = path.join(dir, safeName(f.name));
   const stream = f.download();
   stream.on('progress', p => onProgress(p.bytesTotal ? p.bytesLoaded / p.bytesTotal : 0, p.bytesLoaded));
@@ -56,7 +56,7 @@ async function download({ url, host }, tmpDir, onProgress = () => {}) {
     if (host === 'mega') return await megaToFile(url, dir, onProgress);
     if (host === 'mediafire') return await fetchToFile(await mediafireDirect(url), dir, onProgress);
     if (host === 'direct') return await fetchToFile(url, dir, onProgress);
-    throw new Error('Diesen Hoster kann das Panel nicht automatisch laden. Bitte selbst herunterladen und hochladen.');
+    throw new Error('Von diesem Hoster kann das Panel nicht laden. Lade die Datei selbst herunter und unter „Auf dem Server“ hoch.');
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true }); // no leftover temp folder after a failed download
     throw e;

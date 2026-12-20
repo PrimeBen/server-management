@@ -57,7 +57,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     fs.rmSync(fresh, { recursive: true, force: true });
     try { await fill(fresh); } catch (e) { fs.rmSync(fresh, { recursive: true, force: true }); throw e; }
     const exeDir = findExe(fresh);
-    if (!exeDir) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Bitte den ganzen MX-Bikes-Ordner zippen.'); }
+    if (!exeDir) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Pack den ganzen MX-Bikes-Ordner als ZIP.'); }
     // Keep mods and server config from an earlier upload.
     const old = store.get().gameDir;
     if (old && fs.existsSync(old)) {
@@ -127,7 +127,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       session: SESSIONS.includes(session) && `!start ${session}`,
       message: typeof text === 'string' && text.trim() && text.replace(/[\r\n]/g, ' ').slice(0, 120),
     }[action];
-    if (action === 'message' && cmd && cmd.trim().startsWith('!')) throw new Error('Befehle mit „!“ bitte in der Konsole unter „Server“ eingeben');
+    if (action === 'message' && cmd && cmd.trim().startsWith('!')) throw new Error('Befehle mit „!“ gehören in die Konsole unter „Server“');
     if (!cmd) throw new Error(action === 'message' ? 'Bitte eine Nachricht eingeben' : 'Unbekannte Aktion');
     return { via: await game.command(cmd) };
   }));
@@ -315,7 +315,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         if (pkz) return { title: t.title, name: pkz.replace(/\.pkz$/i, '') };
       } catch {} // dead link: try the next track
     }
-    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Bitte unter „Mods finden“ eine aussuchen.');
+    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Such dir unter „Mods finden“ eine aus.');
   }
 
   const NEEDED_BYTES = 6e9; // unpacked game ~2.4 GB, next to an old copy, plus headroom

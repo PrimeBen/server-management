@@ -42,11 +42,11 @@ const MESSAGES = {
   Network: 'playit.gg ist gerade nicht erreichbar. Prüfe die Internetverbindung des Servers.',
   RateLimited: 'playit.gg bremst gerade (zu viele Anfragen). Warte eine Minute und versuche es dann noch einmal.',
   Internal: 'playit.gg hat gerade eine Störung. Versuche es in ein paar Minuten noch einmal.',
-  RequiresPlayitPremium: 'Dafür braucht ihr playit Premium (TCP-Tunnel). Ohne Premium bitte die Router-Freigabe nutzen.',
-  RequiresVerifiedAccount: 'Bitte zuerst die E-Mail-Adresse im playit.gg-Konto bestätigen.',
-  EmailMustBeVerified: 'Bitte zuerst die E-Mail-Adresse im playit.gg-Konto bestätigen.',
-  GuestAccountNotAllowed: 'Mit einem Gast-Konto geht das nicht. Bitte bei playit.gg ein richtiges Konto anlegen.',
-  AgentNotSelfManaged: 'Dieser playit-Agent darf keine Tunnel anlegen. Bitte im Panel playit trennen und neu verbinden.',
+  RequiresPlayitPremium: 'Dafür brauchst du playit Premium (TCP-Tunnel). Ohne Premium gib den Port im Router frei.',
+  RequiresVerifiedAccount: 'Bestätige zuerst die E-Mail-Adresse in deinem playit.gg-Konto.',
+  EmailMustBeVerified: 'Bestätige zuerst die E-Mail-Adresse in deinem playit.gg-Konto.',
+  GuestAccountNotAllowed: 'Mit einem Gast-Konto geht das nicht. Leg bei playit.gg ein richtiges Konto an.',
+  AgentNotSelfManaged: 'Dieser playit-Agent darf keine Tunnel anlegen. Trenne playit und verbinde neu.',
   InvalidAgentKey: 'Der playit-Schlüssel gilt nicht mehr (z. B. im playit-Konto gelöscht). Trenne playit und verbinde neu.',
   NoLongerValid: 'Der playit-Schlüssel gilt nicht mehr (z. B. im playit-Konto gelöscht). Trenne playit und verbinde neu.',
   AccountDoesNotExist: 'Das playit-Konto gibt es nicht mehr. Trenne playit und verbinde neu.',
@@ -299,7 +299,7 @@ async function createTunnels(game, specs) {
     if (waiting && /limit/i.test(waiting.status_msg || '')) throw new Error(`playit.gg: ${waiting.status_msg}`);
     await sleep(pollMs());
   }
-  if (!specs.every(s => out[s.key])) throw new Error('playit.gg hat noch keine Adresse vergeben. Bitte gleich noch mal versuchen.');
+  if (!specs.every(s => out[s.key])) throw new Error('playit.gg hat noch keine Adresse vergeben. Versuch es gleich noch mal.');
   const st = state();
   st.games[game] = { ...st.games[game], on: true, ports: out };
   saveState(st);

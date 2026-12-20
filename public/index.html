@@ -56,10 +56,10 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
     <section id="view-setup" class="view">
       <h1>Einrichtung</h1>
       <form id="autoForm" class="auto">
-        <p class="lead">Ein Klick erledigt den Rest: MX Bikes von mx-bikes.com laden (etwa 2,4 GB), Wine einrichten, den Mod-Ordner eintragen und den Port im Router öffnen, wenn der Router das erlaubt.</p>
+        <p class="lead">„Alles einrichten“ lädt MX Bikes von mx-bikes.com (etwa 2,4 GB), richtet Wine ein, installiert eine erste Strecke, gibt den Port im Router frei, wenn der Router das zulässt, und startet den Server.</p>
         <div class="grid2">
           <label>Servername <input name="name" required maxlength="40" value="MX Bikes Server"></label>
-          <label>Passwort zum Beitreten <input name="password" maxlength="40" placeholder="leer = jeder kann beitreten" autocomplete="off"></label>
+          <label>Passwort zum Beitreten <input name="password" maxlength="40" placeholder="leer = offen für alle" autocomplete="off"></label>
         </div>
         <div><button class="btn primary" id="btnAuto">Alles einrichten</button></div>
       </form>
@@ -73,12 +73,12 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <details class="step" data-step="system">
           <summary>Programme auf dem Server</summary>
           <ul class="checks" id="sysChecks"></ul>
-          <p class="hint" id="sysHint" hidden>Fehlt etwas, auf dem Server im Panel-Ordner ausführen: <code>sudo bash install.sh</code></p>
+          <p class="hint" id="sysHint" hidden>Wenn etwas fehlt, im Panel-Ordner auf dem Server ausführen: <code>sudo bash install.sh</code></p>
         </details>
 
         <details class="step" data-step="game">
           <summary>Spieldateien hochladen</summary>
-          <p>Nur nötig, wenn der automatische Download nicht klappt. Der Server braucht die Vollversion von <a href="https://mx-bikes.com/" target="_blank" rel="noopener">mx-bikes.com</a>, nicht die Steam-Version. Für den Server selbst brauchst du keine Lizenz.</p>
+          <p>Nur nötig, wenn der automatische Download nicht klappt. Du brauchst die Vollversion von <a href="https://mx-bikes.com/" target="_blank" rel="noopener">mx-bikes.com</a>, nicht die Steam-Version. Für den Server selbst brauchst du keine Lizenz.</p>
           <ol class="sub">
             <li>Auf einem Windows-PC herunterladen und installieren.</li>
             <li>Den Installationsordner (mit <code>mxbikes.exe</code>) als ZIP packen: alles markieren, „Senden an“, „ZIP-komprimierter Ordner“.</li>
@@ -104,7 +104,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <form id="basicsForm" class="grid2">
             <label>Servername <input name="connection.name" required maxlength="40"></label>
             <label>Max. Spieler <input name="connection.maxclient" type="number" min="2" max="50"></label>
-            <label>Passwort zum Beitreten <input name="connection.password" placeholder="leer = offen" autocomplete="off"></label>
+            <label>Passwort zum Beitreten <input name="connection.password" placeholder="leer = offen für alle" autocomplete="off"></label>
             <label>Admin-Passwort <input name="connection.admin_password" type="password" autocomplete="new-password"></label>
             <label>Port <input name="gamePort" type="number" min="1024" max="65535"></label>
             <div class="form-end"><button class="btn primary" type="submit" disabled>Speichern</button></div>
@@ -114,7 +114,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
 
         <details class="step" data-step="ports">
           <summary>Port freigeben</summary>
-          <p>Port <b id="portLabel">54210</b> muss von außen erreichbar sein. Gib ihn für UDP und TCP frei. Welches Protokoll das Spiel nutzt, ist nicht dokumentiert.</p>
+          <p>Port <b id="portLabel">54210</b> muss von außen erreichbar sein. Gib ihn für UDP und TCP frei.</p>
           <ul class="sub">
             <li>Firewall auf dem Server: <code id="ufwCmd">sudo ufw allow 54210</code></li>
             <li>Router: Weiterleitung auf die Server-IP <span id="ips"></span></li>
@@ -125,8 +125,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <details class="more">
             <summary>Es klappt trotz Weiterleitung nicht</summary>
             <ul class="sub">
-              <li>Von außen testen, z. B. mit dem Handy im Mobilfunknetz. Aus dem eigenen Heimnetz klappt der Test oft nicht.</li>
-              <li>Zeigt der Router eine andere Internet-IP als wieistmeineip.de, oder beginnt sie mit 10., 100.64–100.127, 172.16–172.31 oder 192.168, hat der Anschluss keine eigene IPv4-Adresse (CGNAT, DS-Lite). Dann hilft nur eine öffentliche IPv4 vom Anbieter („Dual Stack“).</li>
+              <li>Teste von außen, z. B. mit dem Handy im Mobilfunknetz. Aus dem eigenen Heimnetz klappt der Test oft nicht.</li>
+              <li>Zeigt der Router eine andere Internet-IP als wieistmeineip.de, oder beginnt sie mit 10., 100.64–100.127, 172.16–172.31 oder 192.168, hat der Anschluss keine eigene IPv4-Adresse (CGNAT, DS-Lite). Dann hilft eine öffentliche IPv4-Adresse vom Anbieter („Dual Stack“) oder playit.gg unter „Erreichbarkeit“.</li>
               <li>Läuft auf dem Server ein VPN, kommen Verbindungen nicht an.</li>
             </ul>
           </details>
@@ -218,9 +218,9 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <label class="check"><input type="checkbox" name="hardcore.force_cockpit"> Nur Cockpit-Kamera</label>
           <label class="check"><input type="checkbox" name="hardcore.no_aids"> Keine Fahrhilfen</label>
           <label class="check"><input type="checkbox" name="collisions.disable"> Kollisionen aus</label>
-          <label class="check"><input type="checkbox" name="event.tracks_shuffle"> Strecken-Rotation zufällig mischen</label>
+          <label class="check"><input type="checkbox" name="event.tracks_shuffle"> Strecken in zufälliger Reihenfolge fahren</label>
           <label>Begrüßung <input name="connection.MOTD"></label>
-          <div><button class="btn primary" type="submit" disabled>Speichern</button> <span class="muted">Gilt nach dem nächsten Neustart.</span></div>
+          <div><button class="btn primary" type="submit" disabled>Speichern</button> <span class="muted">Gilt ab dem nächsten Start.</span></div>
           <p class="state" id="cfgState" role="status"></p>
           <details class="more">
             <summary>Konfigurationsdatei bearbeiten</summary>
@@ -233,7 +233,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <div class="autostart block" data-autostart="mxbikes"></div>
       <details class="more block">
         <summary>Profile</summary>
-        <p class="muted">Speichert alle Einstellungen samt Strecken-Rotation unter einem Namen.</p>
+        <p class="muted">Ein Profil speichert alle Einstellungen und die Strecken-Rotation unter einem Namen.</p>
         <ul class="mods" id="profileList"></ul>
         <form class="row" id="profileForm">
           <input id="profileName" maxlength="40" placeholder="z. B. Supercross-Abend …" aria-label="Name des Profils" required>
@@ -268,7 +268,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <ul class="mods" id="gPlayers"></ul>
         <div id="gAdmin" hidden>
           <h2 class="block">Whitelist</h2>
-          <label class="check"><input type="checkbox" id="gWlOn"> Nur Spieler auf der Whitelist dürfen rein</label>
+          <label class="check"><input type="checkbox" id="gWlOn"> Nur Spieler auf der Whitelist dürfen beitreten</label>
           <form class="row" id="gWlForm">
             <input id="gWlName" placeholder="Minecraft-Name …" aria-label="Minecraft-Name" maxlength="16" autocomplete="off" spellcheck="false">
             <button class="btn" data-act="whitelist-add">Zur Whitelist</button>
@@ -286,17 +286,17 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       </div>
       <form data-sec="settings" id="gSettings" class="cfg narrow" hidden></form>
       <div data-sec="backups" hidden>
-        <p class="muted">Die Welt wird jeden Tag ab 4 Uhr automatisch gesichert. Die letzten 10 Sicherungen bleiben erhalten.</p>
-        <div class="row"><button class="btn primary" type="button" id="btnBackup">Jetzt sichern</button></div>
+        <p class="muted">Das Panel macht jeden Tag ab 4 Uhr ein Backup der Welt und behält die letzten 10.</p>
+        <div class="row"><button class="btn primary" type="button" id="btnBackup">Backup jetzt erstellen</button></div>
         <p class="state" id="gBackupState" role="status"></p>
         <ul class="mods" id="gBackups"></ul>
       </div>
       <div data-sec="content" hidden>
         <div id="acPc" hidden>
           <h2>Deine Autos und Strecken vom PC</h2>
-          <p class="muted">Das kleine PC-Programm findet dein Assetto Corsa (Steam) und packt von allen Autos und Strecken, auch den originalen und deinen Mods, nur das, was der Server braucht, in eine ZIP auf deinem Desktop. Meist sind das nur ein paar MB. Die ZIP dann hier unten hochladen.</p>
+          <p class="muted">Das PC-Programm sucht dein Assetto Corsa (Steam) und packt von allen Autos und Strecken, auch von deinen Mods, nur die Dateien für den Server in eine ZIP auf deinem Desktop. Meist sind das ein paar MB. Die ZIP lädst du unten hoch.</p>
           <p><a class="btn primary" href="/ac-server-inhalt.cmd" download>PC-Programm herunterladen</a></p>
-          <p class="muted">Doppelklick auf die Datei. Warnt Windows („Der Computer wurde durch Windows geschützt“): „Weitere Informationen“ → „Trotzdem ausführen“. Neue Mods später einfach wieder so hochladen oder einzeln von assettoworld.com.</p>
+          <p class="muted">Starte die Datei mit Doppelklick. Zeigt Windows „Der Computer wurde durch Windows geschützt“, klick auf „Weitere Informationen“ → „Trotzdem ausführen“. Neue Mods kommen später genauso auf den Server, oder einzeln von assettoworld.com.</p>
         </div>
         <form id="gLineup" class="cfg narrow" hidden>
           <h2>Rennen</h2>
@@ -304,7 +304,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
             <label>Strecke <select name="track" id="luTrack"></select></label>
             <label>Variante <select name="layout" id="luLayout"></select></label>
           </div>
-          <p class="muted">Plätze pro Auto (0 = nicht dabei). Die Summe ist die Zahl der Fahrer, die gleichzeitig fahren können.</p>
+          <p class="muted">Plätze pro Auto, 0 = nicht dabei. Zusammen ergeben sie, wie viele gleichzeitig fahren können.</p>
           <input type="search" id="luFilter" placeholder="Auto suchen …" aria-label="Auto suchen" autocomplete="off" hidden>
           <ul class="mods" id="luCars"></ul>
           <div><button class="btn primary">Rennen speichern</button> <span class="muted" id="luTotal"></span></div>
@@ -353,7 +353,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <div class="split">
         <div>
           <h2>Strecken</h2>
-          <p class="muted">Bis zu 10 anhaken. Der Server fährt sie der Reihe nach.</p>
+          <p class="muted">Hak bis zu 10 an. Der Server fährt sie der Reihe nach.</p>
           <ul class="mods" id="trackList"></ul>
           <button class="btn primary" id="btnRotation">Rotation speichern</button>
           <p class="state" id="rotState" role="status"></p>
@@ -369,7 +369,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       </div>
       <details class="more block">
         <summary>Eigene Datei hochladen</summary>
-        <p class="muted">Für Shop-Strecken oder Links, die das Panel nicht selbst laden kann (.pkz, .zip, .rar, .7z).</p>
+        <p class="muted">Für Shop-Mods und Links, die das Panel nicht selbst laden kann (.pkz, .zip, .rar, .7z).</p>
         <div class="row">
           <select id="upKind" aria-label="Art"><option value="track">Strecke</option><option value="bike">Bike</option></select>
           <select id="upCat" aria-label="Kategorie">
@@ -382,7 +382,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <progress id="modProgress" max="1" value="0" hidden></progress>
         <p class="state" id="modState" role="status"></p>
       </details>
-      <p class="hint">Jeder Spieler braucht dieselben Mods (Spieler-Version) in <code>Dokumente\PiBoSo\MX Bikes\mods</code>. „Für Spieler“ führt zur passenden Seite.</p>
+      <p class="hint">Alle Spieler brauchen dieselben Mods (Spieler-Version) in <code>Dokumente\PiBoSo\MX Bikes\mods</code>. „Für Spieler“ öffnet die passende Download-Seite.</p>
     </section>
     <section id="view-settings" class="view" hidden>
       <h1>Einstellungen</h1>
@@ -401,7 +401,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       </form>
 
       <h2 class="block">Anmeldungen</h2>
-      <p class="muted">Meldet alle anderen Browser und Geräte ab, z. B. wenn jemand das Passwort nicht mehr haben soll.</p>
+      <p class="muted">Meldet alle anderen Browser und Geräte ab, z. B. wenn jemand keinen Zugang mehr haben soll.</p>
       <div class="row"><button class="btn" type="button" id="btnLogoutOthers">Alle anderen abmelden</button></div>
       <p class="state" id="sessState" role="status"></p>
     </section>

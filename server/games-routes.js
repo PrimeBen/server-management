@@ -243,7 +243,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
         catch (e) {
           // e.g. Assetto Corsa without playit Premium: fall back to the router
           const r = await reach(g.id, 'router').catch(() => null);
-          step('reach', r ? 'ok' : 'fail', `${e.message}${r ? ' Stattdessen: Router-Freigabe.' : ''}`);
+          step('reach', r ? 'ok' : 'fail', `${e.message}${r ? ' Stattdessen ist der Port im Router freigegeben.' : ''}`);
         }
       } else {
         const r = await reach(g.id, 'router').catch(e => ({ error: e.message }));
@@ -288,7 +288,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     if (id === 'mxbikes') {
       // MX Bikes speaks UDP only; live timing answering shows the server is up
       const live = g.liveState();
-      if (running) add('Server antwortet', !!live?.connected, live?.connected ? '' : 'Das Live-Timing antwortet nicht. Startet er noch?');
+      if (running) add('Server antwortet', !!live?.connected, live?.connected ? '' : 'Das Live-Timing antwortet nicht. Vielleicht startet der Server noch.');
       password = g.password();
     } else {
       for (const p of g.routerPorts().filter(p => p.proto === 'tcp')) {
@@ -300,7 +300,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
         const l = g.lineup();
         const t = l.tracks.find(x => x.id === l.track);
         const cars = l.cars.filter(c => c.slots).map(c => c.name);
-        if (t) needs = `Benötigt werden: Strecke „${t.name}“, Autos: ${cars.join(', ')}`;
+        if (t) needs = `Du brauchst die Strecke „${t.name}“ und diese Autos: ${cars.join(', ')}`;
       }
     }
 
@@ -318,9 +318,9 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       try {
         const port = g.routerPorts()[0].port;
         const r = await upnp.openPort(port, undefined, [...new Set(g.routerPorts().filter(p => p.port === port).map(p => p.proto.toUpperCase()))]);
-        add('Portfreigabe im Router', !r.cgnat, r.cgnat ? 'Keine eigene öffentliche IPv4 (CGNAT). Nutzt playit.gg.' : '');
+        add('Portfreigabe im Router', !r.cgnat, r.cgnat ? 'Keine eigene öffentliche IPv4-Adresse (CGNAT). Nimm playit.gg.' : '');
         if (r.external && !r.cgnat) address = `${r.external}:${port}`;
-      } catch (e) { add('Portfreigabe im Router', false, `${e.message}. Ist der Port von Hand freigegeben, kann es trotzdem gehen.`); }
+      } catch (e) { add('Portfreigabe im Router', false, `${e.message}. Wenn du den Port von Hand freigegeben hast, kann es trotzdem gehen.`); }
     }
 
     const share = [
