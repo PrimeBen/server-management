@@ -30,8 +30,8 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 function writeJson(file, data) {
-  fs.mkdirSync(dir(), { recursive: true });
-  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2));
+  fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 });
   fs.renameSync(file + '.tmp', file);
 }
 const state = () => readJson(stateFile(), { games: {} });

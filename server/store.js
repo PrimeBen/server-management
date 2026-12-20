@@ -3,7 +3,9 @@ const path = require('path');
 
 const DATA = path.resolve(process.env.MXB_DATA || path.join(__dirname, '..', 'data'));
 const SETTINGS_FILE = path.join(DATA, 'panel.json');
-fs.mkdirSync(DATA, { recursive: true });
+// The data folder holds the password hash, the Discord webhook, playit's key and the sessions: owner only.
+fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(DATA, 0o700); } catch {}
 
 const defaults = {
   panelPort: 8095,
@@ -27,7 +29,7 @@ function readJson(file) {
     if (e.code === 'ENOENT') return {};
     const name = path.basename(file);
     const copy = `${file}.kaputt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    try { fs.copyFileSync(file, copy); } catch {}
+    try { fs.copyFileSync(file, copy); fs.chmodSync(copy, 0o600); } catch {}
     let data = {}, restored = false;
     try { data = parse(file + '.bak'); restored = true; } catch {}
     const msg = `${name} ist beschädigt (${e.message.replace(/[\x00-\x1f]/g, '?')}). Kopie: ${path.basename(copy)}. ${restored ? `Die letzte Sicherung ${name}.bak wird benutzt.` : 'Keine brauchbare Sicherung, es gelten die Standardwerte.'}`;
@@ -40,9 +42,12 @@ function readJson(file) {
 // so a crash mid-write can't wipe it.
 function writeJson(file, data) {
   try { parse(file); fs.copyFileSync(file, file + '.bak'); } catch {}
-  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2));
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 });
   fs.renameSync(file + '.tmp', file);
 }
+
+// files written by older versions with the default permissions
+for (const f of ['panel.json', 'panel.json.bak', 'sessions.json', 'history.json']) { try { fs.chmodSync(path.join(DATA, f), 0o600); } catch {} }
 
 let settings = { ...defaults, ...readJson(SETTINGS_FILE) };
 

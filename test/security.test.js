@@ -209,3 +209,18 @@ test('deadline: a request body that stops coming is cut (slowloris), uploads are
     assert.equal(kept, -1, 'an upload may be slow');
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+test('browser: links from the network only become http(s) hrefs, every target=_blank has noopener', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const safeUrl = new Function(`${src.match(/const safeUrl = [^\n]*/)[0]}; return safeUrl;`)();
+  for (const bad of ['javascript:alert(1)', ' javascript:alert(1)', 'JaVaScRiPt:x', 'data:text/html,<script>', 'vbscript:x', '//evil.example', '']) assert.equal(safeUrl(bad), '#', bad);
+  assert.equal(safeUrl('https://mxb-mods.com/x'), 'https://mxb-mods.com/x');
+  // no href built from a value without safeUrl, except fixed in-page links
+  for (const m of src.matchAll(/href="\$\{(?!esc\(safeUrl)([^}]*)\}/g)) assert.match(m[1], /^(st\.href|'\/api|`\/api)|currentGame|^id/, `unchecked href: ${m[0]}`);
+  for (const f of ['app.js', 'index.html']) {
+    const text = fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+    for (const m of text.matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)) assert.match(m[0], /rel="noopener/, m[0]);
+  }
+  // nothing writes untrusted markup through document.write or eval-like calls
+  assert.ok(!/document\.write|\beval\(|new Function\(/.test(src));
+});

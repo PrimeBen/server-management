@@ -248,7 +248,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const src = readSources();
     if (!list.some(f => Object.hasOwn(src, f))) return;
     for (const f of list) delete src[f];
-    fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+    store.writeJson(sourcesFile, src);
   }
 
   // A deleted or replaced track must not stay in the rotation (the server would fail to load it).
@@ -323,7 +323,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       const src = readSources();
       replaceOldVersions(src, postUrl, link.url, offered, placed, kind);
       for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, url: link.url, image: String(image || ''), installedAt: new Date().toISOString() };
-      fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+      store.writeJson(sourcesFile, src);
       return placed;
     } finally {
       if (file) fs.rmSync(path.dirname(file), { recursive: true, force: true });
