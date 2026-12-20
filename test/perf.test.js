@@ -146,3 +146,35 @@ test('GET /api/installed: cached while nothing changed, rebuilt after every kind
     assert.deepEqual((await get()).json.tracks, []);
   } finally { panel.kill('SIGKILL'); }
 });
+
+test('static files: index.html links app.js and style.css with a version, only that version is cached for a year', async () => {
+  const { spawn, execFileSync } = require('child_process');
+  const http = require('http');
+  const zlib = require('zlib');
+  const INDEX = path.join(__dirname, '..', 'server', 'index.js');
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-static-'));
+  const port = 19000 + Math.floor(Math.random() * 900);
+  const env = { ...process.env, MXB_DATA: DATA, PORT: String(port) };
+  execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });
+  const panel = spawn(process.execPath, [INDEX], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise(r => panel.stdout.on('data', d => /läuft auf/.test(d) && r()));
+  const get = (p, headers = {}) => new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port, path: p, headers: { 'Accept-Encoding': 'gzip', ...headers } }, res => {
+    const c = [];
+    res.on('data', d => c.push(d));
+    res.on('end', () => { const b = Buffer.concat(c); resolve({ res, text: (res.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(b) : b).toString() }); });
+  }).on('error', reject));
+  try {
+    const idx = await get('/');
+    const [, v] = /src="app\.js\?v=(\w+)"/.exec(idx.text);
+    assert.match(idx.text, new RegExp(`href="style\\.css\\?v=${v}"`));
+    assert.equal(idx.res.headers['cache-control'], 'public, max-age=0', 'index.html is always revalidated');
+    const js = await get(`/app.js?v=${v}`);
+    assert.equal(js.res.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.equal(js.text, fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), 'content is untouched');
+    assert.equal((await get(`/style.css?v=${v}`)).res.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.equal((await get('/app.js?v=bogus')).res.headers['cache-control'], 'public, max-age=0', 'other versions are not cached forever');
+    assert.equal((await get('/app.js')).res.headers['cache-control'], 'public, max-age=0');
+    assert.equal((await get('/', { 'If-None-Match': idx.res.headers.etag })).res.statusCode, 304);
+    assert.ok(!/\?v=/.test((await get('/', { 'Accept-Encoding': 'identity' })).text), 'without gzip the file is served as it is');
+  } finally { panel.kill('SIGKILL'); }
+});
