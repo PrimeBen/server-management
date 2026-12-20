@@ -43,6 +43,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.put('/api/upload/game', wrap(req => withGameLock(async () => {
     idleUpload(req);
     const zip = await receive(req, req.query.name || 'game.zip');
+    req.setTimeout(0); // unpacking sends nothing for minutes: the answer must still arrive
     try { return await installGameFolder(dest => files.extract(zip, dest)); }
     finally { fs.rmSync(path.dirname(zip), { recursive: true, force: true }); }
   })));
@@ -262,6 +263,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const kind = req.query.kind === 'bike' ? 'bike' : 'track';
     idleUpload(req);
     const file = await receive(req, req.query.name);
+    req.setTimeout(0);
     try { return { placed: (await files.installFile(file, kind, req.query.category, modsDir(), store.paths.tmp)).map(p => path.basename(p)) }; }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
   }));

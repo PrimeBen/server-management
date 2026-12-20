@@ -681,7 +681,7 @@ function withPacks(items, packs, row, kind) {
       <summary>
         ${thumb(p)}
         <span class="name" title="${esc(p.title)}">${esc(p.title || 'Paket')}</span>
-        <span class="cat">${members.length} ${kind === 'bike' ? 'Bike' : 'Strecke'}${members.length === 1 ? '' : kind === 'bike' ? 's' : 'n'}</span>
+        <span class="cat">${p.files.length} ${kind === 'bike' ? 'Bike' : 'Strecke'}${p.files.length === 1 ? '' : kind === 'bike' ? 's' : 'n'}</span>
         ${upd ? `<button class="upd" data-update="${kind}" data-file="${esc(upd.file)}">Update</button>` : ''}
         ${p.link ? `<a class="cat" href="${esc(p.link)}" target="_blank" rel="noopener">Für Spieler</a>` : ''}
         <button class="btn small danger" data-delpack="${kind}" data-key="${esc(p.key)}" data-title="${esc(p.title)}" data-count="${p.files.length}">Löschen</button>

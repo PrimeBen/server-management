@@ -130,7 +130,7 @@ test('downloads: a host that stops sending is cut after the idle time, an HTML p
     assert.ok(Date.now() - t < 3000);
     await assert.rejects(download({ url: `${base}/noheaders/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300 }), /hängt/);
     await assert.rejects(download({ url: `${base}/page/x.zip`, host: 'direct' }, dir), /Webseite statt einer Datei/);
-    await assert.rejects(installGame(path.join(dir, 'game'), () => {}, `${base}/stall/`, () => {}, { idleMs: 300 }), /kein Download gefunden|hängt/);
+    await assert.rejects(installGame(path.join(dir, 'game'), () => {}, `${base}/stall/`, () => {}, { idleMs: 300 }), /hängt/);
     assert.deepEqual(fs.readdirSync(dir), [], 'no temp folders left');
   } finally {
     server.closeAllConnections(); server.close();

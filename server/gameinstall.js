@@ -9,8 +9,8 @@ const { idleFetch, germanError } = require('./net');
 
 const PAGE = 'https://mx-bikes.com/?page=downloads';
 
-async function installerUrl(page = PAGE) {
-  const html = await (await idleFetch(page, { idleMs: 60e3 }).catch(e => { throw germanError(e); })).text().catch(e => { throw germanError(e); });
+async function installerUrl(page = PAGE, idleMs = 60e3) {
+  const html = await (await idleFetch(page, { idleMs }).catch(e => { throw germanError(e); })).text().catch(e => { throw germanError(e); });
   const m = html.match(/href="([^"]*mxbikes-[\w.-]+\.exe)"/i);
   if (!m) throw new Error('Auf mx-bikes.com wurde kein Download gefunden. Lade die Spieldateien als ZIP hoch: „Von Hand einrichten“ → „Spieldateien hochladen“.');
   const url = new URL(m[1], page);
@@ -46,7 +46,7 @@ function skipToZip(limit = 16 << 20) {
 
 // Downloads and unpacks into dest (needs room for the ZIP next to it while unpacking). Returns the installer's file name (it carries the version, e.g. mxbikes-beta21g.exe).
 async function installGame(dest, onProgress = () => {}, page = PAGE, onUnpack = () => {}, { idleMs } = {}) {
-  const url = await installerUrl(page);
+  const url = await installerUrl(page, idleMs);
   const r = await idleFetch(url, { idleMs }).catch(e => { throw germanError(e); });
   const { res } = r;
   if (!res.ok || !res.body) { r.stop(); throw new Error(`Download fehlgeschlagen (${res.status})`); }
