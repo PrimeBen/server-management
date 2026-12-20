@@ -228,6 +228,7 @@ async function runAgent() {
   if (!fs.existsSync(binFile())) {
     agent.push('[Panel] playit-Agent wird heruntergeladen …');
     await download();
+    if (!secret()) return; // unlinked (reset) during the download: an agent without key would ask for its own claim
   }
   agent.start(binFile(), ['--secret-path', secretFile(), '--socket-path', path.join(dir(), 'playitd.sock'), '-l', path.join(dir(), 'playit.log')], { cwd: dir() });
 }
