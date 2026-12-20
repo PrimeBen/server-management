@@ -13,7 +13,7 @@ const { download } = require('./download');
 const { installGame } = require('./gameinstall');
 const game = require('./games/mxbikes');
 
-module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame }) {
+module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable }) {
   game.proc.events.on('log', l => broadcast('log', l));
   game.proc.events.on('status', s => broadcast('status', s));
   // Live timing can send many packets per second; the browser gets at most one update per second.
@@ -330,7 +330,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       { key: 'wine', name: 'Wine einrichten' },
       { key: 'config', name: 'Einstellungen und Mod-Ordner' },
       { key: 'track', name: 'Erste Strecke installieren' },
-      { key: 'port', name: 'Port freigeben' },
+      { key: 'port', name: 'Erreichbar machen' },
       { key: 'start', name: 'Server starten' },
     ];
     const update = patch => job('setup', { id: 'setup', title: 'Einrichtung', steps, ...patch });
@@ -394,23 +394,13 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       }
 
       step('port', 'run');
-      const port = store.get().gamePort;
-      let result = { port, ips: game.checks().ips };
-      // The panel targets the Linux server; a Windows PC is only a preview and must not open ports on its router.
-      const viaPlayit = playit.gameInfo('mxbikes');
-      if (viaPlayit.on) { result = { ...result, upnp: true, external: viaPlayit.ports?.game?.address }; step('port', 'skip', 'läuft über playit.gg'); }
-      else if (!linux) step('port', 'skip', 'nur auf dem Linux-Server');
-      else try {
-        const r = await upnp.openPort(port);
-        store.save({ upnp: true });
-        result = { ...result, upnp: true, external: r.external, cgnat: r.cgnat };
-        step('port', r.cgnat ? 'fail' : 'ok', r.cgnat
-          ? `Freigegeben, aber der Anschluss hat keine eigene öffentliche IPv4-Adresse (${r.external}). Von außen kommt so niemand drauf.`
-          : `Port ${port} ist freigegeben`);
-      } catch (e) {
-        step('port', 'fail', e.message);
-        result.upnp = false;
-      }
+      // playit.gg when linked (no router forwarding then), otherwise the router (games-routes.js)
+      const r = await makeReachable('mxbikes');
+      const result = {
+        port: store.get().gamePort, ips: game.checks().ips,
+        upnp: !!(r.playit || r.router), external: r.playit ? r.address : r.router?.external, cgnat: !!r.router?.cgnat,
+      };
+      step('port', r.state, r.note);
 
       step('start', 'run');
       if (!linux) step('start', 'skip', 'nur auf dem Linux-Server');

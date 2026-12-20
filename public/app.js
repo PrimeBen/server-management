@@ -9,10 +9,13 @@ function api(path, opts) {
   return inflight.get(path);
 }
 async function request(path, opts) {
-  const res = await fetch(path, {
-    ...opts,
-    headers: opts.body && typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      ...opts,
+      headers: opts.body && typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : undefined,
+    });
+  } catch { throw new Error('Panel nicht erreichbar. Prüf die Verbindung, vielleicht startet das Panel gerade neu. Versuch es gleich noch einmal.'); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.endsWith('/login')) { showLogin(); throw new Error(data.error || 'Bitte anmelden'); }
   if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
@@ -54,7 +57,7 @@ function upload(url, file, progressEl) {
       try { data = JSON.parse(xhr.responseText); } catch {}
       xhr.status < 300 ? resolve(data) : reject(new Error(data.error || `Fehler ${xhr.status}`));
     };
-    xhr.onerror = () => { progressEl.hidden = true; reject(new Error('Upload abgebrochen')); };
+    xhr.onerror = () => { progressEl.hidden = true; reject(new Error('Upload abgebrochen: Panel nicht erreichbar. Prüf die Verbindung und versuch es noch einmal.')); };
     xhr.send(file);
   });
 }
@@ -118,9 +121,11 @@ function renderPower() {
   const s = gameStatus[currentGame] || { running: false };
   $('#statusDot').classList.toggle('on', !!s.running);
   $('#statusText').textContent = sseDown ? 'Verbindung zum Panel unterbrochen …'
+    : s.stopping ? 'Wird gestoppt …'
     : s.running ? `Läuft seit ${new Date(s.since).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : 'Aus';
   running = !!s.running;
-  $('#btnPower').textContent = s.running ? 'Stoppen' : 'Starten';
+  $('#btnPower').textContent = s.stopping ? 'Wird gestoppt …' : s.running ? 'Stoppen' : 'Starten';
+  $('#btnPower').disabled = !!s.stopping;
   $('#btnPower').classList.toggle('primary', !s.running);
   $('#plateNum').textContent = currentGame === 'mxbikes' ? mxPort : GAME_PLATE[currentGame] || '';
 }
@@ -133,10 +138,14 @@ function announceJob(j, prev) {
   if (prev?.state === j.state) return;
   $('#jobsAnnounce').textContent = `${j.title}: ${JOB_SAY[j.state] || j.state}${j.state === 'fehler' && j.error ? `. ${j.error}` : ''}`;
 }
+// Running jobs always, plus the newest 5 finished ones (the map is in start order, newest last).
+const jobRunning = j => j.state === 'lädt' || j.state === 'entpackt';
 function renderJobs() {
-  const list = [...jobs.values()].slice(-5);
+  const all = [...jobs.values()];
+  const done = all.filter(j => !jobRunning(j)).slice(-5);
+  const list = all.filter(j => jobRunning(j) || done.includes(j));
   setHTML($('#jobs'), (list.length ? '<h2 class="jobs-head">Aufgaben</h2>' : '') + list.map(j => `
-    <div class="job"><b>${esc(j.title)}</b>${j.steps && j.state === 'lädt' ? esc(j.steps.find(x => x.state === 'run')?.name || '') : ''}
+    <div class="job"><b>${esc(j.title)}</b>${j.state === 'lädt' ? esc(j.steps ? j.steps.find(x => x.state === 'run')?.name || '' : j.step || '') : ''}
       ${j.state === 'lädt' ? (j.progress || !j.bytes ? `<progress max="1" value="${j.progress || 0}"></progress>` : `${(j.bytes / 2 ** 20).toFixed(0)} MB geladen`) : ''}
       ${j.state === 'entpackt' ? 'Wird entpackt …' : ''}
       ${j.state === 'fertig' ? 'Installiert' : ''}
@@ -146,12 +155,22 @@ function renderJobs() {
 function connectEvents() {
   es?.close();
   es = new EventSource('/api/events');
-  es.onerror = () => { sseDown = true; renderPower(); }; // EventSource reconnects by itself and then sends init again
+  // EventSource reconnects by itself and then sends init again. It gives up for good on an error answer
+  // (logged out, 502 from a proxy during a panel restart): then ask whether the login is still valid.
+  es.onerror = () => {
+    sseDown = true;
+    renderPower();
+    if (es.readyState === EventSource.CLOSED) setTimeout(checkLogin, 3000);
+  };
   es.addEventListener('init', e => {
     const d = JSON.parse(e.data);
     sseDown = false;
     setLog(consoleEl, d.log);
     setStatus(d.status);
+    // every game: after a gap Minecraft or Assetto Corsa may have stopped meanwhile
+    for (const [id, st] of Object.entries(d.games || {})) if (id !== 'mxbikes') setStatus(st, id);
+    if (currentGame !== 'mxbikes') loadGame(true);
+    jobs.clear(); // jobs that ended or vanished (panel restart) during the gap
     d.jobs.forEach(j => jobs.set(j.id, j));
     renderJobsSoon();
     if (jobs.has('setup')) renderSetupJob(jobs.get('setup'));
@@ -165,7 +184,9 @@ function connectEvents() {
   es.addEventListener('playit', e => renderReach(JSON.parse(e.data)));
   es.addEventListener('job', e => {
     const j = JSON.parse(e.data);
-    announceJob(j, jobs.get(j.id));
+    const prev = jobs.get(j.id);
+    announceJob(j, prev);
+    if (prev && !jobRunning(prev) && jobRunning(j)) jobs.delete(j.id); // started again: newest, to the end
     jobs.set(j.id, j);
     renderJobsSoon();
     if (j.id === 'setup') renderSetupJob(j);
@@ -173,6 +194,16 @@ function connectEvents() {
     if (j.state === 'fertig' && location.hash === '#installed') loadInstalled();
     if (/^(install|content)-/.test(j.id) && j.state !== 'lädt' && currentGame !== 'mxbikes') loadGameSoon('content');
   });
+}
+let loginCheck = 0;
+async function checkLogin() {
+  if (es?.readyState !== EventSource.CLOSED || loginCheck) return;
+  loginCheck = 1;
+  try {
+    const r = await api('/api/me');
+    if (r.authed) connectEvents(); else { es.close(); showLogin(); }
+  } catch { setTimeout(checkLogin, 5000); } // panel not back yet
+  finally { loginCheck = 0; }
 }
 // Progress ticks arrive many times a second: the job list is drawn at most once per frame.
 let jobsFrame = 0;
@@ -196,7 +227,7 @@ $('#btnPower').addEventListener('click', async () => {
     if (running) await post('/api/server/stop');
     else { await post('/api/server/start'); location.hash = '#server'; }
   } catch (e) { setState($('#powerState'), e.message, 'bad'); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = !!gameStatus[currentGame]?.stopping; }
 });
 $('#cmdForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -884,29 +915,45 @@ $('#profileList').addEventListener('click', async e => {
 // ---------- Schedule ----------
 const DAYS = [[1, 'Mo'], [2, 'Di'], [3, 'Mi'], [4, 'Do'], [5, 'Fr'], [6, 'Sa'], [0, 'So']];
 let schedRowId = 0;
-function schedRow(e = { game: 'mxbikes', days: [5, 6], start: '19:00', stop: '23:00' }) {
+function schedRow(e = { game: 'mxbikes', days: [5, 6], start: '19:00', stop: '23:00' }, problem = '') {
   const id = schedRowId++;
   const div = document.createElement('div');
   div.className = 'sched-row';
+  // the stored game is always an option, even if the game list is not loaded: saving must not move the row
+  const game = e.game || 'mxbikes';
+  const opts = [{ id: 'mxbikes', name: 'MX Bikes' }, ...games];
+  if (!opts.some(g => g.id === game)) opts.push({ id: game, name: game });
   div.innerHTML = `
-    <select data-f="game" aria-label="Spiel Zeile ${id + 1}">${[{ id: 'mxbikes', name: 'MX Bikes' }, ...games].map(g =>
-      `<option value="${g.id}" ${g.id === (e.game || 'mxbikes') ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+    <select data-f="game" aria-label="Spiel Zeile ${id + 1}">${opts.map(g =>
+      `<option value="${esc(g.id)}" ${g.id === game ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
     <div class="days" role="group" aria-label="Tage">${DAYS.map(([d, n]) =>
       `<label><input type="checkbox" value="${d}" ${e.days.includes(d) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
     <label class="check">Start <input type="time" data-f="start" value="${esc(e.start)}" aria-label="Startzeit Zeile ${id + 1}"></label>
     <label class="check">Stopp <input type="time" data-f="stop" value="${esc(e.stop)}" aria-label="Stoppzeit Zeile ${id + 1}"></label>
-    <button class="btn small danger" type="button" data-delrow>Entfernen</button>`;
+    <button class="btn small danger" type="button" data-delrow>Entfernen</button>
+    <small class="muted" data-overnight></small>
+    ${problem ? `<p class="err">Diese Zeile ist ungültig: ${esc(problem)}</p>` : ''}`;
   $('#schedRows').append(div);
+  markOvernight(div);
+}
+// A stop earlier than the start runs over midnight (19:00 to 18:00 is 23 hours): say so on the row.
+function markOvernight(row) {
+  const a = row.querySelector('[data-f="start"]').value, b = row.querySelector('[data-f="stop"]').value;
+  row.querySelector('[data-overnight]').textContent = a && b && b < a ? `über Mitternacht: endet am nächsten Tag um ${b}` : '';
 }
 async function loadSchedule() {
+  $('#btnSchedSave').disabled = true; // an empty list after a failed load would overwrite the schedule
   try {
     const s = await api('/api/schedule');
     $('#serverTime').textContent = s.serverTime;
     $('#schedRows').innerHTML = '';
-    s.entries.forEach(schedRow);
+    s.entries.forEach((e, i) => schedRow(e, s.problems?.[i]));
     if (!s.entries.length) $('#schedRows').innerHTML = '<p class="muted">Kein Zeitplan. Der Server läuft nur, wenn du ihn von Hand startest.</p>';
-  } catch {}
+    $('#btnSchedSave').disabled = false;
+    setState($('#schedState'), '');
+  } catch (e) { setState($('#schedState'), `Zeitplan konnte nicht geladen werden: ${e.message} Lad die Seite neu, bevor du speicherst.`, 'bad'); }
 }
+$('#schedRows').addEventListener('input', e => { const r = e.target.closest('.sched-row'); if (r && e.target.type === 'time') markOvernight(r); });
 $('#btnSchedAdd').addEventListener('click', () => { $('#schedRows').querySelector('p')?.remove(); schedRow(); });
 $('#schedRows').addEventListener('click', e => { if (e.target.dataset.delrow !== undefined) e.target.closest('.sched-row').remove(); });
 $('#btnSchedSave').addEventListener('click', async () => {
@@ -916,7 +963,7 @@ $('#btnSchedSave').addEventListener('click', async () => {
     start: r.querySelector('[data-f="start"]').value,
     stop: r.querySelector('[data-f="stop"]').value,
   }));
-  try { await post('/api/schedule', { entries }); setState($('#schedState'), 'Zeitplan gespeichert', 'ok'); }
+  try { await post('/api/schedule', { entries }); setState($('#schedState'), 'Zeitplan gespeichert', 'ok'); loadSchedule(); renderAutostart(); }
   catch (e) { setState($('#schedState'), e.message, 'bad'); }
 });
 
@@ -942,7 +989,8 @@ async function loadSystem() {
     setHTML($('#sys'), `
       <dt>CPU</dt><dd>${Math.round(s.cpu * 100)} %</dd>
       <dt>RAM</dt><dd>${gb(s.memTotal - s.memFree)} / ${gb(s.memTotal)} GB</dd>
-      ${s.disk ? `<dt>Speicher frei</dt><dd>${gb(s.disk.free)} GB</dd>` : ''}`);
+      ${s.disk ? `<dt>Speicher frei</dt><dd>${gb(s.disk.free)} GB</dd>` : ''}
+      ${(s.problems || []).map(p => `<dt>Achtung</dt><dd class="err">${esc(p)}</dd>`).join('')}`);
   } catch {}
 }
 
@@ -1037,7 +1085,8 @@ $('#gInstallRow').addEventListener('click', async e => {
 async function loadPlayers(fresh) {
   let list = [];
   if (fresh) showLoading($('#gPlayers'));
-  try { list = await api(`/api/g/${currentGame}/players`); } catch {}
+  try { list = await api(`/api/g/${currentGame}/players`); }
+  catch (e) { return setHTML($('#gPlayers'), `<li class="empty err">Spielerliste nicht abrufbar: ${esc(e.message)}</li>`); }
   const acts = currentGame === 'minecraft' ? n => `<span class="row-actions"><button class="link" data-act="op" data-name="${esc(n)}">OP geben</button><button class="btn small" data-act="kick" data-name="${esc(n)}">Kicken</button><button class="btn small danger" data-act="ban" data-name="${esc(n)}">Sperren</button></span>` : () => '';
   setHTML($('#gPlayers'), list.length ? list.map(p => `<li><span class="name">${esc(p.name)}</span><span class="cat">${esc(p.car || '')}</span>${acts(p.name)}</li>`).join('')
     : `<li class="empty">${gameStatus[currentGame]?.running ? 'Gerade ist niemand online.' : 'Der Server läuft nicht.'}</li>`);
@@ -1155,7 +1204,7 @@ function playitBlock(p, id, info) {
   if (p.preview) return '<p class="muted">playit.gg läuft nur auf dem Linux-Server, nicht in der Vorschau unter Windows.</p>';
   if (claimRunning(c)) {
     const live = c.state === 'verbindet'
-      ? (c.phase === 'Tunnel' ? 'Bestätigt. Tunnel wird angelegt …' : 'Bestätigt. playit-Agent wird eingerichtet …')
+      ? (c.phase === 'Tunnel' ? (p.agentWaiting ? 'Bestätigt. Warte, bis der playit-Agent online ist …' : 'Bestätigt. Tunnel wird angelegt …') : 'Bestätigt. playit-Agent wird eingerichtet …')
       : CLAIM_PHASE[c.phase] || 'Wartet auf playit.gg …';
     return `<div class="claim">
       <ol class="claim-steps">
@@ -1184,6 +1233,8 @@ function playitBlock(p, id, info) {
   return `<p class="playit-status"><i class="dot${p.agent?.running && !p.revoked ? ' on' : ''}"></i>Verbunden mit playit.gg · ${agent} · ${p.tunnels} Tunnel</p>
     ${p.revoked ? '<p class="err">Der playit-Schlüssel gilt nicht mehr, z. B. weil der Agent im playit-Konto gelöscht wurde.</p><div class="row"><button class="btn primary" data-relink="' + id + '">Trennen und neu verbinden</button></div>' : ''}
     ${p.agentError ? `<p class="err">${esc(p.agentError)}</p>` : ''}
+    ${p.agentLog?.length ? `<details><summary>Log des playit-Agenten</summary><pre class="console">${esc(p.agentLog.join('\n'))}</pre></details>` : ''}
+    ${p.agentWaiting ? '<p class="muted">Warte, bis der playit-Agent online ist …</p>' : ''}
     ${!p.revoked && !p.agent?.running && !p.agentStarting ? '<div class="row"><button class="btn" data-agent>playit-Agent starten</button></div>' : ''}
     ${mine ? `<p class="err">${esc(mine)}</p>` : ''}
     ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Der Port hat sich geändert. Starte den Server neu.</p>' : ''}
@@ -1248,8 +1299,7 @@ document.addEventListener('click', async e => {
   try {
     if (b.dataset.check) return void runCheck(b.dataset.check, el.querySelector('.check-result'));
     if (b.hasAttribute('data-copy')) {
-      const t = el.querySelector('.check-result textarea');
-      await navigator.clipboard.writeText(t.value).catch(() => { t.select(); document.execCommand('copy'); });
+      await copyText(el.querySelector('.check-result textarea').value);
       b.textContent = 'Kopiert';
       return;
     }
@@ -1260,18 +1310,17 @@ document.addEventListener('click', async e => {
     if (b.hasAttribute('data-unlink') || b.dataset.relink) {
       if (b.hasAttribute('data-unlink') && !confirm('playit.gg trennen? Die Tunnel, die das Panel angelegt hat, verschwinden dann aus deinem playit-Konto.')) return;
       setState(st, 'playit wird getrennt …');
-      await post('/api/playit/reset');
+      const r = await post('/api/playit/reset');
       if (b.dataset.relink) await post('/api/playit/claim', { game: b.dataset.relink });
-      setState(st, '');
+      setState(st, r.warning || '', r.warning ? 'bad' : '');
       await renderReach(true);
       return;
     }
     if (b.dataset.mode) {
       setState(st, b.dataset.mode === 'playit' ? 'Tunnel wird angelegt …' : 'Router wird gefragt …');
-      const before = Object.values(playitState?.games?.[b.dataset.id]?.on ? playitState.games[b.dataset.id].ports || {} : {}).map(x => x.address);
       const r = await post(`/api/g/${b.dataset.id}/reach`, { mode: b.dataset.mode });
-      // the port only changes when playit handed out a new address
-      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart && !before.includes(r.address) ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
+      // restart: the server runs on the old port (the server only says so when the port really changed)
+      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
         : typeof r.router === 'string' ? `Router: ${r.router}` : `Port im Router freigegeben${r.router?.external ? `, Adresse: ${r.router.external}` : ''}`;
       setState(st, msg, 'ok');
       renderReach(true);
@@ -1364,6 +1413,7 @@ async function renderAutostart() {
     el.innerHTML = `<h2>Automatik</h2>
       <label class="check"><input type="checkbox" data-as="restart" ${a.restart ? 'checked' : ''}> Nach einem Absturz neu starten</label>
       <label class="check"><input type="checkbox" data-as="boot" ${a.boot ? 'checked' : ''}> Starten, wenn der Server-Rechner hochfährt</label>
+      ${a.scheduled ? '<p class="muted">Zeitplan hat Vorrang: Nach dem Hochfahren startet der Server nur, wenn laut Zeitplan gerade seine Zeit ist.</p>' : ''}
       <p class="state" data-as-state role="status"></p>`;
     el.onchange = async () => {
       const v = k => el.querySelector(`[data-as="${k}"]`).checked;
@@ -1527,8 +1577,7 @@ async function boot() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   connectEvents();
-  try { games = await api('/api/games'); for (const g of games) gameStatus[g.id] = g.status; } catch {}
-  renderSwitch();
+  await loadGames();
   renderReach();
   if (!location.hash) { // reopen the game used last time
     let last = 'mxbikes';
@@ -1540,5 +1589,16 @@ async function boot() {
   systemTimer ??= setInterval(loadSystem, 10000); // boot() runs again after a re-login
 }
 let systemTimer;
+// The game switcher: retried until it works, otherwise Minecraft and Assetto Corsa would just be missing.
+async function loadGames(retry = 0) {
+  let ok = true;
+  try { games = await api('/api/games'); for (const g of games) gameStatus[g.id] = g.status; }
+  catch {
+    ok = false;
+    setTimeout(() => loadGames(retry + 1).then(done => { if (done && /^#g\//.test(location.hash)) route(); }), Math.min(2000 * 2 ** retry, 30000));
+  }
+  renderSwitch();
+  return ok;
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden && systemTimer) loadSystem(); });
 api('/api/me').then(r => (r.authed ? boot() : showLogin()));

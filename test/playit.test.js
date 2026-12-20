@@ -8,12 +8,14 @@ const http = require('http');
 process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-playit-'));
 const playit = require('../server/playit');
 playit.cfg.pollMs = 5;
+playit.cfg.agentPollMs = 10;
 
 // Fake api.playit.gg: claim flow, tunnel creation (TCP needs premium), addresses appear after one poll.
 // opts.setup: list of answers for /claim/setup ('500' = server error, '{...}' = fail reason), last one repeats.
 function fakeApi(opts = {}) {
   const calls = [];
   const setup = [...(opts.setup || ['WaitingForUserVisit', 'UserAccepted'])];
+  let tooOld = opts.tooOld || 0; // first n tunnel creations: the agent has not registered yet
   const tunnels = [], pending = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -44,11 +46,13 @@ function fakeApi(opts = {}) {
         return ok({ agent_id: 'agent-1', tunnels, pending: [], permissions: { is_self_managed: true } });
       }
       if (req.url === '/tunnels/create') {
+        if (tooOld === Infinity || tooOld-- > 0) return fail('AgentVersionTooOld');
         if (b.port_type !== 'udp' && !b.tunnel_type) return fail('RequiresPlayitPremium');
         pending.push({ id: 'tunnel-' + calls.length, name: b.name });
         return ok({ id: 'tunnel-' + calls.length });
       }
       if (req.url === '/tunnels/delete') {
+        if (opts.deleteFails) return fail('Internal');
         const i = tunnels.findIndex(t => t.id === b.tunnel_id);
         if (i < 0) return fail('TunnelNotFound');
         tunnels.splice(i, 1);
@@ -195,4 +199,92 @@ test('playit: unlinking while the agent is still downloading does not start it a
     await starting.catch(() => {});
     assert.equal(playit.agent.status().running, false);
   } finally { playit.agent.stop(); f.server.close(); }
+});
+
+test('playit: right after linking, "AgentVersionTooOld" means the agent is not online yet: wait and retry', async () => {
+  const f = await fakeApi({ tooOld: 3 });
+  // a stand-in agent that stays up (on Linux the real start would fail on the fake binary)
+  Object.assign(playit.cfg, { command: [process.execPath, ['-e', 'setTimeout(() => {}, 3000)', '--']], startCheckMs: 20 });
+  playit.onLinked(async game => ({ address: (await playit.ensureTunnels(game, UDP)).game.address }));
+  let sawWaiting = false;
+  const seen = () => { if (playit.status().agentWaiting) sawWaiting = true; };
+  playit.events.on('change', seen);
+  try {
+    playit.startClaim('mxbikes');
+    await until(() => playit.status().claim.state === 'fertig');
+    assert.equal(playit.status().claim.error, '');
+    assert.deepEqual(playit.status().claim.result, { address: 'ab-cd.gl.at.ply.gg:40000' });
+    assert.equal(f.calls.filter(c => c.path === '/tunnels/create').length, 4);
+    assert.ok(sawWaiting, 'status shows the wait');
+    assert.equal(playit.status().agentWaiting, false);
+  } finally {
+    playit.events.off('change', seen); await playit.reset(); f.server.close(); playit.onLinked(null);
+    delete playit.cfg.command; delete playit.cfg.startCheckMs;
+  }
+});
+
+test('playit: agent still offline after the wait ends in a German message', async () => {
+  const f = await fakeApi({ tooOld: Infinity });
+  Object.assign(playit.cfg, { command: [process.execPath, ['-e', 'setTimeout(() => {}, 3000)', '--']], startCheckMs: 20, agentWaitMs: 50 });
+  try {
+    fs.mkdirSync(path.dirname(claimFile), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(claimFile), 'playit.toml'), 'secret_key = "abc123"\n');
+    await assert.rejects(playit.ensureTunnels('mxbikes', UDP), /noch nicht mit playit\.gg verbunden/);
+    assert.equal(playit.status().agentWaiting, false);
+  } finally { for (const k of ['command', 'startCheckMs', 'agentWaitMs']) delete playit.cfg[k]; await playit.reset(); f.server.close(); }
+});
+
+test('playit: an agent that cannot start ends the wait at once with its own error', async () => {
+  const f = await fakeApi({ tooOld: Infinity });
+  Object.assign(playit.cfg, { command: [process.execPath, ['-e', 'process.exit(2)', '--']], startCheckMs: 200 });
+  try {
+    fs.mkdirSync(path.dirname(claimFile), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(claimFile), 'playit.toml'), 'secret_key = "abc123"\n');
+    const t = Date.now();
+    await assert.rejects(playit.ensureTunnels('mxbikes', UDP), /ausgegangen \(playit beendet \(Code 2\)/);
+    assert.ok(Date.now() - t < 5000);
+  } finally { for (const k of ['command', 'startCheckMs']) delete playit.cfg[k]; await playit.reset(); f.server.close(); }
+});
+
+test('playit: unlinking reports tunnels that could not be deleted', async () => {
+  const f = await fakeApi({ deleteFails: true });
+  try {
+    fs.mkdirSync(path.dirname(claimFile), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(claimFile), 'playit.toml'), 'secret_key = "abc123"\n');
+    await playit.ensureTunnels('mxbikes', UDP);
+    const r = await playit.reset();
+    assert.match(r.warning, /^1 Tunnel konnte nicht gelöscht werden/);
+    assert.equal(playit.status().linked, false);
+    assert.deepEqual(await playit.reset(), { warning: '' }, 'nothing linked: nothing to report');
+  } finally { f.server.close(); }
+});
+
+test('playit: an agent that dies at start reports exit code and log; a later crash restarts it (bounded)', async () => {
+  const dir = path.dirname(claimFile);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'playit.toml'), 'secret_key = "abc123"\n');
+  const script = path.join(dir, 'fake-agent.js');
+  // writes to its -l log file, then exits 3 at once ("bad") or after 150 ms ("crash")
+  fs.writeFileSync(script, `const a = process.argv; const log = a[a.indexOf('-l') + 1];
+require('fs').appendFileSync(log, 'ERROR something went wrong\\n');
+setTimeout(() => process.exit(3), a[2] === 'bad' ? 0 : 150);`);
+  Object.assign(playit.cfg, { command: [process.execPath, [script, 'bad']], startCheckMs: 100, restartMs: 20 });
+  try {
+    await assert.rejects(playit.startAgent(), /Code 3/);
+    let s = playit.status();
+    assert.match(s.agentError, /Code 3/);
+    assert.ok(s.agentLog.includes('ERROR something went wrong'), JSON.stringify(s.agentLog));
+
+    playit.cfg.command = [process.execPath, [script, 'crash']];
+    await playit.startAgent();
+    assert.equal(playit.status().agentError, '');
+    const starts = () => playit.agent.log.filter(l => /beendet \(Code 3\)/.test(l)).length;
+    const before = starts();
+    await until(() => /nicht mehr von selbst/.test(playit.status().agentError));
+    assert.equal(starts() - before, 4, 'first run plus 3 restarts');
+  } finally {
+    playit.agent.stop();
+    for (const k of ['command', 'startCheckMs', 'restartMs']) delete playit.cfg[k];
+    await playit.reset();
+  }
 });

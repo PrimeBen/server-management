@@ -13,18 +13,47 @@ const defaults = {
   passwordHash: '',
 };
 
-function load() {
-  try { return { ...defaults, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; }
-  catch { return { ...defaults }; }
+// Settings files (panel.json, autostart.json, resources.json). Only a missing file means "start empty".
+// A damaged one (power cut, full disk) is kept as <name>.kaputt-<time>, then the last good copy
+// (<name>.bak, written before every save) is used. problems lists what happened, for the log and the login.
+const problems = [];
+const parse = file => {
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('kein JSON-Objekt');
+  return data;
+};
+function readJson(file) {
+  try { return parse(file); } catch (e) {
+    if (e.code === 'ENOENT') return {};
+    const name = path.basename(file);
+    const copy = `${file}.kaputt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try { fs.copyFileSync(file, copy); } catch {}
+    let data = {}, restored = false;
+    try { data = parse(file + '.bak'); restored = true; } catch {}
+    const msg = `${name} ist beschädigt (${e.message.replace(/[\x00-\x1f]/g, '?')}). Kopie: ${path.basename(copy)}. ${restored ? `Die letzte Sicherung ${name}.bak wird benutzt.` : 'Keine brauchbare Sicherung, es gelten die Standardwerte.'}`;
+    problems.push({ file: name, restored, copy: path.basename(copy), msg });
+    console.error(`[Panel] ${msg}`);
+    return data;
+  }
+}
+// The current file becomes the .bak (only if it is intact), then write to a temp file and rename,
+// so a crash mid-write can't wipe it.
+function writeJson(file, data) {
+  try { parse(file); fs.copyFileSync(file, file + '.bak'); } catch {}
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2));
+  fs.renameSync(file + '.tmp', file);
 }
 
-let settings = load();
+let settings = { ...defaults, ...readJson(SETTINGS_FILE) };
 
+// Rereads the file first: `npm run set-password` from a shell must not be undone by the running panel's
+// next save. Memory changes only after the write worked.
 function save(patch) {
-  settings = { ...settings, ...patch };
-  // Write to a temp file and rename, so a crash mid-write can't wipe the password hash.
-  fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(settings, null, 2));
-  fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE);
+  let disk = null;
+  try { disk = parse(SETTINGS_FILE); } catch {}
+  const next = { ...defaults, ...(disk || settings), ...patch };
+  writeJson(SETTINGS_FILE, next);
+  settings = next;
   return settings;
 }
 
@@ -40,4 +69,4 @@ const paths = {
 };
 for (const d of [paths.tmp, paths.cache]) fs.mkdirSync(d, { recursive: true });
 
-module.exports = { get: () => settings, save, paths };
+module.exports = { get: () => settings, save, paths, readJson, writeJson, problems };

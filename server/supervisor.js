@@ -1,25 +1,28 @@
 // Per game: restart after a crash, and start when the panel starts (i.e. after a reboot of the machine,
 // since the panel itself runs as a systemd service).
-const fs = require('fs');
 const path = require('path');
 const store = require('./store');
 
 const FILE = path.join(store.paths.data, 'autostart.json');
-let cfg = {};
-try { cfg = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
+let cfg = store.readJson(FILE); // a damaged file is kept aside, not silently replaced (store.js)
 
 const get = id => ({ restart: false, boot: false, ...cfg[id] });
-function set(id, patch) {
-  cfg[id] = { ...get(id), restart: !!patch.restart, boot: !!patch.boot };
-  fs.writeFileSync(FILE + '.tmp', JSON.stringify(cfg, null, 2));
-  fs.renameSync(FILE + '.tmp', FILE);
-  return cfg[id];
+// Only the switches sent as true/false change; the file is written before memory changes.
+function set(id, patch = {}) {
+  const entry = get(id);
+  for (const k of ['restart', 'boot']) if (typeof patch[k] === 'boolean') entry[k] = patch[k];
+  const next = { ...cfg, [id]: entry };
+  store.writeJson(FILE, next);
+  cfg = next;
+  return entry;
 }
 
 const MAX_CRASHES = 3, WINDOW_MS = 10 * 60e3;
 
 // servers: { id: { status(), start(), wasStopped(), events, push(line) } }
-function watch(servers, { restartDelay = 10000, bootDelay = 5000 } = {}) {
+// scheduled(id): the game has schedule rows; then the schedule decides at panel start (schedule.js), not "boot".
+// ready(): resolves when old processes stopped at panel start are gone (their port is free).
+function watch(servers, { restartDelay = 10000, bootDelay = 5000, scheduled = () => false, ready = async () => {} } = {}) {
   for (const [id, s] of Object.entries(servers)) {
     let crashes = [];
     s.events.on('status', st => {
@@ -35,9 +38,11 @@ function watch(servers, { restartDelay = 10000, bootDelay = 5000 } = {}) {
       }, restartDelay);
     });
   }
-  setTimeout(() => {
+  setTimeout(async () => {
+    await ready();
     for (const [id, s] of Object.entries(servers)) {
       if (!get(id).boot || s.status().running) continue;
+      if (scheduled(id)) { s.push('[Panel] Kein automatischer Start: Der Zeitplan hat Vorrang.'); continue; }
       s.push('[Panel] Server wird automatisch gestartet.');
       Promise.resolve().then(() => s.start()).catch(e => s.push(`[Panel] Automatischer Start fehlgeschlagen: ${e.message}`));
     }

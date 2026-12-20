@@ -5,7 +5,16 @@ const path = require('path');
 const store = require('./store');
 
 const file = path.join(store.paths.data, 'resources.json');
-const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+// Read on every use; a damaged file is kept aside once and the backup used (store.js), not silently replaced.
+let damaged = false;
+const read = () => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    if (e.code === 'ENOENT') return {};
+    if (damaged) { try { return JSON.parse(fs.readFileSync(file + '.bak', 'utf8')); } catch { return {}; } }
+    damaged = true;
+    return store.readJson(file);
+  }
+};
 const cpus = () => os.cpus().length;
 const totalMb = () => Math.floor(os.totalmem() / 1048576);
 
@@ -19,8 +28,8 @@ function set(id, { cores = 0, ramMb = 0 } = {}) {
   if (!Number.isInteger(ramMb) || (ramMb && (ramMb < 512 || ramMb > totalMb()))) throw new Error(`Arbeitsspeicher: 0 (automatisch) oder 512 bis ${totalMb()} MB`);
   const all = read();
   all[id] = { cores, ramMb };
-  fs.writeFileSync(file + '.tmp', JSON.stringify(all, null, 2));
-  fs.renameSync(file + '.tmp', file);
+  store.writeJson(file, all);
+  damaged = false;
   return all[id];
 }
 

@@ -102,6 +102,16 @@ test('upnp: finds the router, maps UDP and TCP, falls back to a timed lease, spo
     const maps = calls.filter(c => c.action === 'AddPortMapping' && c.body.includes('<NewLeaseDuration>604800<'));
     assert.deepEqual(maps.map(c => c.body.match(/<NewProtocol>(\w+)</)[1]), ['UDP', 'TCP']);
     assert.ok(maps.every(c => c.body.includes('<NewExternalPort>54210<') && c.body.includes('<NewInternalClient>127.0.0.1<')));
+
+    // the connection check only reads
+    calls.length = 0;
+    const target = { host: '127.0.0.1', port: ssdp.address().port };
+    assert.deepEqual(await upnp.checkPort(54210, target), { mapped: true, other: '', external: '100.70.1.2', cgnat: true });
+    assert.ok(!calls.some(c => c.action === 'AddPortMapping'));
+    // switching to playit removes the forwarding again
+    await upnp.closePort(54210, target);
+    const del = calls.filter(c => c.action === 'DeletePortMapping');
+    assert.deepEqual(del.map(c => c.body.match(/<NewProtocol>(\w+)</)[1]), ['UDP', 'TCP']);
   } finally { web.close(); ssdp.close(); }
 });
 

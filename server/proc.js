@@ -23,6 +23,17 @@ const sys = {
   kill: (pid, sig) => process.kill(pid, sig),
   later: fn => setTimeout(fn, 30000).unref(),
 };
+const orphans = new Set(); // pids of old processes being stopped right now
+// Resolves once the orphans killed at panel start are gone (their port is free again), at most maxMs.
+async function orphansGone(maxMs = 30000) {
+  const end = Date.now() + maxMs;
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  for (;;) {
+    for (const pid of orphans) if (!alive(pid)) orphans.delete(pid);
+    if (!orphans.size || Date.now() >= end) return;
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
 function killOrphan(pidFile, looksLike, cwd, { read, cwd: cwdOf, kill, later } = sys) {
   let pid;
   try { pid = Number(read(pidFile)); } catch { return false; }
@@ -33,6 +44,7 @@ function killOrphan(pidFile, looksLike, cwd, { read, cwd: cwdOf, kill, later } =
     if (path.resolve(cwdOf(pid)) !== path.resolve(cwd)) return false;
   } catch { return false; }
   const signal = sig => { try { kill(-pid, sig); } catch { try { kill(pid, sig); } catch {} } };
+  if (kill === sys.kill) orphans.add(pid);
   signal('SIGTERM');
   later(() => signal('SIGKILL'));
   return true;
@@ -46,6 +58,7 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
   let proc = null;
   let startedAt = 0;
   let stopRequested = false; // tells a crash apart from a wanted stop
+  let stopping = false; // stop() sent, process not gone yet (Minecraft may take a minute to save)
 
   function push(line) {
     log.push(line);
@@ -55,13 +68,14 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
 
   if (pidFile && looksLike && killOrphan(pidFile, looksLike, cwd)) push(`[Panel] Alter ${name}-Prozess von vor dem Panel-Neustart wurde beendet.`);
 
-  const status = () => ({ running: !!proc, since: proc ? startedAt : 0 });
+  const status = () => ({ running: !!proc, since: proc ? startedAt : 0, ...(proc && stopping ? { stopping: true } : {}) });
 
   // detached on Linux: own process group, so stop() also ends child processes
   function start(cmd, args, opts = {}) {
     if (proc) throw new Error(`${name} läuft bereits`);
     const p = spawn(cmd, args, { ...opts, detached: process.platform !== 'win32' });
     stopRequested = false;
+    stopping = false;
     proc = p;
     startedAt = Date.now();
     p.stdin.on('error', () => {});
@@ -90,7 +104,10 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
     stopRequested = true; // also when not running: a crash restart may be waiting (supervisor.js)
     if (!proc) return;
     const p = proc;
+    if (stopping) return; // a second click must not send "stop" again
+    stopping = true;
     push(`[Panel] ${name} wird gestoppt …`);
+    events.emit('status', status());
     const kill = sig => {
       try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, sig); } catch {}
     };
@@ -113,4 +130,4 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
   return { events, log, push, start, stop, write, status, wasStopped: () => stopRequested };
 }
 
-module.exports = { createProc, readLines, killOrphan };
+module.exports = { createProc, readLines, killOrphan, orphansGone };
