@@ -871,7 +871,7 @@ function renderLive(st) {
 async function adminAction(body, label) {
   try {
     const r = await post('/api/admin', body);
-    if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Live-Timing kann das Panel nicht prüfen, ob es angekommen ist.`);
+    if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Verbindung zum Remote-Admin kann das Panel nicht prüfen, ob es angekommen ist.`);
     else setState($('#adminState'), `${label}: vom Server bestätigt`, 'ok');
     return true;
   } catch (e) { setState($('#adminState'), e.message, 'bad'); return false; }

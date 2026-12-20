@@ -330,9 +330,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   // For the one-click setup: the newest motocross track whose server version the panel can download itself.
   async function installStarterTrack(onNote) {
     const list = (await mxb.list('track', store.paths.cache)).filter(t => t.types.includes('motocross'));
+    const errors = [];
     for (const t of list.slice(0, 25)) {
       let links;
-      try { ({ links } = await mxb.details(t.link)); } catch { continue; }
+      try { ({ links } = await mxb.details(t.link)); } catch (e) { errors.push(`„${t.title}“: ${e.message}`); continue; }
       const auto = links.filter(l => l.host !== 'other');
       const link = auto.find(l => l.server) || auto[0];
       if (!link) continue;
@@ -341,9 +342,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         const placed = await installMod({ postUrl: t.link, link, offered: links.map(l => l.url), kind: 'track', title: t.title, image: t.image, types: t.types });
         const pkz = placed.find(p => /\.pkz$/i.test(p)) || placed[0];
         if (pkz) return { title: t.title, name: pkz.replace(/\.pkz$/i, '') };
-      } catch {} // dead link: try the next track
+      } catch (e) { errors.push(`„${t.title}“: ${e.message}`); onNote(`„${t.title}“ ging nicht, nächste Strecke …`); } // dead link: try the next track
     }
-    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Such dir unter „Mods finden“ eine aus.');
+    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Such dir unter „Mods finden“ eine aus.' +
+      (errors.length ? ` Zuletzt: ${errors.slice(-3).join(' · ')}` : ''));
   }
 
   const NEEDED_BYTES = 6e9; // unpacked game ~2.4 GB, next to an old copy, plus headroom
@@ -362,7 +364,12 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       { key: 'start', name: 'Server starten' },
     ];
     const update = patch => job('setup', { id: 'setup', title: 'Einrichtung', steps, ...patch });
-    const step = (key, state, note = '') => { Object.assign(steps.find(x => x.key === key), { state, note }); update({}); };
+    const step = (key, state, note = '') => {
+      const s = steps.find(x => x.key === key);
+      Object.assign(s, { state, note });
+      if (state === 'fail') game.proc.push(`[Panel] Einrichtung, ${s.name}: ${note}`); // the page points to the console
+      update({});
+    };
     update({ state: 'lädt', progress: 0, error: '', result: null });
 
     (async () => {
@@ -446,11 +453,18 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       if (!linux) step('start', 'skip', 'nur auf dem Linux-Server');
       else if (game.proc.status().running) step('start', 'skip', 'läuft schon');
       else if (!ini.getRotation(readConfig()).length) step('start', 'skip', 'erst eine Strecke auswählen');
-      else { try { await startGame('mxbikes'); step('start', 'ok'); } catch (e) { step('start', 'fail', e.message); } }
+      else {
+        try {
+          await startGame('mxbikes');
+          step('start', 'run', 'wartet auf den Server …');
+          step('start', 'ok', (await game.waitReady()) ? '' : 'gestartet, das Live-Timing antwortet noch nicht');
+        } catch (e) { step('start', 'fail', e.message); }
+      }
       update({ state: 'fertig', progress: 1, result });
     })().catch(e => {
       const s = steps.find(x => x.key === e.step) || steps.find(x => x.state === 'run');
       if (s) { s.state = 'fail'; s.note = e.message; }
+      game.proc.push(`[Panel] Einrichtung abgebrochen${s ? `, ${s.name}` : ''}: ${e.message}`);
       update({ state: 'fehler', error: e.message });
     });
     return { id: 'setup' };
