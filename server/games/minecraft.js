@@ -144,7 +144,14 @@ function checks() {
   return { installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing };
 }
 
-async function install(onProgress = () => {}, onStep = () => {}) {
+let installing = false; // start() must not run while the server files are being replaced
+async function install(...args) {
+  if (installing) throw new Error('Läuft schon');
+  installing = true;
+  try { return await installFiles(...args); } finally { installing = false; }
+}
+
+async function installFiles(onProgress = () => {}, onStep = () => {}) {
   if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
   onStep('Suche Minecraft- und Fabric-Versionen …');
   const wanted = (state().wantedVersion || '').trim();
@@ -181,6 +188,7 @@ async function install(onProgress = () => {}, onStep = () => {}) {
 }
 
 function start() {
+  if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
   const c = checks();
   if (!c.installed) throw new Error('Minecraft ist noch nicht installiert');
   if (proc.status().running) throw new Error('Minecraft läuft bereits');

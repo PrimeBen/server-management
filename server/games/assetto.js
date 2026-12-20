@@ -128,7 +128,14 @@ function checks() {
   };
 }
 
-async function install(onProgress = () => {}, onStep = () => {}) {
+let installing = false; // start() must not run while the server files are being replaced
+async function install(...args) {
+  if (installing) throw new Error('Läuft schon');
+  installing = true;
+  try { return await installFiles(...args); } finally { installing = false; }
+}
+
+async function installFiles(onProgress = () => {}, onStep = () => {}) {
   onStep('Suche AssettoServer-Version …');
   const want = state().wantVersion || await newestTag();
   if (want && !TAG_RE.test(want)) throw new Error('Unbekannte AssettoServer-Version');
@@ -193,6 +200,7 @@ function writeRconPort(port) {
 }
 
 function start() {
+  if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
   if (process.platform !== 'linux') throw new Error('Assetto Corsa läuft im Panel nur auf dem Linux-Server');
   if (!checks().installed) throw new Error('AssettoServer ist noch nicht installiert');
   const c = parsedCfg();
