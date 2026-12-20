@@ -86,7 +86,12 @@ app.use(express.static(PUBLIC));
 const lockout = require('./lockout')();
 app.post('/api/login', async (req, res) => {
   const { passwordHash } = store.get();
-  if (!passwordHash) return res.status(400).json({ error: 'Noch kein Passwort gesetzt. Auf dem Server ausführen: npm run set-password -- <passwort>' });
+  if (!passwordHash) {
+    const bad = store.problems.find(p => p.file === 'panel.json');
+    return res.status(400).json({ error: bad
+      ? `Die Einstellungsdatei data/panel.json ist beschädigt und hat keine brauchbare Sicherung. Eine Kopie liegt in data/${bad.copy}. Stell sie wieder her (Panel stoppen, Datei reparieren und als panel.json speichern) oder setz ein neues Passwort mit npm run set-password -- <passwort>. Dann sind aber Spielordner, Port und Zeitplan auf Standard.`
+      : 'Noch kein Passwort gesetzt. Auf dem Server ausführen: npm run set-password -- <passwort>' });
+  }
   const ip = req.socket.remoteAddress;
   const { lockedMs, left } = lockout.attempt(ip);
   if (lockedMs) {
@@ -157,14 +162,17 @@ function cpuTimes() {
     return a;
   }, { idle: 0, total: 0 });
 }
-let lastCpu = cpuTimes();
-app.get('/api/system', wrap(() => {
+// Measured here every 5 s: with one shared reference point, several open tabs each saw only a sliver.
+let lastCpu = cpuTimes(), cpu = 0;
+setInterval(() => {
   const now = cpuTimes();
-  const cpu = now.total > lastCpu.total ? 1 - (now.idle - lastCpu.idle) / (now.total - lastCpu.total) : 0;
+  if (now.total > lastCpu.total) cpu = 1 - (now.idle - lastCpu.idle) / (now.total - lastCpu.total);
   lastCpu = now;
+}, 5000).unref();
+app.get('/api/system', wrap(() => {
   let disk = null;
   try { const st = fs.statfsSync(store.paths.data); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
-  return { cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime() };
+  return { cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime(), problems: store.problems.map(p => p.msg) };
 }));
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
