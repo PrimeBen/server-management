@@ -67,7 +67,7 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
         'Referrer-Policy': 'no-referrer',
         'X-Frame-Options': 'DENY',
         'Cross-Origin-Opener-Policy': 'same-origin',
-        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
       });
       if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
       next();
