@@ -74,11 +74,13 @@ test('ports and lobby flag: only the changed lines differ, playit off restores t
   assert.deepEqual(ac.routerPorts(), [{ proto: 'udp', port: 41234 }, { proto: 'tcp', port: 41234 }, { proto: 'tcp', port: 41235 }]);
   ac.usePlayit(false);
   assert.match(fs.readFileSync(cfgFile(), 'latin1'), /REGISTER_TO_LOBBY=1\r\n/);
+  assert.equal(fs.readFileSync(cfgFile(), 'latin1'), SERVER_CFG, 'router mode: the own ports are back');
   // lobby was off in the pack: playit off must not switch it on
   fs.writeFileSync(cfgFile(), fs.readFileSync(cfgFile(), 'latin1').replace('REGISTER_TO_LOBBY=1', 'REGISTER_TO_LOBBY=0'), 'latin1');
   ac.usePlayit(true);
   ac.usePlayit(false);
   assert.match(fs.readFileSync(cfgFile(), 'latin1'), /REGISTER_TO_LOBBY=0\r\n/);
+  ac.applyPublicPorts({ game: 41234, http: 41235 });
   ac.usePlayit(true);
   assert.throws(() => ac.applyPublicPorts({ game: 70000 }), /Port/);
 });
@@ -89,6 +91,14 @@ test('a new pack keeps the panel ports and the playit lobby setting', async () =
   assert.match(text, /UDP_PORT=41234\r\nTCP_PORT=41234\r\nHTTP_PORT=41235\r\n/);
   assert.match(text, /REGISTER_TO_LOBBY=0\r\n/);
   assert.match(text, /NAME=Bens Rennstall \xe4\r\n/);
+  // playit off: the pack's own ports come back, and a later pack doesn't get the old playit ports again
+  ac.usePlayit(false);
+  assert.match(fs.readFileSync(cfgFile(), 'latin1'), /UDP_PORT=9600\r\nTCP_PORT=9600\r\nHTTP_PORT=8081\r\n/);
+  await ac.content.upload(makePack(), 'pack.tgz');
+  assert.match(fs.readFileSync(cfgFile(), 'latin1'), /UDP_PORT=9600\r\nTCP_PORT=9600\r\nHTTP_PORT=8081\r\n/);
+  // back to playit for the following tests
+  ac.applyPublicPorts({ game: 41234, http: 41235 });
+  ac.usePlayit(true);
 });
 
 test('settings: fields from server_cfg, saving patches keys and never adds a missing session', () => {
@@ -146,7 +156,7 @@ test('players: parses the AssettoServer entry list, [] on errors', async () => {
 });
 
 // Fake AssettoServer RCON: framing as in its PacketReader/PacketWriter (rcon = true).
-function fakeRcon(password, { reply = true } = {}) {
+function fakeRcon(password, { reply = true, emptyFirst = false } = {}) {
   const got = [];
   const frame = (id, type, body) => {
     const b = Buffer.from(body + '\0', 'ascii');
@@ -165,6 +175,7 @@ function fakeRcon(password, { reply = true } = {}) {
         buf = buf.subarray(4 + size);
         got.push([type, body]);
         if (type === 3) {
+          if (emptyFirst) sock.write(frame(id, 0, '')); // Source RCON: empty RESPONSE_VALUE before the auth reply
           if (body === password) sock.write(frame(id, 2, ''));
           else { sock.write(frame(-1, 2, '')); sock.end(); }
         } else if (type === 2 && reply) sock.write(frame(id, 0, `ok: ${body}\n`));
@@ -231,6 +242,37 @@ test('install: downloads the release tarball, keeps cfg/content, skips when up t
     server.close();
   }
   if (process.platform !== 'linux') assert.throws(() => ac.start(), /Linux-Server/);
+});
+
+test('install: a hanging release lookup or download ends with a clear message and releases the lock', async () => {
+  const socks = new Set();
+  let stallJson = true;
+  const server = http.createServer((req, res) => {
+    const port = server.address().port;
+    if (req.url === '/latest' && !stallJson) {
+      return res.end(JSON.stringify({ tag_name: 'v9.9.8', assets: [{ name: 'assetto-server-linux-x64.tar.gz', size: 1000, browser_download_url: `http://127.0.0.1:${port}/a.tar.gz` }] }));
+    }
+    res.writeHead(200, { 'Content-Length': 1000 });
+    res.write('xx'); // then nothing
+  });
+  server.on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); });
+  const port = await listen(server);
+  const old = ac._test.urls.release;
+  const { meta, idle } = ac._test.limits;
+  ac._test.urls.release = `http://127.0.0.1:${port}/latest`;
+  Object.assign(ac._test.limits, { meta: 300, idle: 300 });
+  try {
+    await assert.rejects(ac.install(), /GitHub antwortet nicht/);
+    stallJson = false;
+    await assert.rejects(ac.install(), /^Error: Download hängt, bitte noch mal versuchen$/, 'not "Läuft schon": the lock was released');
+    await assert.rejects(ac.install(), /Download hängt/);
+    assert.ok(!fs.existsSync(path.join(ac._test.dir(), '..', 'assetto-server.tar.gz')), 'partial download removed');
+  } finally {
+    ac._test.urls.release = old;
+    Object.assign(ac._test.limits, { meta, idle });
+    for (const s of socks) s.destroy();
+    server.close();
+  }
 });
 
 // Builds a .zip from { relPath: content } with bsdtar.
@@ -362,6 +404,42 @@ test('PC script zip: whole AC content, odd folder names skipped, autoLineup pick
   assert.strictEqual(l.layout, 'gp');
   assert.strictEqual(l.slots, 10);
   assert.strictEqual(ac.autoLineup(), ''); // already chosen: left alone
+});
+
+test('rcon client: an empty type-0 packet before the auth reply is skipped (Source RCON)', async () => {
+  const { server, got } = fakeRcon('geheim', { emptyFirst: true });
+  const port = await listen(server);
+  try {
+    assert.equal(await ac._test.rcon(port, 'geheim', 'kick Ben'), 'ok: kick Ben');
+    assert.deepEqual(got, [[3, 'geheim'], [2, 'kick Ben']]);
+    await assert.rejects(ac._test.rcon(port, 'falsch', 'x'), /Passwort/);
+  } finally { server.close(); }
+});
+
+test('CSP track prefix: recognised everywhere, kept when saving; active track not deletable; Standard layout', () => {
+  // state from the PC script test: ks_nurburgring (layouts gp, sprint) and ks_bmw_m3, lineup chosen
+  const text = fs.readFileSync(cfgFile(), 'latin1');
+  fs.writeFileSync(cfgFile(), text.replace(/^TRACK=.*$/m, 'TRACK=csp/2144/../ks_nurburgring\r'), 'latin1');
+  assert.strictEqual(ac.lineup().track, 'ks_nurburgring');
+  assert.strictEqual(ac.autoLineup(), '', 'race counts as chosen');
+  assert.strictEqual(ac.content.list().find(x => x.id === 'track:ks_nurburgring').detail, 'Strecke · aktiv');
+  assert.throws(() => ac.content.remove('track:ks_nurburgring'), /fährt gerade das Rennen/);
+  assert.ok(fs.existsSync(content('tracks', 'ks_nurburgring')));
+  ac.setLineup({ track: 'ks_nurburgring', layout: 'sprint', cars: { ks_bmw_m3: 4 } });
+  assert.match(fs.readFileSync(cfgFile(), 'latin1'), /^TRACK=csp\/2144\/\.\.\/ks_nurburgring\r$/m);
+  assert.strictEqual(ac.lineup().tracks.find(t => t.id === 'ks_nurburgring').hasDefault, false);
+  // a track folder that is a layout itself, plus extra layouts: "Standard" is selectable
+  for (const d of ['data', 'reverse/data']) fs.mkdirSync(content('tracks', 'std_track', d), { recursive: true });
+  fs.writeFileSync(content('tracks', 'std_track', 'data', 'surfaces.ini'), '[SURFACE_0]');
+  fs.writeFileSync(content('tracks', 'std_track', 'reverse', 'data', 'surfaces.ini'), '[SURFACE_0]');
+  const t = ac.lineup().tracks.find(x => x.id === 'std_track');
+  assert.strictEqual(t.hasDefault, true);
+  assert.deepStrictEqual(t.layouts.map(l => l.id), ['reverse']);
+  ac.setLineup({ track: 'std_track', layout: '', cars: { ks_bmw_m3: 2 } });
+  assert.strictEqual(ac.lineup().layout, '');
+  ac.setLineup({ track: 'ks_nurburgring', layout: 'gp', cars: { ks_bmw_m3: 10 } });
+  ac.content.remove('track:std_track'); // no longer active
+  assert.ok(!fs.existsSync(content('tracks', 'std_track')));
 });
 
 test('rcon client: a packet with a size below the header fails instead of hanging', async () => {

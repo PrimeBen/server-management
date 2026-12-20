@@ -112,6 +112,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     if (!g.content?.install) throw new Error('Installieren gibt es für dieses Spiel nicht'); // before the job, or it hangs on "lädt"
     const itemId = String(req.body?.id || '');
     const jid = `content-${g.id}-${itemId}`;
+    if (jobs.get(jid)?.state === 'lädt') throw new Error('Läuft schon'); // a double click would install it twice
     job(jid, { id: jid, title: String(req.body?.title || itemId).slice(0, 80), state: 'lädt', progress: 0, error: '' });
     g.content.install(itemId, p => job(jid, { progress: p }))
       .then(names => job(jid, { state: 'fertig', progress: 1, placed: names }))

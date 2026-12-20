@@ -20,6 +20,8 @@ const urls = {
   asset: 'assetto-server-linux-x64.tar.gz',
 };
 const GH = { 'User-Agent': UA, Accept: 'application/vnd.github+json' };
+// meta: whole answer of an API call; idle: a download without new data for that long counts as hung.
+const limits = { meta: 30000, idle: 90000 };
 
 const base = () => path.join(store.paths.data, 'games', 'assetto');
 const dir = () => path.join(base(), 'server');
@@ -143,9 +145,14 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
     onStep('Versionsliste nicht erreichbar, nehme die neueste stabile Version …');
     console.warn('[assetto] Release-Liste nicht erreichbar, Fallback auf releases/latest');
   }
-  const res = await fetch(want ? urls.tag + want : urls.release, { headers: GH });
-  if (!res.ok) throw new Error(res.status === 404 ? `AssettoServer ${want} gibt es auf GitHub nicht` : `GitHub nicht erreichbar (${res.status})`);
-  const rel = await res.json();
+  let rel;
+  try {
+    const res = await fetch(want ? urls.tag + want : urls.release, { headers: GH, signal: AbortSignal.timeout(limits.meta) });
+    if (!res.ok) throw new Error(res.status === 404 ? `AssettoServer ${want} gibt es auf GitHub nicht` : `GitHub nicht erreichbar (${res.status})`);
+    rel = await res.json();
+  } catch (e) {
+    throw e.name === 'TimeoutError' ? new Error('GitHub antwortet nicht, bitte noch mal versuchen') : e;
+  }
   const asset = (rel.assets || []).find(a => a.name === urls.asset);
   if (!asset) throw new Error('AssettoServer-Download für Linux nicht gefunden');
   if (rel.tag_name && rel.tag_name === state().version && fs.existsSync(path.join(dir(), BIN))) {
@@ -155,17 +162,25 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
 
   onStep(`Lade AssettoServer ${rel.tag_name} …`);
   fs.mkdirSync(dir(), { recursive: true });
-  const dl = await fetch(asset.browser_download_url, { headers: { 'User-Agent': UA } });
-  if (!dl.ok || !dl.body) throw new Error(`Download fehlgeschlagen (${dl.status})`);
-  const total = Number(dl.headers.get('content-length')) || asset.size || 0;
-  let done = 0;
-  const body = Readable.fromWeb(dl.body);
-  body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
   const archive = path.join(base(), 'assetto-server.tar.gz');
   const tmp = path.join(base(), 'unpack');
-  let releaseFiles;
+  let releaseFiles, done = 0;
   try {
-    await pipeline(body, fs.createWriteStream(archive));
+    // a connection that hangs without closing would never end: abort when no data comes for limits.idle ms
+    const ac = new AbortController();
+    let idle;
+    const kick = () => { clearTimeout(idle); idle = setTimeout(() => ac.abort(), limits.idle); };
+    kick();
+    try {
+      const dl = await fetch(asset.browser_download_url, { headers: { 'User-Agent': UA }, signal: ac.signal });
+      if (!dl.ok || !dl.body) throw new Error(`Download fehlgeschlagen (${dl.status})`);
+      const total = Number(dl.headers.get('content-length')) || asset.size || 0;
+      const body = Readable.fromWeb(dl.body);
+      body.on('data', c => { kick(); done += c.length; onProgress(total ? done / total : 0, done); });
+      await pipeline(body, fs.createWriteStream(archive));
+    } catch (e) {
+      throw ac.signal.aborted ? new Error('Download hängt, bitte noch mal versuchen') : e;
+    } finally { clearTimeout(idle); }
     onStep('Entpacke …');
     fs.rmSync(tmp, { recursive: true, force: true });
     await extract(archive, tmp);
@@ -257,6 +272,7 @@ function rcon(port, password, cmd, { wait = 2000, host = '127.0.0.1' } = {}) {
         const body = buf.subarray(12, 4 + size).toString('ascii').replace(/\0+$/, '').trim();
         buf = buf.subarray(4 + size);
         if (!authed) {
+          if (type === 0 && !body) continue; // Source RCON sends an empty RESPONSE_VALUE before the auth reply
           if (type !== 2 || id === -1) return finish(new Error('RCON: Admin-Passwort falsch'));
           authed = true;
           sock.write(packet(2, 2, cmd));
@@ -423,7 +439,13 @@ const tunnels = () => [
 
 const validPort = p => Number.isInteger(Number(p)) && Number(p) > 0 && Number(p) < 65536;
 
+// The cfg's own ports, written back when playit is switched off (router mode, playit reset).
+const DEFAULT_PORTS = { udp: 9600, tcp: 9600, http: 8081 };
+
 function applyPublicPorts(p = {}) {
+  const st = state();
+  // remember the cfg's own ports once; a stale publicPorts from an older panel means the cfg already holds playit's
+  if (!st.ownPorts) saveState({ ownPorts: st.publicPorts ? DEFAULT_PORTS : ports() });
   const changes = [];
   if (p.game != null) {
     if (!validPort(p.game)) throw new Error('Ungültiger Port');
@@ -438,18 +460,23 @@ function applyPublicPorts(p = {}) {
 }
 
 // Lobby registration would announce the server's own (unreachable) IP, so it is off while playit is used.
+// Off: the server's own ports come back and playit's are forgotten, so a new pack doesn't get them again.
 function usePlayit(on) {
   const st = state();
-  saveState({ playit: !!on });
+  saveState(on ? { playit: true } : { playit: false, publicPorts: undefined, ownPorts: undefined });
   const c = parsedCfg();
   if (!c) return;
   if (on) {
     const cur = cfgGet(c, 'SERVER', 'REGISTER_TO_LOBBY');
     if (!st.playit && cur != null) saveState({ lobbyBefore: cur });
     patchCfg([['SERVER', 'REGISTER_TO_LOBBY', 0]]);
-  } else if (st.playit) {
-    patchCfg([['SERVER', 'REGISTER_TO_LOBBY', st.lobbyBefore ?? 1]]);
+    return;
   }
+  const changes = [];
+  if (st.playit) changes.push(['SERVER', 'REGISTER_TO_LOBBY', st.lobbyBefore ?? 1]);
+  const own = st.ownPorts || (st.publicPorts && DEFAULT_PORTS);
+  if (own) changes.push(['SERVER', 'UDP_PORT', own.udp], ['SERVER', 'TCP_PORT', own.tcp], ['SERVER', 'HTTP_PORT', own.http]);
+  if (changes.length) patchCfg(changes);
 }
 
 function routerPorts() {
@@ -505,9 +532,13 @@ const trackName = id => {
   return first ? first.replace(/\s+(GP|Sprint|Nordschleife|Layout.*|Full|Short|Long)$/i, '') : id;
 };
 
+// Content Manager packs for CSP write TRACK=csp/<version>/../<track>: the folder is the part after the last "../".
+const trackId = t => String(t || '').split('../').pop();
+const activeTrack = () => trackId(cfgGet(parsedCfg() || [], 'SERVER', 'TRACK'));
+
 function list() {
   const used = new Set(entryCars().map(m => m.toLowerCase()));
-  const track = (cfgGet(parsedCfg() || [], 'SERVER', 'TRACK') || '').toLowerCase();
+  const track = activeTrack().toLowerCase();
   return [
     ...ls('tracks').map(n => ({ id: `track:${n}`, name: trackName(n), detail: n.toLowerCase() === track ? 'Strecke · aktiv' : 'Strecke' })),
     ...ls('cars').map(n => ({ id: `car:${n}`, name: carName(n), detail: used.has(n.toLowerCase()) ? 'Auto · in der Startliste' : 'Auto' })),
@@ -517,6 +548,9 @@ function list() {
 function remove(id) {
   const m = String(id).match(/^(car|track):(.+)$/);
   if (!m) throw new Error('Ungültiger Name');
+  if (m[1] === 'track' && m[2].toLowerCase() === activeTrack().toLowerCase()) {
+    throw new Error('Auf dieser Strecke fährt gerade das Rennen. Wähl unter „Rennen“ erst eine andere Strecke, dann kannst du sie löschen.');
+  }
   fs.rmSync(path.join(dir(), 'content', m[1] === 'car' ? 'cars' : 'tracks', safeId(m[2])), { recursive: true, force: true });
 }
 
@@ -537,7 +571,11 @@ const PACK_HELP = 'So packst du es in Content Manager: Server-Preset → „Pack
 // The pack (or a new default config) brings its own ports and lobby flag: put back what the panel set.
 function reapplyPanel() {
   const st = state();
-  if (st.publicPorts) applyPublicPorts(st.publicPorts);
+  if (st.playit && st.publicPorts) {
+    const p = ports(); // the new cfg's ports are the ones to come back to later, unless they are playit's already
+    if (p.tcp !== Number(st.publicPorts.game)) saveState({ ownPorts: p });
+    applyPublicPorts(st.publicPorts);
+  }
   if (st.playit) { saveState({ playit: false }); usePlayit(true); }
 }
 
@@ -602,9 +640,10 @@ function lineup() {
   const models = entryCars();
   const count = id => models.filter(m => m.toLowerCase() === id.toLowerCase()).length;
   return {
-    track: cfgGet(c, 'SERVER', 'TRACK') || '',
+    track: trackId(cfgGet(c, 'SERVER', 'TRACK')),
     layout: cfgGet(c, 'SERVER', 'CONFIG_TRACK') || '',
-    tracks: ls('tracks').map(id => ({ id, name: trackName(id), layouts: layoutsOf(id) })),
+    // hasDefault: the track folder itself is a layout too ("Standard")
+    tracks: ls('tracks').map(id => ({ id, name: trackName(id), layouts: layoutsOf(id), hasDefault: hasSurfaces(contentDir('tracks', id)) })),
     cars: ls('cars').map(id => ({ id, name: carName(id), skins: skinsOf(id), slots: count(id) })),
     slots: models.length,
   };
@@ -661,7 +700,9 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   fs.mkdirSync(cfgPath(''), { recursive: true });
   fs.writeFileSync(cfgPath('entry_list.ini'), crlf(entries));
 
-  const values = { CARS: pick.map(([id]) => id).join(';'), TRACK: track, CONFIG_TRACK: layout, MAX_CLIENTS: total };
+  const cur = String(cfgGet(parsedCfg() || [], 'SERVER', 'TRACK') || '');
+  const prefix = cur.slice(0, cur.length - trackId(cur).length); // keep a CSP prefix ("csp/2144/../")
+  const values = { CARS: pick.map(([id]) => id).join(';'), TRACK: prefix + track, CONFIG_TRACK: layout, MAX_CLIENTS: total };
   if (readCfg() == null) {
     const lines = [];
     for (const [sec, body] of Object.entries(DEFAULT_CFG)) {
@@ -697,7 +738,7 @@ async function upload(filePath, origName = '') {
 
     const c = parsedCfg();
     const cars = [...new Set(entryCars())];
-    return [`Strecke: ${cfgGet(c, 'SERVER', 'TRACK') || '?'}`, ...cars.map(m => `Auto: ${m}`)];
+    return [`Strecke: ${trackId(cfgGet(c, 'SERVER', 'TRACK')) || '?'}`, ...cars.map(m => `Auto: ${m}`)];
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(filePath, { force: true });
@@ -726,5 +767,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { urls, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
+  _test: { urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
 };

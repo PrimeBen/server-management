@@ -38,7 +38,9 @@ function killOrphan(pidFile, looksLike, cwd, { read, cwd: cwdOf, kill, later } =
   return true;
 }
 
-function createProc(name, { pidFile, looksLike, cwd } = {}) {
+// filter(line): false keeps an output line out of the console (still seen by the filter itself).
+// wantedExit(code): true when this exit, though not asked for by the panel, is no crash (e.g. /stop in the game).
+function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) {
   const events = new EventEmitter();
   const log = [];
   let proc = null;
@@ -63,7 +65,7 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
     proc = p;
     startedAt = Date.now();
     p.stdin.on('error', () => {});
-    readLines(p, push);
+    readLines(p, filter ? l => { if (filter(l) !== false) push(l); } : push);
     if (pidFile && p.pid) try { fs.mkdirSync(path.dirname(pidFile), { recursive: true }); fs.writeFileSync(pidFile, String(p.pid)); } catch {}
     const ended = msg => {
       if (proc !== p) return;
@@ -74,7 +76,10 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
     };
     p.on('error', e => ended(`[Panel] Fehler beim Start: ${e.message}`));
     // 'exit', not 'close': a leftover child holding the output pipe would delay 'close' forever
-    p.on('exit', code => ended(`[Panel] ${name} beendet (Code ${code ?? '–'}).`));
+    p.on('exit', code => {
+      if (proc === p && wantedExit?.(code)) stopRequested = true;
+      ended(`[Panel] ${name} beendet (Code ${code ?? '–'}).`);
+    });
     events.emit('status', status());
     return p;
   }

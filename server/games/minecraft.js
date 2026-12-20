@@ -7,7 +7,7 @@ const store = require('../store');
 const { createProc } = require('../proc');
 const resources = require('../resources');
 const files = require('../files');
-const { execFile } = require('child_process');
+const { execFile, spawnSync } = require('child_process');
 
 const UA = 'mxb-panel/2.0 (multi-game server panel)';
 const FABRIC_API = 'P7dR8mSH';
@@ -23,7 +23,20 @@ const dir = () => path.join(store.paths.data, 'games', 'minecraft');
 const serverDir = () => path.join(dir(), 'server');
 const modsDir = () => path.join(serverDir(), 'mods');
 const JAR = 'fabric-server-launch.jar';
-const proc = createProc('Minecraft', { pidFile: path.join(dir(), 'server.pid'), looksLike: /java/, cwd: serverDir() });
+// The panel's own "list" replies stay out of the console; an exit with code 0 after Minecraft logged
+// "Stopping the server" (e.g. /stop by an OP in the game) is a wanted stop, not a crash.
+let stopping = false;
+const proc = createProc('Minecraft', {
+  pidFile: path.join(dir(), 'server.pid'), looksLike: /java/, cwd: serverDir(),
+  filter: line => {
+    if (/Stopping the server/.test(line)) stopping = true;
+    if (!listWaiters.length || !LIST_RE.test(line)) return true;
+    const list = parseList(line);
+    for (const w of [...listWaiters]) w(list);
+    return false;
+  },
+  wantedExit: code => code === 0 && stopping,
+});
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -40,43 +53,83 @@ const saveState = patch => writeJson(stateFile(), { ...state(), ...patch });
 
 const defaultMemory = () => Math.max(1024, Math.min(4096, Math.floor(os.totalmem() / 1048576 * 0.4)));
 
+// meta: whole answer of an API call; idle: a download without new data for that long counts as hung.
+const limits = { meta: 30000, idle: 90000 };
+const HUNG = 'Download hängt, bitte noch mal versuchen';
+
 async function getJson(url) {
+  const host = new URL(url).host;
+  const fail = e => (e.name === 'TimeoutError' ? new Error(`${host} antwortet nicht, bitte noch mal versuchen`) : null);
   let res;
-  try { res = await fetch(url, { headers: { 'User-Agent': UA } }); }
-  catch (e) { throw new Error(`Keine Verbindung zu ${new URL(url).host}: ${e.message}`); }
-  if (!res.ok) throw new Error(`${new URL(url).host} antwortet mit Fehler ${res.status}`);
-  return res.json();
+  try { res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(limits.meta) }); }
+  catch (e) { throw fail(e) || new Error(`Keine Verbindung zu ${host}: ${e.message}`); }
+  if (!res.ok) throw new Error(`${host} antwortet mit Fehler ${res.status}`);
+  try { return await res.json(); } catch (e) { throw fail(e) || new Error(`${host} schickt ungültige Daten`); }
+}
+
+// Aborts when no data arrives for limits.idle ms: a connection that hangs without closing would never end.
+function idleWatch() {
+  const ac = new AbortController();
+  let timer;
+  const kick = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), limits.idle); };
+  kick();
+  return { signal: ac.signal, kick, stop: () => clearTimeout(timer) };
 }
 
 async function getBuffer(url, onProgress = () => {}) {
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}): ${url}`);
-  const total = Number(res.headers.get('content-length')) || 0;
-  const chunks = [];
-  let done = 0;
-  for await (const c of res.body) {
-    chunks.push(c);
-    done += c.length;
-    onProgress(total ? done / total : 0, done);
-  }
-  return Buffer.concat(chunks.map(c => Buffer.from(c)));
+  const w = idleWatch();
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: w.signal });
+    if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}): ${url}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const chunks = [];
+    let done = 0;
+    for await (const c of res.body) {
+      w.kick();
+      chunks.push(c);
+      done += c.length;
+      onProgress(total ? done / total : 0, done);
+    }
+    return Buffer.concat(chunks.map(c => Buffer.from(c)));
+  } catch (e) {
+    throw w.signal.aborted ? new Error(HUNG) : e;
+  } finally { w.stop(); }
 }
 
 const firstStable = list => (list.find(v => v.stable) || {}).version;
 
 // --- Java ---------------------------------------------------------------
 
+// "java -version" prints e.g. openjdk version "21.0.2" or java version "1.8.0_402" (to stderr). 0 = not found.
+const parseJavaMajor = text => {
+  const m = String(text).match(/version "(\d+)(?:\.(\d+))?/);
+  return !m ? 0 : m[1] === '1' ? Number(m[2]) || 0 : Number(m[1]);
+};
+// `java` on PATH (installed by hand, SDKMAN, ...): its major version, cached for a minute since checks() runs often.
+const pathJava = { run: () => spawnSync('java', ['-version'], { encoding: 'utf8', timeout: 5000 }), at: 0, major: 0 };
+function pathJavaMajor() {
+  if (Date.now() - pathJava.at < 60000) return pathJava.major;
+  let r = {};
+  try { r = pathJava.run() || {}; } catch {}
+  pathJava.major = parseJavaMajor(`${r.stderr || ''}${r.stdout || ''}`);
+  pathJava.at = Date.now();
+  return pathJava.major;
+}
+
 // Debian/Ubuntu layout: /usr/lib/jvm/java-25-openjdk-amd64 (or -arm64, temurin-25-jre, java-1.21.0-openjdk-amd64, ...).
 // Exact major first, else the smallest newer one: Java runs older bytecode, e.g. MC 1.20.1 (Java 17) on Java 21.
-function javaBin(major, root = '/usr/lib/jvm') {
+// Then `java` on PATH if it is new enough. '' = no suitable Java.
+function findJava(major, root = '/usr/lib/jvm') {
   if (process.platform === 'win32' || !major) return 'java';
   let dirs = [];
   try { dirs = fs.readdirSync(root); } catch {}
   const found = dirs.map(d => ({ d, v: Number((d.match(/-(?:1\.)?(\d+)(?=[.-]|$)/) || [])[1]) }))
     .filter(x => x.v >= major && fs.existsSync(path.join(root, x.d, 'bin', 'java')))
     .sort((a, b) => a.v - b.v || a.d.localeCompare(b.d));
-  return found.length ? path.join(root, found[0].d, 'bin', 'java') : 'java';
+  if (found.length) return path.join(root, found[0].d, 'bin', 'java');
+  return pathJavaMajor() >= major ? 'java' : '';
 }
+const javaBin = (major, root) => findJava(major, root) || 'java';
 
 async function javaMajorFor(mc) {
   const manifest = await getJson(api.mojang);
@@ -139,52 +192,101 @@ function checks() {
   const s = state();
   const installed = fs.existsSync(path.join(serverDir(), JAR)) && !!s.mcVersion;
   const missing = [];
-  if (process.platform !== 'win32' && s.javaMajor && javaBin(s.javaMajor) === 'java')
+  if (process.platform !== 'win32' && s.javaMajor && !findJava(s.javaMajor))
     missing.push(`Java ${s.javaMajor} (openjdk-${s.javaMajor}-jre-headless)`);
-  return { installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing };
+  return {
+    installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing,
+    mcVersion: s.mcVersion || '', wanted: s.wantedVersion || '', note: installed ? s.installNote || '' : '',
+  };
 }
 
 let installing = false; // start() must not run while the server files are being replaced
 async function install(...args) {
   if (installing) throw new Error('Läuft schon');
   installing = true;
-  try { return await installFiles(...args); } finally { installing = false; }
+  try { return await queued(() => installFiles(...args)); } finally { installing = false; }
+}
+
+const worldExists = () => worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)));
+
+// Jars in mods/ that the panel didn't install (uploads) go to mods-deaktiviert/: built for the old version,
+// they would stop the server from starting. Returns the moved names.
+function disableUploads(trackedFiles) {
+  const off = path.join(serverDir(), 'mods-deaktiviert');
+  let names = [];
+  try { names = fs.readdirSync(modsDir()).filter(f => f.endsWith('.jar') && !trackedFiles.includes(f)); } catch {}
+  for (const n of names) {
+    fs.mkdirSync(off, { recursive: true });
+    let dest = path.join(off, n);
+    for (let i = 2; fs.existsSync(dest); i++) dest = path.join(off, n.replace(/\.jar$/, `-${i}.jar`));
+    fs.renameSync(path.join(modsDir(), n), dest);
+  }
+  return names;
 }
 
 async function installFiles(onProgress = () => {}, onStep = () => {}) {
   if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
   onStep('Suche Minecraft- und Fabric-Versionen …');
-  const wanted = (state().wantedVersion || '').trim();
+  const before = state();
+  const wanted = (before.wantedVersion || '').trim();
   const games = await getJson(`${api.fabric}/versions/game`);
-  const mc = wanted || firstStable(games);
+  // empty field: keep the installed version (only the Fabric loader is updated); first install: newest stable
+  const mc = wanted || before.mcVersion || firstStable(games);
   if (!games.some(g => g.version === mc)) throw new Error(`Minecraft-Version "${mc}" gibt es bei Fabric nicht`);
   const loader = firstStable(await getJson(`${api.fabric}/versions/loader`));
   const installer = firstStable(await getJson(`${api.fabric}/versions/installer`));
   if (!loader || !installer) throw new Error('Keine stabile Fabric-Version gefunden');
+  const change = !!before.mcVersion && before.mcVersion !== mc;
 
   onStep(`Prüfe benötigte Java-Version für ${mc} …`);
-  const javaMajor = await javaMajorFor(mc).catch(() => 0) || (state().mcVersion === mc && state().javaMajor) || 21;
+  const javaMajor = await javaMajorFor(mc).catch(() => 0) || (before.mcVersion === mc && before.javaMajor) || 21;
 
   onStep(`Lade Fabric-Server ${mc} (Loader ${loader}) …`);
   const jar = await getBuffer(`${api.fabric}/versions/loader/${encodeURIComponent(mc)}/${loader}/${installer}/server/jar`, onProgress);
+  // the new version converts the world on its first start, and the old one can't open it afterwards
+  if (change && worldExists()) {
+    onStep(`Sichere die Welt vor dem Wechsel auf ${mc} …`);
+    await locked(() => createBackupUnlocked('vor-update'));
+  }
   fs.mkdirSync(serverDir(), { recursive: true });
   fs.writeFileSync(path.join(serverDir(), JAR + '.tmp'), jar);
   fs.renameSync(path.join(serverDir(), JAR + '.tmp'), path.join(serverDir(), JAR));
-  const s = state();
   // Fabric caches vanilla server + libraries per version; stale cache breaks a version change.
-  if (s.mcVersion !== mc || s.loaderVersion !== loader) fs.rmSync(path.join(serverDir(), '.fabric'), { recursive: true, force: true });
-  if (s.mcVersion && s.mcVersion !== mc) {
-    // Mods are built for one game version: drop them, Fabric API comes back below.
-    for (const f of Object.values(readJson(modsFile(), {}))) fs.rmSync(path.join(modsDir(), f.file), { force: true });
+  if (before.mcVersion !== mc || before.loaderVersion !== loader) fs.rmSync(path.join(serverDir(), '.fabric'), { recursive: true, force: true });
+  const notes = [];
+  let reload = [];
+  if (change) {
+    // Mods are built for one game version: the panel's own ones are loaded again for the new version below.
+    const tracked = readJson(modsFile(), {});
+    const moved = disableUploads(Object.values(tracked).map(t => t.file));
+    if (moved.length) notes.push(`Hochgeladene Mods liegen jetzt in mods-deaktiviert/, weil sie wohl nicht zu ${mc} passen: ${moved.join(', ')}.`);
+    for (const f of Object.values(tracked)) fs.rmSync(path.join(modsDir(), f.file), { force: true });
     writeJson(modsFile(), {});
+    reload = Object.entries(tracked).filter(([id]) => id !== FABRIC_API).map(([id, t]) => [id, t.title || id]);
   }
-  saveState({ mcVersion: mc, loaderVersion: loader, installerVersion: installer, javaMajor });
+  saveState({ mcVersion: mc, loaderVersion: loader, installerVersion: installer, javaMajor, installNote: '' });
   ensureServerFiles();
 
+  if (reload.length) onStep(`Lade die Mods für Minecraft ${mc} …`);
+  const lost = [], failed = [];
+  for (const [id, title] of reload) {
+    if (readJson(modsFile(), {})[id]) continue; // came along as a dependency of another one
+    try { await installModNow(id); } catch (e) {
+      // "no build for this version" (resolve) vs. Modrinth unreachable, broken download …
+      if (/keine (Fabric-)?Version/.test(e.message)) lost.push(title); else failed.push(`${title} (${e.message})`);
+    }
+  }
+  if (lost.length) notes.push(`Für Minecraft ${mc} gibt es keine passende Version von: ${lost.join(', ')}. Diese Mods sind entfernt.`);
+  if (failed.length) notes.push(`Konnte nicht geladen werden: ${failed.join(', ')}. Bitte unter „Mods“ neu installieren.`);
+
   onStep('Installiere Fabric API …');
-  await installMod(FABRIC_API);
+  let apiError = null;
+  try { await installModNow(FABRIC_API); } catch (e) { apiError = e; notes.push('Fabric API fehlt. Klick unter „Übersicht“ noch mal auf „Aktualisieren“.'); }
+  saveState({ installNote: notes.join(' ') });
+  for (const n of notes) proc.push(`[Panel] ${n}`);
+  if (apiError) throw new Error(`Server installiert, aber Fabric API fehlt (${apiError.message}). Klick noch mal auf „Aktualisieren“.`);
   onProgress(1, jar.length);
-  return `${mc} (Fabric ${loader})`;
+  return `${mc} (Fabric ${loader})${notes.length ? `. ${notes.join(' ')}` : ''}`;
 }
 
 function start() {
@@ -195,7 +297,8 @@ function start() {
   if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt. Warte kurz.');
   if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
   ensureServerFiles();
-  const mem = resources.get('minecraft').ramMb || Number(state().memoryMb) || defaultMemory();
+  const mem = resources.get('minecraft').ramMb || defaultMemory();
+  stopping = false;
   proc.push(`[Panel] Starte Minecraft ${state().mcVersion} mit ${mem} MB RAM. Beim ersten Start lädt Fabric den Server nach, das dauert etwas.`);
   proc.start(...resources.wrap('minecraft', javaBin(state().javaMajor), [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS, '-jar', JAR, 'nogui'], proc.push), { cwd: serverDir() });
 }
@@ -216,13 +319,19 @@ function parseList(line) {
   return m[3].split(',').map(s => s.trim()).filter(Boolean).map(name => ({ name }));
 }
 
+// Waiting players() calls; the reply is taken in the proc filter above.
+const listWaiters = [];
 function players() {
   if (!proc.status().running) return Promise.resolve([]);
   return new Promise(resolve => {
-    const done = list => { clearTimeout(timer); proc.events.off('log', onLog); resolve(list); };
-    const onLog = line => { const l = parseList(line); if (l) done(l); };
+    const done = list => {
+      clearTimeout(timer);
+      const i = listWaiters.indexOf(done);
+      if (i >= 0) listWaiters.splice(i, 1);
+      resolve(list);
+    };
     const timer = setTimeout(() => done([]), 2000);
-    proc.events.on('log', onLog);
+    listWaiters.push(done);
     try { proc.write('list', { quiet: true }); } catch { done([]); }
   });
 }
@@ -252,14 +361,17 @@ function settingsFields() {
     { key: 'spawn-protection', label: 'Spawn-Schutz (Blöcke)', type: 'number', value: p['spawn-protection'] ?? '16', hint: '0 = aus' },
     { key: 'simulation-distance', label: 'Simulationsweite (Chunks)', type: 'number', value: p['simulation-distance'] ?? '10' },
     { key: 'mcVersion', label: 'Minecraft-Version', type: 'text', value: s.wantedVersion || '',
-      hint: `Leer = neueste. Installiert: ${s.mcVersion || '–'}. Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken.` },
+      hint: `Leer = installierte Version behalten (beim ersten Installieren die neueste). Installiert: ${s.mcVersion || '–'}. Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken. Vorher macht das Panel ein Backup der Welt.` },
   ];
 }
 
 function saveSettings(values = {}) {
+  const shown = Object.fromEntries(settingsFields().map(f => [f.key, f]));
   const num = (key, min, max) => {
     const n = Number(values[key]);
-    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${key}: bitte eine Zahl von ${min} bis ${max}`);
+    // an unchanged value (e.g. set by hand in server.properties) must not block saving the other fields
+    if (String(values[key]).trim() === String(shown[key]?.value ?? '')) return String(values[key]).trim();
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${shown[key]?.label || key}: bitte eine Zahl von ${min} bis ${max}`);
     return n;
   };
   const props = {};
@@ -281,7 +393,6 @@ function saveSettings(values = {}) {
   if ('spawn-protection' in values) props['spawn-protection'] = num('spawn-protection', 0, 1000);
   if ('simulation-distance' in values) props['simulation-distance'] = num('simulation-distance', 2, 32);
   const patch = {};
-  if ('memoryMb' in values) patch.memoryMb = num('memoryMb', 512, 65536);
   if ('mcVersion' in values) {
     const v = String(values.mcVersion).trim();
     if (v && !/^[\w.\-]+$/.test(v)) throw new Error('Ungültige Minecraft-Version');
@@ -358,30 +469,47 @@ async function resolve(projectId, mc) {
 
 const safeFile = n => path.basename(String(n)).replace(/[^\w.\- +()]/g, '_');
 
-async function installMod(projectId, onProgress = () => {}) {
+// Mod installs, removals and the server install run one after another: two at once would each write
+// their own mods.json, and the first mod would be missing afterwards.
+let modQueue = Promise.resolve();
+function queued(fn) {
+  const run = modQueue.then(fn, fn);
+  modQueue = run.catch(() => {});
+  return run;
+}
+
+async function installMod(projectId, onProgress) {
+  if (installing) throw new Error('Gerade wird Minecraft installiert, bitte kurz warten');
+  return queued(() => installModNow(projectId, onProgress));
+}
+
+async function installModNow(projectId, onProgress = () => {}) {
   const mc = state().mcVersion;
   if (!mc) throw new Error('Installiere zuerst den Minecraft-Server');
   const versions = await resolve(projectId, mc);
-  const tracked = readJson(modsFile(), {});
   fs.mkdirSync(modsDir(), { recursive: true });
   // Download and verify everything first, so a bad file leaves mods/ untouched.
   const got = [];
+  const known = readJson(modsFile(), {});
   for (const [i, v] of versions.entries()) {
     const file = (v.files || []).find(f => f.primary) || (v.files || [])[0];
     if (!file) throw new Error(`Mod ${v.name || v.project_id}: keine Datei`);
     const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
     const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
     if (file.hashes && file.hashes.sha1 && file.hashes.sha1 !== sha1) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
-    got.push({ v, file, buf });
+    const old = known[v.project_id];
+    const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
+    got.push({ v, file, buf, title });
   }
+  // read again right before writing, without an await in between
+  const tracked = readJson(modsFile(), {});
   const names = [];
-  for (const { v, file, buf } of got) {
+  for (const { v, file, buf, title } of got) {
     const name = safeFile(file.filename);
     const old = tracked[v.project_id];
     if (old && old.file !== name) fs.rmSync(path.join(modsDir(), old.file), { force: true });
     fs.writeFileSync(path.join(modsDir(), name + '.tmp'), buf);
     fs.renameSync(path.join(modsDir(), name + '.tmp'), path.join(modsDir(), name));
-    const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
     tracked[v.project_id] = { file: name, title, version: v.version_number || '' };
     names.push(title);
   }
@@ -403,8 +531,13 @@ function listMods() {
   return files.map(f => ({ id: f, name: byFile[f] ? byFile[f].title : f, detail: byFile[f] ? byFile[f].version : 'hochgeladen' }));
 }
 
-function removeMod(id) {
-  const name = safeFile(id);
+const removeMod = id => queued(() => removeModNow(id));
+function removeModNow(id) {
+  // the exact name from the mods/ listing: safeFile() would turn "a [1].jar" into a file that doesn't exist
+  let present = [];
+  try { present = fs.readdirSync(modsDir()); } catch {}
+  const name = String(id);
+  if (name !== path.basename(name) || !name.endsWith('.jar') || !present.includes(name)) throw new Error('Mod nicht gefunden');
   fs.rmSync(path.join(modsDir(), name), { force: true });
   const tracked = readJson(modsFile(), {});
   for (const [k, t] of Object.entries(tracked)) if (t.file === name) delete tracked[k];
@@ -422,7 +555,10 @@ async function upload(filePath, origName) {
 // --- backups ------------------------------------------------------------
 
 const backupDir = () => path.join(dir(), 'backups');
-const KEEP = 10;
+const KEEP = 10; // automatic backups
+const AUTO_RE = /-auto(-\d+)?\.tar\.gz$/;
+// When the server last started or stopped: a daily backup without play in between would be the same world again.
+proc.events.on('status', () => saveState({ lastRunAt: Date.now() }));
 let backupBusy = false;
 let restoring = false; // start() must not run while the world folders are being replaced
 
@@ -462,7 +598,7 @@ function flushWorld() {
   });
 }
 
-async function createBackupUnlocked(reason, keep) {
+async function createBackupUnlocked(reason) {
   const folders = worldFolders().filter(f => fs.existsSync(path.join(serverDir(), f)));
   if (!folders.length) throw new Error('Es gibt noch keine Welt zum Sichern');
   fs.mkdirSync(backupDir(), { recursive: true });
@@ -484,37 +620,55 @@ async function createBackupUnlocked(reason, keep) {
   } finally {
     if (running) try { proc.write('save-on'); } catch {}
   }
-  for (const b of listBackups().slice(KEEP)) if (b.name !== keep) fs.rmSync(path.join(backupDir(), b.name), { force: true });
-  saveState({ lastBackupDay: d.toDateString() });
+  // only the daily ones are limited: manual, pre-restore and pre-update backups stay until deleted by hand
+  for (const b of listBackups().filter(b => AUTO_RE.test(b.name)).slice(KEEP)) fs.rmSync(path.join(backupDir(), b.name), { force: true });
+  saveState({ lastBackupDay: d.toDateString(), lastBackupAt: Date.now() });
   return name;
 }
 
 async function locked(fn) {
-  if (backupBusy) throw new Error('Es läuft schon ein Backup');
+  if (backupBusy) throw new Error('Backup oder Wiederherstellung läuft gerade. Warte kurz.');
   backupBusy = true;
   try { return await fn(); } finally { backupBusy = false; }
 }
 
 const createBackup = reason => locked(() => createBackupUnlocked(reason));
 
+// Unpacks into a temp folder first: a broken archive or a full disk leaves the current world in place.
 const restoreBackup = name => locked(async () => {
   if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
   const file = backupPath(name);
-  const keep = path.basename(file);
+  const tmp = path.join(serverDir(), '.wiederherstellung');
+  const rm = f => fs.rmSync(f, { recursive: true, force: true });
+  let safety = '';
   restoring = true;
   try {
-    if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) await createBackupUnlocked('vor-wiederherstellung', keep);
-    for (const f of worldFolders()) fs.rmSync(path.join(serverDir(), f), { recursive: true, force: true });
-    await files.extract(file, serverDir());
-  } finally { restoring = false; }
+    if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) safety = await createBackupUnlocked('vor-wiederherstellung');
+    rm(tmp);
+    try {
+      await files.extract(file, tmp).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
+      const entries = fs.readdirSync(tmp);
+      if (!entries.length) throw new Error('Das Backup ist leer');
+      for (const f of new Set([...worldFolders(), ...entries])) rm(path.join(serverDir(), f));
+      for (const e of entries) fs.renameSync(path.join(tmp, e), path.join(serverDir(), e));
+    } catch (e) {
+      throw new Error(`Wiederherstellen fehlgeschlagen: ${e.message}${safety ? `. Die Welt von vorher ist im Backup „${safety}“ gesichert.` : ''}`);
+    }
+  } finally {
+    rm(tmp);
+    restoring = false;
+  }
 });
 
 const removeBackup = name => fs.rmSync(backupPath(name));
 
+// From 4 o'clock, once a day, and only if the server ran since the last backup (or runs now).
+const dailyDue = (st, now, running) => now.getHours() >= 4 && st.lastBackupDay !== now.toDateString()
+  && (running || !st.lastBackupAt || (st.lastRunAt || 0) >= st.lastBackupAt);
+
 function startDailyBackups() {
   const tick = () => {
-    const now = new Date();
-    if (now.getHours() < 4 || state().lastBackupDay === now.toDateString()) return;
+    if (!dailyDue(state(), new Date(), proc.status().running)) return;
     if (!worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return;
     createBackup('auto').catch(e => proc.push(`[Panel] Automatisches Backup fehlgeschlagen: ${e.message}`));
   };
@@ -569,5 +723,5 @@ module.exports = {
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   // for tests
-  api, _internal: { parseProps, patchProps, parseList, resolve, firstStable, javaBin, JVM_FLAGS },
+  api, limits, _internal: { dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
 };

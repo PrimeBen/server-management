@@ -17,6 +17,7 @@ const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
 // Fake Fabric meta + Mojang + Modrinth on one port.
 async function fakeApis() {
   let base;
+  const fake = { apiGone: false };
   const jars = { a: Buffer.from('jar-a'), b: Buffer.from('jar-b'), c: Buffer.from('jar-c'), api: Buffer.from('fabric-api'), bad: Buffer.from('corrupt') };
   const calls = [];
   const server = http.createServer((req, res) => handle(req, res));
@@ -55,12 +56,18 @@ async function fakeApis() {
     if (u.pathname.startsWith('/fabric/versions/loader/')) return res.end('launcher:' + u.pathname);
     if (u.pathname === '/mojang/manifest.json') return json({ versions: [{ id: '26.1', url: `${base}/mojang/26.1.json` }] });
     if (u.pathname === '/mojang/26.1.json') return json({ javaVersion: { majorVersion: 25 } });
-    if (u.pathname.startsWith('/dl/')) return res.end(jars[path.basename(u.pathname, '.jar')]);
+    if (u.pathname.startsWith('/dl/')) {
+      if (fake.brokenC && u.pathname === '/dl/c.jar') { res.statusCode = 500; return res.end(); }
+      return res.end(jars[path.basename(u.pathname, '.jar')]);
+    }
     let m;
     if ((m = u.pathname.match(/^\/modrinth\/project\/(\w+)\/version$/))) {
       assert.deepEqual(JSON.parse(u.searchParams.get('loaders')), ['fabric']);
-      assert.deepEqual(JSON.parse(u.searchParams.get('game_versions')), ['26.1']);
-      return json(versions[m[1]] || []);
+      const gv = JSON.parse(u.searchParams.get('game_versions'))[0];
+      if (gv === '26.1') return json(versions[m[1]] || []);
+      // another game version: only Fabric API and C have a build there
+      if (m[1] === 'P7dR8mSH' && fake.apiGone) return json([]);
+      return json(['P7dR8mSH', 'C'].includes(m[1]) ? versions[m[1]] : []);
     }
     if ((m = u.pathname.match(/^\/modrinth\/project\/(\w+)$/))) return json({ title: `Mod ${m[1]}` });
     if ((m = u.pathname.match(/^\/modrinth\/version\/(\w+)$/))) return json(byId[m[1]]);
@@ -73,8 +80,31 @@ async function fakeApis() {
     res.statusCode = 404; res.end();
   }
   Object.assign(mc.api, { fabric: `${base}/fabric`, mojang: `${base}/mojang/manifest.json`, modrinth: `${base}/modrinth` });
-  return { server, calls, jars };
+  return Object.assign(fake, { server, calls, jars });
 }
+
+test('minecraft: hanging connections end with a clear message and release the install lock', async () => {
+  // headers and a few bytes, then nothing: the connection stays open
+  const socks = new Set();
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Length': 1000 }); res.write('{"a'); });
+  server.on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); });
+  const base = `http://127.0.0.1:${await listen(server)}`;
+  const { meta, idle } = mc.limits;
+  const fabric = mc.api.fabric;
+  Object.assign(mc.limits, { meta: 300, idle: 300 });
+  try {
+    await assert.rejects(mc._internal.getBuffer(`${base}/x.jar`), /^Error: Download hängt, bitte noch mal versuchen$/);
+    await assert.rejects(mc._internal.getJson(`${base}/v`), /antwortet nicht/);
+    mc.api.fabric = `${base}/fabric`;
+    await assert.rejects(mc.install(), /antwortet nicht/);
+    await assert.rejects(mc.install(), /antwortet nicht/, 'not "Läuft schon": the lock was released');
+  } finally {
+    Object.assign(mc.limits, { meta, idle });
+    mc.api.fabric = fabric;
+    for (const s of socks) s.destroy();
+    server.close();
+  }
+});
 
 test('minecraft: stable version selection', () => {
   assert.equal(firstStable([{ version: 'x', stable: false }, { version: 'y', stable: true }, { version: 'z', stable: true }]), 'y');
@@ -93,6 +123,7 @@ test('minecraft: saveSettings writes white-list explicitly and validates', () =>
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, 'enable-rcon=false\nmotd=x\n');
   mc.saveSettings({ motd: 'Hallo', 'online-mode': 'false', memoryMb: '2048' });
+  assert.ok(!fs.existsSync(path.join(dataDir, 'state.json')) || !('memoryMb' in JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))), 'no second RAM setting');
   const p = parseProps(fs.readFileSync(file, 'utf8'));
   assert.equal(p['enable-rcon'], 'false');
   assert.equal(p.motd, 'Hallo');
@@ -109,7 +140,13 @@ test('minecraft: saveSettings writes white-list explicitly and validates', () =>
   assert.equal(p2.pvp, 'false');
   assert.equal(p2['spawn-protection'], '0');
   assert.equal(p2.hardcore, 'true');
-  assert.throws(() => mc.saveSettings({ 'simulation-distance': '99' }), /simulation-distance/);
+  assert.throws(() => mc.saveSettings({ 'simulation-distance': '99' }), /^Error: Simulationsweite \(Chunks\): bitte eine Zahl von 2 bis 32$/);
+  // a value out of range set by hand in server.properties does not block saving the other fields
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8') + 'view-distance=64\n');
+  mc.saveSettings({ 'view-distance': '64', motd: 'Neu' });
+  assert.equal(parseProps(fs.readFileSync(file, 'utf8')).motd, 'Neu');
+  assert.equal(parseProps(fs.readFileSync(file, 'utf8'))['view-distance'], '64');
+  assert.throws(() => mc.saveSettings({ 'view-distance': '65' }), /Sichtweite/);
   assert.equal(fields.find(f => f.key === 'white-list').value, false);
 });
 
@@ -126,6 +163,33 @@ test('minecraft: javaBin finds the JDK folder for the major version', () => {
   assert.equal(mc._internal.javaBin(26, root), 'java');
   fs.mkdirSync(path.join(root, 'java-1.25.0-openjdk-arm64', 'bin'), { recursive: true }); // Ubuntu's symlink name, no java inside here
   assert.equal(mc._internal.javaBin(22, root), path.join(root, 'java-25-openjdk-arm64', 'bin', 'java'));
+});
+
+test('minecraft: java on PATH counts when its version is new enough', () => {
+  const { parseJavaMajor, pathJavaMajor, pathJava } = mc._internal;
+  assert.equal(parseJavaMajor('openjdk version "21.0.2" 2024-01-16\nOpenJDK Runtime Environment'), 21);
+  assert.equal(parseJavaMajor('java version "1.8.0_402"'), 8);
+  assert.equal(parseJavaMajor('openjdk version "25" 2025-09-16'), 25);
+  assert.equal(parseJavaMajor(''), 0);
+  const { run } = pathJava;
+  let calls = 0;
+  try {
+    pathJava.run = () => { calls++; return { stderr: 'openjdk version "25.0.1" 2025-10-21' }; };
+    pathJava.at = 0;
+    assert.equal(pathJavaMajor(), 25);
+    assert.equal(pathJavaMajor(), 25);
+    assert.equal(calls, 1, 'cached');
+    pathJava.run = () => { throw Object.assign(new Error('spawn java ENOENT'), { code: 'ENOENT' }); };
+    pathJava.at = 0;
+    assert.equal(pathJavaMajor(), 0);
+    if (process.platform !== 'win32') {
+      const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'jvm-'));
+      pathJava.run = () => ({ stderr: 'openjdk version "21.0.2"' });
+      pathJava.at = 0;
+      assert.equal(mc._internal.findJava(21, empty), 'java');
+      assert.equal(mc._internal.findJava(25, empty), '');
+    }
+  } finally { pathJava.run = run; pathJava.at = 0; }
 });
 
 test('minecraft: list output parsing', () => {
@@ -153,7 +217,7 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
     const c = mc.checks();
     assert.equal(c.installed, true);
     assert.equal(c.version, '26.1 (Fabric 0.17.3)');
-    if (process.platform !== 'win32' && !fs.existsSync('/usr/lib/jvm/java-25-openjdk-amd64/bin/java')) assert.deepEqual(c.missing, ['Java 25 (openjdk-25-jre-headless)']);
+    if (process.platform !== 'win32' && !mc._internal.findJava(25)) assert.deepEqual(c.missing, ['Java 25 (openjdk-25-jre-headless)']);
 
     // resolve: release over newer beta, recursive, dedupe (C twice, A cycle), skip embedded/optional
     const r = await resolve('A', '26.1');
@@ -177,7 +241,13 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
     const searchUrl = new URL(calls.find(u => u.startsWith('/modrinth/search')), 'http://x');
     assert.deepEqual(JSON.parse(searchUrl.searchParams.get('facets')), [['project_type:mod'], ['categories:fabric'], ['versions:26.1']]);
 
-    mc.content.remove('b-1.0.jar');
+    // B24: names with characters safeFile() would replace are deleted by their exact name
+    fs.writeFileSync(path.join(sdir, 'mods', "odd [1]!&'.jar"), 'x');
+    await mc.content.remove("odd [1]!&'.jar");
+    assert.ok(!fs.existsSync(path.join(sdir, 'mods', "odd [1]!&'.jar")));
+    await assert.rejects(mc.content.remove('gibtsnicht.jar'), /Mod nicht gefunden/);
+    await assert.rejects(mc.content.remove('../state.json'), /Mod nicht gefunden/);
+    await mc.content.remove('b-1.0.jar');
     assert.ok(!fs.existsSync(path.join(sdir, 'mods', 'b-1.0.jar')));
     assert.ok(!('B' in JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))));
 
@@ -233,25 +303,51 @@ test('minecraft: backup create/list/restore round trip', async () => {
   assert.equal(mc.backups.list().length, 1);
 });
 
-test('minecraft: backup retention keeps newest 10, restore refuses while running', async () => {
+test('minecraft: only automatic backups are limited to 10, restore refuses while running', async () => {
   fs.rmSync(path.join(dataDir, 'backups'), { recursive: true, force: true });
   writeWorld('x');
   const old = Date.now() / 1000 - 100000;
+  const manual = await mc.backups.create('manuell');
+  fs.utimesSync(path.join(dataDir, 'backups', manual), old - 10, old - 10); // oldest of all
   for (let i = 0; i < 10; i++) {
-    const n = await mc.backups.create('t');
+    const n = await mc.backups.create('auto');
     fs.utimesSync(path.join(dataDir, 'backups', n), old + i, old + i);
   }
-  const oldest = mc.backups.list().at(-1).name;
-  const newest = await mc.backups.create('neu');
+  const oldest = mc.backups.list().filter(b => b.name.includes('-auto')).at(-1).name;
+  const newest = await mc.backups.create('auto');
   const names = mc.backups.list().map(b => b.name);
-  assert.equal(names.length, 10);
+  assert.equal(names.filter(n => n.includes('-auto')).length, 10);
   assert.equal(names[0], newest);
   assert.ok(!names.includes(oldest));
+  assert.ok(names.includes(manual), 'manual backup kept');
 
   const { status } = mc.proc;
   mc.proc.status = () => ({ running: true, since: 1 });
   try { await assert.rejects(mc.backups.restore(newest), /Stoppe/); }
   finally { mc.proc.status = status; }
+});
+
+test('minecraft: daily backup only when the server ran since the last one', () => {
+  const { dailyDue } = mc._internal;
+  const at = h => new Date(2026, 11, 20, h);
+  const day = at(5).toDateString();
+  assert.equal(dailyDue({}, at(5), false), true, 'first backup');
+  assert.equal(dailyDue({}, at(3), true), false, 'not before 4');
+  assert.equal(dailyDue({ lastBackupDay: day, lastBackupAt: 1, lastRunAt: 5 }, at(5), true), false, 'once a day');
+  assert.equal(dailyDue({ lastBackupDay: 'x', lastBackupAt: 10, lastRunAt: 5 }, at(5), false), false, 'no play since');
+  assert.equal(dailyDue({ lastBackupDay: 'x', lastBackupAt: 10, lastRunAt: 5 }, at(5), true), true, 'running now');
+  assert.equal(dailyDue({ lastBackupDay: 'x', lastBackupAt: 10, lastRunAt: 20 }, at(5), false), true, 'played since');
+});
+
+test('minecraft: a broken backup archive leaves the world in place and names the safety backup', async () => {
+  fs.rmSync(path.join(dataDir, 'backups'), { recursive: true, force: true });
+  writeWorld('aktuell');
+  fs.mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'backups', 'kaputt.tar.gz'), 'kein Archiv');
+  await assert.rejects(mc.backups.restore('kaputt.tar.gz'), /Wiederherstellen fehlgeschlagen: .*Backup „welt-[^“]+-vor-wiederherstellung\.tar\.gz“ gesichert/);
+  assert.equal(fs.readFileSync(path.join(sdir(), 'world', 'level.dat'), 'utf8'), 'aktuell');
+  assert.ok(!fs.existsSync(path.join(sdir(), '.wiederherstellung')));
+  await mc.backups.create('manuell'); // not blocked: the lock was released
 });
 
 test('minecraft: admin lists parse server JSON files', async () => {
@@ -342,4 +438,101 @@ test('minecraft: no start while an install runs (e.g. schedule or boot start dur
     release();
     await assert.rejects(installing);
   } finally { mc.api.fabric = old; server.close(); }
+});
+
+test('minecraft: "Aktualisieren" keeps the version; a version change backs up the world and reloads the mods', async () => {
+  const fake = await fakeApis();
+  const sd = sdir();
+  const mods = () => fs.readdirSync(path.join(sd, 'mods')).sort();
+  const st = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
+  try {
+    fs.rmSync(path.join(dataDir, 'backups'), { recursive: true, force: true });
+    fs.rmSync(path.join(sd, 'mods'), { recursive: true, force: true });
+    fs.rmSync(path.join(dataDir, 'mods.json'), { force: true });
+    mc.saveSettings({ mcVersion: '' });
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ ...st(), mcVersion: '1.21.11', loaderVersion: '0.16.0' }));
+    writeWorld('alt');
+    // empty field: stays on the installed 1.21.11, only the loader is updated, no backup
+    assert.equal(await mc.install(), '1.21.11 (Fabric 0.17.3)');
+    assert.equal(st().mcVersion, '1.21.11');
+    assert.deepEqual(mc.backups.list(), []);
+    await mc.content.install('C');
+    fs.writeFileSync(path.join(sd, 'mods', 'eigene.jar'), 'upload');
+
+    // change to 26.1: backup first, C again, uploaded jar moved away
+    mc.saveSettings({ mcVersion: '26.1' });
+    assert.deepEqual([mc.checks().mcVersion, mc.checks().wanted], ['1.21.11', '26.1']);
+    const v = await mc.install();
+    assert.match(v, /^26\.1 \(Fabric 0\.17\.3\)\. Hochgeladene Mods .*eigene\.jar/);
+    assert.equal(st().mcVersion, '26.1');
+    assert.ok(mc.backups.list().some(b => /-vor-update\.tar\.gz$/.test(b.name)), 'backup before the update');
+    assert.deepEqual(mods(), ['api-1.0.jar', 'c-1.0.jar']);
+    assert.ok(fs.existsSync(path.join(sd, 'mods-deaktiviert', 'eigene.jar')));
+    await mc.content.install('A'); // A, B, C on 26.1
+
+    // back to 1.21.11: A and B have no build there and are reported
+    mc.saveSettings({ mcVersion: '1.21.11' });
+    const back = await mc.install();
+    assert.match(back, /keine passende Version von: Mod A, Mod B\./);
+    assert.deepEqual(mods(), ['api-1.0.jar', 'c-1.0.jar']);
+    assert.match(mc.checks().note, /Mod A/);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))).sort(), ['C', 'P7dR8mSH']);
+
+    // a download error is not reported as "no version"
+    mc.saveSettings({ mcVersion: '26.1' });
+    fake.brokenC = true;
+    const err = await mc.install();
+    fake.brokenC = false;
+    assert.match(err, /Konnte nicht geladen werden: Mod C \(Download fehlgeschlagen \(500\)/);
+    assert.doesNotMatch(err, /keine passende Version von: .*Mod C/);
+
+    // Fabric API missing: clear error, server counts as installed, note stays
+    mc.saveSettings({ mcVersion: '1.21.11' });
+    fake.apiGone = true;
+    await assert.rejects(mc.install(), /Server installiert, aber Fabric API fehlt/);
+    assert.equal(mc.checks().installed, true);
+    assert.match(mc.checks().note, /Fabric API fehlt/);
+  } finally { fake.server.close(); }
+});
+
+test('minecraft: two mod installs at once both end up in mods.json; no mod install during the server install', async () => {
+  const fake = await fakeApis();
+  try {
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')), mcVersion: '26.1', wantedVersion: '' }));
+    fs.writeFileSync(path.join(dataDir, 'mods.json'), '{}');
+    await Promise.all([mc.content.install('C'), mc.content.install('P7dR8mSH')]);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))).sort(), ['C', 'P7dR8mSH']);
+    const inst = mc.install();
+    await assert.rejects(mc.content.install('C'), /Gerade wird Minecraft installiert/);
+    await inst;
+  } finally { fake.server.close(); }
+});
+
+test('minecraft: player polling stays out of the console; /stop in the game is no crash', async () => {
+  // stands in for the server: answers "list", ends with 0 on "quit" (no stop line) or after "Stopping the server" on "ingame-stop"
+  const script = `require('readline').createInterface({ input: process.stdin }).on('line', l => {
+    if (l === 'list') console.log('[12:00:00] [Server thread/INFO]: There are 1 of a max of 20 players online: Steve');
+    if (l === 'quit') process.exit(0);
+    if (l === 'ingame-stop') { console.log('[12:00:01] [Server thread/INFO]: Stopping the server'); setTimeout(() => process.exit(0), 50); }
+  });`;
+  const ended = () => new Promise(r => mc.proc.events.on('status', function f(s) { if (!s.running) { mc.proc.events.off('status', f); r(); } }));
+  mc.proc.log.length = 0;
+  mc.proc.start(process.execPath, ['-e', script]);
+  try {
+    assert.deepEqual(await mc.players(), [{ name: 'Steve' }]);
+    assert.deepEqual(await Promise.all([mc.players(), mc.players()]), [[{ name: 'Steve' }], [{ name: 'Steve' }]]);
+    assert.ok(!mc.proc.log.some(l => l.includes('There are')), 'list replies not in the console');
+    await mc.command('list'); // typed by the user, no players() waiting: shown
+    await new Promise(r => setTimeout(r, 300));
+    assert.ok(mc.proc.log.some(l => l.includes('There are')));
+    let e = ended();
+    await mc.command('quit');
+    await e;
+    assert.equal(mc.proc.wasStopped(), false, 'exit 0 without a stop line counts as a crash');
+    mc.proc.start(process.execPath, ['-e', script]);
+    e = ended();
+    await mc.command('ingame-stop');
+    await e;
+    assert.equal(mc.proc.wasStopped(), true, 'stopped in the game: no crash restart');
+  } finally { if (mc.proc.status().running) mc.proc.stop({ grace: 0, killAfter: 100 }); }
 });

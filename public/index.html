@@ -286,7 +286,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       </div>
       <form data-sec="settings" id="gSettings" class="cfg narrow" hidden></form>
       <div data-sec="backups" hidden>
-        <p class="muted">Das Panel macht jeden Tag ab 4 Uhr ein Backup der Welt und behält die letzten 10.</p>
+        <p class="muted">Das Panel macht jeden Tag ab 4 Uhr ein Backup der Welt, wenn der Server seit dem letzten Backup lief, und behält davon die letzten 10. Deine eigenen Backups und die vor einer Wiederherstellung oder einem Update bleiben, bis du sie löschst.</p>
         <div class="row"><button class="btn primary" type="button" id="btnBackup">Backup jetzt erstellen</button></div>
         <p class="state" id="gBackupState" role="status"></p>
         <ul class="mods" id="gBackups"></ul>

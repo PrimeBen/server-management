@@ -1003,7 +1003,7 @@ async function loadGame(fresh, changed) {
   if (!$('#gAdmin').hidden && gSec === 'overview') loadAdmin();
   if (fresh) renderAutostart();
   if (gSec === 'backups') loadBackups(fresh);
-  setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
+  setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}${c.note ? `. ${c.note}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
   $('#gHint').textContent = d.hint || '';
   $('#gGuide').hidden = !d.guide;
   if (d.guide) {
@@ -1023,7 +1023,14 @@ $('#gInstallRow').addEventListener('click', async e => {
     return;
   }
   if (e.target.id !== 'btnGInstall') return;
-  try { await post(`/api/g/${currentGame}/install`); setState($('#gState'), 'Läuft, Fortschritt unter „Aufgaben“'); }
+  try {
+    if (currentGame === 'minecraft') {
+      // a version change converts the world for good: ask first (fresh data, the field may just have been saved)
+      const c = (await api('/api/g/minecraft')).checks;
+      if (c.wanted && c.mcVersion && c.wanted !== c.mcVersion
+        && !confirm(`Minecraft von ${c.mcVersion} auf ${c.wanted} wechseln?\n\nVorher macht das Panel ein Backup der Welt. Danach lässt sich die Welt nicht mehr mit ${c.mcVersion} öffnen. Mods, die es für ${c.wanted} nicht gibt, werden entfernt.`)) return;
+    }
+    await post(`/api/g/${currentGame}/install`); setState($('#gState'), 'Läuft, Fortschritt unter „Aufgaben“'); }
   catch (err) { setState($('#gState'), err.message, 'bad'); }
 });
 
@@ -1406,9 +1413,9 @@ async function loadLineup(fresh) {
 function fillLayouts(current) {
   const t = lineup?.tracks.find(x => x.id === $('#luTrack').value);
   const layouts = t?.layouts || [];
-  $('#luLayout').innerHTML = layouts.length
-    ? layouts.map(x => `<option value="${esc(x.id)}" ${x.id === current ? 'selected' : ''}>${esc(x.name)}</option>`).join('')
-    : '<option value="">Standard</option>';
+  // a track whose own folder is also a layout gets "Standard" (CONFIG_TRACK empty) next to its layouts
+  $('#luLayout').innerHTML = (t?.hasDefault || !layouts.length ? `<option value="" ${current ? '' : 'selected'}>Standard</option>` : '')
+    + layouts.map(x => `<option value="${esc(x.id)}" ${x.id === current ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
   $('#luLayout').disabled = !layouts.length;
 }
 function sumSlots() {
@@ -1432,14 +1439,15 @@ $('#gLineup').addEventListener('submit', async e => {
 });
 
 // ---------- General settings (gear) ----------
+const RAM_ZERO = { minecraft: '0 = automatisch: 40 % des RAMs, höchstens 4 GB', assetto: '0 = keine Grenze' };
 async function loadSettings() {
   let r;
   try { r = await api('/api/settings'); } catch (e) { return setState($('#resState'), e.message, 'bad'); }
-  $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. 0 = keine Grenze. Gilt ab dem nächsten Start.`;
+  $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. CPU-Kerne 0 = alle Kerne. Gilt ab dem nächsten Start.`;
   $('#resForm').innerHTML = r.games.map(g => `<div class="res-row" data-id="${g.id}">
       <span class="name">${esc(g.name)}</span>
       <label>CPU-Kerne <input type="number" min="0" max="${r.cpus}" value="${g.cores}" data-f="cores"></label>
-      ${g.ram ? `<label>Arbeitsspeicher (MB) <input type="number" min="0" step="256" value="${g.ramMb}" data-f="ramMb"></label>` : '<span class="muted">RAM lässt sich bei MX Bikes nicht begrenzen</span>'}
+      ${g.ram ? `<label>Arbeitsspeicher (MB) <input type="number" min="0" step="256" value="${g.ramMb}" data-f="ramMb"></label> <span class="muted">${RAM_ZERO[g.id] || ''}</span>` : '<span class="muted">RAM lässt sich bei MX Bikes nicht begrenzen</span>'}
       <button class="btn" type="button" data-save>Speichern</button>
     </div>`).join('');
 }
