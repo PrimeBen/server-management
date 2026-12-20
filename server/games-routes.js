@@ -61,7 +61,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     const p = playit.gameInfo(g.id);
     const checks = g.checks();
     return {
-      id: g.id, name: g.name, checks, status: g.proc.status(), log: g.proc.log,
+      id: g.id, name: g.name, checks, updateHint: checks.installed && g.updateHint ? g.updateHint() : null, status: g.proc.status(), log: g.proc.log,
       // before the install only the version choice, so the first install already gets the wanted one
       settings: checks.installed ? g.settingsFields() : g.settingsFields().filter(x => /^(version|mcVersion)$/.test(x.key)),
       content: checks.installed && g.content?.list ? g.content.list() : [],

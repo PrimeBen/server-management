@@ -130,6 +130,25 @@ function checks() {
   };
 }
 
+// Hint for newer versions from the cached release list (refreshes in the background, never throws).
+function updateHint() {
+  const cache = cachedReleases();
+  if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {});
+  const have = state().version || '';
+  const list = cache?.list || [];
+  const top = list[0], stable = list.find(r => !r.pre);
+  const out = { have, latest: top?.tag || '', newer: false, note: '' };
+  const num = t => String(t).replace(/^v/, '').split('-')[0].split('.').map(Number);
+  const gt = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+  if (!have || !top || !gt(top.tag, have)) return out;
+  out.newer = true;
+  const how = 'Unter „Einstellungen“ → AssettoServer-Version wählen und auf „Aktualisieren“ klicken.';
+  out.note = top.pre
+    ? `Neuere Vorabversion verfügbar: ${top.tag} (installiert: ${have}).${stable && stable.tag !== top.tag && gt(stable.tag, have) ? ` Neueste stabile Version: ${stable.tag}.` : ''} ${how}`
+    : `Neuere Version verfügbar: ${top.tag} (installiert: ${have}). ${how}`;
+  return out;
+}
+
 let installing = false; // start() must not run while the server files are being replaced
 async function install(...args) {
   if (installing) throw new Error('Läuft schon');
@@ -750,6 +769,7 @@ module.exports = {
   name: 'Assetto Corsa',
   proc,
   checks,
+  updateHint,
   install,
   start,
   stop,

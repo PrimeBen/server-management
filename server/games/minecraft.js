@@ -200,6 +200,32 @@ function checks() {
   };
 }
 
+// Hint for newer versions: answered from a cache (6 h, offline retry after 10 min), the lookup runs in the background.
+const hint = { at: 0, retry: 0, mc: '', loader: '' };
+async function refreshHint() {
+  hint.retry = Date.now() + 10 * 60e3;
+  try {
+    const [games, loaders] = await Promise.all([getJson(`${api.fabric}/versions/game`), getJson(`${api.fabric}/versions/loader`)]);
+    Object.assign(hint, { at: Date.now(), mc: firstStable(games) || '', loader: firstStable(loaders) || '' });
+  } catch {}
+}
+function updateHint() {
+  if (Date.now() - hint.at > 6 * 3600e3 && Date.now() > hint.retry) refreshHint();
+  const s = state();
+  const out = { have: s.mcVersion || '', latest: hint.mc, newer: false, note: '' };
+  if (!s.mcVersion || !hint.mc) return out;
+  const vNum = v => String(v).split('.').map(Number);
+  const cmp = (a, b) => { const x = vNum(a), y = vNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+  if (/^\d+(\.\d+){1,2}$/.test(s.mcVersion) && cmp(hint.mc, s.mcVersion) > 0) {
+    out.newer = true;
+    out.note = `Neuere Version verfügbar: ${hint.mc} (installiert: ${s.mcVersion}). Unter „Einstellungen“ → Minecraft-Version wählen und auf „Aktualisieren“ klicken. Dabei sichert das Panel die Welt und installiert die Mods neu.`;
+  } else if (hint.loader && s.loaderVersion && cmp(hint.loader, s.loaderVersion) > 0) {
+    Object.assign(out, { have: s.loaderVersion, latest: hint.loader, newer: true,
+      note: `Neuerer Fabric-Loader verfügbar: ${hint.loader} (installiert: ${s.loaderVersion}). Auf „Aktualisieren“ klicken, die Minecraft-Version bleibt gleich.` });
+  }
+  return out;
+}
+
 let installing = false; // start() must not run while the server files are being replaced
 async function install(...args) {
   if (installing) throw new Error('Läuft schon');
@@ -715,7 +741,7 @@ module.exports = {
   id: 'minecraft',
   name: 'Minecraft',
   proc,
-  checks, install, start, stop, command, players,
+  checks, updateHint, refreshHint, install, start, stop, command, players,
   settingsFields, saveSettings,
   tunnels, applyPublicPorts, usePlayit, connectHint, routerPorts,
   backups: { list: listBackups, create: createBackup, restore: restoreBackup, file: backupPath, remove: removeBackup },

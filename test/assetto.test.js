@@ -605,3 +605,22 @@ test('settings: a form rejected for another field does not change the chosen ver
   assert.equal(ac.checks().wanted, 'v0.0.54');
   ac.saveSettings({ version: 'latest' });
 });
+
+test('updateHint: newer release, prerelease with newest stable, up to date, empty list', () => {
+  const base = path.join(process.env.MXB_DATA, 'games', 'assetto');
+  fs.mkdirSync(base, { recursive: true });
+  const set = (version, list) => {
+    fs.writeFileSync(path.join(base, 'assetto.json'), JSON.stringify({ version }));
+    fs.writeFileSync(path.join(base, 'releases.json'), JSON.stringify({ at: Date.now(), list }));
+    return ac.updateHint();
+  };
+  const rel = [{ tag: 'v0.0.56', pre: false }, { tag: 'v0.0.54', pre: false }];
+  let h = set('v0.0.54', rel);
+  assert.deepEqual([h.have, h.latest, h.newer], ['v0.0.54', 'v0.0.56', true]);
+  assert.match(h.note, /Neuere Version verfügbar: v0\.0\.56/);
+  h = set('v0.0.54', [{ tag: 'v0.0.57-pre1', pre: true }, ...rel]);
+  assert.match(h.note, /Vorabversion.*v0\.0\.57-pre1.*Neueste stabile Version: v0\.0\.56/);
+  assert.equal(set('v0.0.56', rel).newer, false);
+  assert.equal(set('v0.0.54', []).newer, false);
+  fs.rmSync(path.join(base, 'assetto.json')); fs.rmSync(path.join(base, 'releases.json'));
+});
