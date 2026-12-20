@@ -48,4 +48,11 @@ test('wiring: the MX Bikes start route gets startGame from the shared routes and
   const res = { status: () => res, json: b => { out = b; } };
   await routes['post /api/server/start']({ body: {} }, res);
   assert.match(out.error, /mxbikes\.exe/); // the game's own check, not "startGame is not a function"
+  // the AssettoServer version is chosen before the first install
+  require('../server/games/assetto')._test.urls.list = 'http://127.0.0.1:1/releases';
+  await routes['get /api/g/:id']({ params: { id: 'assetto' } }, res);
+  assert.equal(out.checks.installed, false);
+  assert.deepStrictEqual(out.settings.map(x => x.key), ['version']);
+  await routes['get /api/g/:id']({ params: { id: 'minecraft' } }, res);
+  assert.deepStrictEqual(out.settings.map(x => x.key), ['mcVersion']);
 });

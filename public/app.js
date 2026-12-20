@@ -1046,7 +1046,7 @@ $('#gCmdForm').addEventListener('submit', async e => {
 
 function renderSettings(fields, installed) {
   const f = $('#gSettings');
-  if (!installed) { f.innerHTML = '<p class="muted">Erst unter „Übersicht“ installieren.</p>'; return; }
+  if (!installed && !fields.length) { f.innerHTML = '<p class="muted">Erst unter „Übersicht“ installieren.</p>'; return; }
   f.innerHTML = fields.map(x => {
     const id = `gs-${x.key}`;
     const hint = x.hint ? `<span class="muted">${esc(x.hint)}</span>` : '';

@@ -62,7 +62,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     const checks = g.checks();
     return {
       id: g.id, name: g.name, checks, status: g.proc.status(), log: g.proc.log,
-      settings: checks.installed ? g.settingsFields() : [],
+      // before the install only the version choice, so the first install already gets the wanted one
+      settings: checks.installed ? g.settingsFields() : g.settingsFields().filter(x => /^(version|mcVersion)$/.test(x.key)),
       content: checks.installed && g.content?.list ? g.content.list() : [],
       can: { search: !!g.content?.search, upload: !!g.content?.upload },
       tunnels: g.tunnels(), playit: p, routerPorts: g.routerPorts(),
