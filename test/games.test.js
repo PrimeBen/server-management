@@ -32,3 +32,45 @@ test('mxbikes: router gets UDP+TCP on the game port, playit moves the game to th
   assert.strictEqual(mx.routerPorts()[0].port, 41234);
   assert.strictEqual(mx.password(), ''); // no game folder yet: no crash
 });
+
+test('wiring: the MX Bikes start route gets startGame from the shared routes and reaches the game', async () => {
+  const routes = {};
+  const app = {};
+  for (const m of ['get', 'post', 'put', 'delete']) app[m] = (p, h) => { routes[`${m} ${p}`] = h; };
+  const wrap = fn => async (req, res) => {
+    try { res.json((await fn(req, res)) ?? { ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  };
+  const deps = { wrap, broadcast: () => {}, job: () => {}, jobs: new Map(), receive: () => {}, sendJson: () => {} };
+  const shared = require('../server/games-routes')(app, deps);
+  assert.strictEqual(typeof shared.startGame, 'function');
+  require('../server/mxbikes-routes')(app, { ...deps, startGame: shared.startGame });
+  let out;
+  const res = { status: () => res, json: b => { out = b; } };
+  await routes['post /api/server/start']({ body: {} }, res);
+  assert.match(out.error, /mxbikes\.exe/); // the game's own check, not "startGame is not a function"
+  // the AssettoServer version is chosen before the first install
+  require('../server/games/assetto')._test.urls.list = 'http://127.0.0.1:1/releases';
+  await routes['get /api/g/:id']({ params: { id: 'assetto' } }, res);
+  assert.equal(out.checks.installed, false);
+  assert.deepStrictEqual(out.settings.map(x => x.key), ['version']);
+  await routes['get /api/g/:id']({ params: { id: 'minecraft' } }, res);
+  assert.deepStrictEqual(out.settings.map(x => x.key), ['mcVersion']);
+});
+
+test('mxbikes: start and exit through the shared process code (Windows: node.exe stands in for mxbikes.exe)', { skip: process.platform !== 'win32' && 'needs Wine on Linux' }, async () => {
+  const gameDir = path.join(process.env.MXB_DATA, 'game');
+  fs.mkdirSync(gameDir, { recursive: true });
+  fs.copyFileSync(process.execPath, path.join(gameDir, 'mxbikes.exe')); // "-dedicated" is an unknown node option: exits at once
+  store.save({ gameDir, gamePort: 54210 });
+  fs.writeFileSync(store.paths.configPath(), '[event]\ntrack = Redwick\n');
+  const ended = new Promise(r => mx.proc.events.on('status', s => { if (!s.running) r(); }));
+  mx.start();
+  assert.equal(mx.proc.status().running, true);
+  assert.ok(mx.liveState(), 'live timing client open while running');
+  assert.throws(() => mx.start(), /läuft bereits/);
+  await ended;
+  assert.equal(mx.liveState(), null, 'live timing closed after the exit');
+  assert.match(mx.proc.log.at(-1), /^\[Panel\] Server beendet \(Code \d+\)\.$/);
+  assert.equal(mx.proc.wasStopped(), false, 'an exit on its own counts as a crash');
+  await assert.rejects(mx.command('hallo'), /läuft nicht/);
+});

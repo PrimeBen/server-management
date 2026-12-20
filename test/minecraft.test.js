@@ -318,3 +318,28 @@ test('minecraft: start is refused while a restore runs; level-name ".." never po
     assert.equal(fs.readFileSync(path.join(sdir(), 'world', 'level.dat'), 'utf8'), 'r1');
   } finally { fs.writeFileSync(path.join(sdir(), 'server.properties'), props); }
 });
+
+test('minecraft: server.properties values are escaped as Java reads them (backslash, umlauts) and read back plain', () => {
+  const out = patchProps('motd=x\nserver-port=25565\n', { motd: 'Bens Server: Grüße C:\\' });
+  // a raw trailing backslash would make Java join the next line (server-port) into the motd
+  assert.equal(out, 'motd=Bens Server: Gr\\u00fc\\u00dfe C:\\\\\nserver-port=25565\n');
+  assert.deepEqual(parseProps(out), { motd: 'Bens Server: Grüße C:\\', 'server-port': '25565' });
+  // as Minecraft itself rewrites the file
+  assert.equal(parseProps('motd=A\\: B \\u00A7c\\=').motd, 'A: B §c=');
+});
+
+test('minecraft: no start while an install runs (e.g. schedule or boot start during an update)', async () => {
+  let release;
+  const server = http.createServer((req, res) => { release = () => { res.statusCode = 503; res.end(); }; });
+  const port = await listen(server);
+  const old = mc.api.fabric;
+  mc.api.fabric = `http://127.0.0.1:${port}`;
+  try {
+    const installing = mc.install();
+    await new Promise(r => setTimeout(r, 50));
+    assert.throws(() => mc.start(), /installiert, bitte kurz warten/);
+    await assert.rejects(mc.install(), /Läuft schon/);
+    release();
+    await assert.rejects(installing);
+  } finally { mc.api.fabric = old; server.close(); }
+});

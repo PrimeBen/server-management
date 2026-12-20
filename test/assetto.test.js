@@ -407,8 +407,10 @@ function fakeGithub(list, latest = 'v0.0.55') {
     if (tarballs[tag]) return tarballs[tag];
     const src = tmp();
     fs.writeFileSync(path.join(src, 'AssettoServer'), tag);
+    const files = ['AssettoServer'];
+    if (tag === 'v0.0.54') { fs.writeFileSync(path.join(src, 'libold.so'), 'x'); files.push('libold.so'); } // gone in newer releases
     const file = path.join(src, 'a.tar.gz');
-    execFileSync(TAR, ['-czf', file, '-C', src, 'AssettoServer']);
+    execFileSync(TAR, ['-czf', file, '-C', src, ...files]);
     return (tarballs[tag] = fs.readFileSync(file));
   };
   const server = http.createServer((req, res) => {
@@ -475,6 +477,7 @@ test('version choice: invalid tags rejected, fixed tag, latest = newest from the
   try {
     assert.equal(await ac.install(), 'v0.0.54');
     assert.equal(bin(), 'v0.0.54');
+    assert.ok(fs.existsSync(path.join(ac._test.dir(), 'libold.so')));
     assert.deepEqual(seen, ['/tags/v0.0.54', '/dl/v0.0.54']);
     assert.ok(fs.existsSync(cfgFile()), 'config kept when switching versions');
     assert.doesNotMatch(ac.settingsFields()[0].hint, /Zum Wechseln/);
@@ -484,6 +487,8 @@ test('version choice: invalid tags rejected, fixed tag, latest = newest from the
     assert.equal(await ac.install(), 'v0.0.56-pre2');
     assert.deepEqual(seen, ['/releases', '/tags/v0.0.56-pre2', '/dl/v0.0.56-pre2']);
     assert.equal(bin(), 'v0.0.56-pre2');
+    assert.equal(fs.existsSync(path.join(ac._test.dir(), 'libold.so')), false, 'file of the old release removed');
+    assert.ok(fs.existsSync(cfgFile()) && fs.existsSync(path.join(ac._test.dir(), 'content')), 'cfg and content stay');
     seen.length = 0;
     assert.equal(await ac.install(), 'v0.0.56-pre2');
     assert.deepEqual(seen, ['/tags/v0.0.56-pre2'], 'cached list, same version: no download');
@@ -500,4 +505,25 @@ test('version choice: invalid tags rejected, fixed tag, latest = newest from the
     Object.assign(ac._test.urls, old);
     server.close();
   }
+});
+
+test('setLineup: skin folder names that would break entry_list.ini are left out', () => {
+  const car = path.join(ac._test.dir(), 'content', 'cars', 'skin_test');
+  for (const d of ['skins/blue', 'skins/aa[CAR_9]', 'skins/ab;x']) fs.mkdirSync(path.join(car, d), { recursive: true });
+  fs.writeFileSync(path.join(car, 'data.acd'), 'acd');
+  try {
+    const t = ac.lineup().tracks[0];
+    ac.setLineup({ track: t.id, layout: t.layouts[0]?.id || '', cars: { skin_test: 2 } });
+    const entry = fs.readFileSync(path.join(ac._test.dir(), 'cfg', 'entry_list.ini'), 'latin1');
+    assert.deepEqual([...entry.matchAll(/SKIN=(.*)\r/g)].map(m => m[1]), ['blue', 'blue']);
+  } finally { fs.rmSync(car, { recursive: true }); }
+});
+
+test('settings: a form rejected for another field does not change the chosen version', () => {
+  ac.saveSettings({ version: 'latest' });
+  assert.throws(() => ac.saveSettings({ version: 'v0.0.54', name: '' }), /darf nicht leer/);
+  assert.equal(ac.checks().wanted, 'latest');
+  ac.saveSettings({ version: 'v0.0.54' });
+  assert.equal(ac.checks().wanted, 'v0.0.54');
+  ac.saveSettings({ version: 'latest' });
 });

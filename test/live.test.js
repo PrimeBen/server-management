@@ -120,3 +120,36 @@ test('live timing: a resent MSG with the same id is acknowledged but not counted
   assert.equal(sent, 2, 'both copies must be ACKed');
   assert.equal(laps, 1);
 });
+
+test('live timing: packets from anyone but the game server are ignored, rider "__proto__" pollutes nothing', async () => {
+  const srv = await fakeServer(54923, (lines, reply) => {
+    if (lines[0] === 'CONNECT') reply('OK');
+    if (lines[0] === 'START') reply('DATA', 'ENTRY', '__proto__', 'x', 'polluted', '', '');
+  });
+  const live = new LiveTiming(54923, 'pw');
+  await new Promise(r => live.on('update', r));
+  // another program on the machine (or a spoofed sender) writing to the panel's socket
+  const other = dgram.createSocket('udp4');
+  await new Promise(r => other.send(pkt('DATA', 'ENTRY', '5', 'Fake', 'Bike', ''), live.sock.address().port, '127.0.0.1', r));
+  await new Promise(r => setTimeout(r, 100));
+  live.close(); srv.close(); other.close();
+  assert.equal(({}).bike, undefined);
+  assert.equal(live.state.riders['5'], undefined);
+});
+
+test('schedule: overlapping entries; a stop does not end a time another entry still covers', () => {
+  const fri = (h, m = 0) => new Date(2026, 11, 4, h, m); // Friday
+  // 18-22 and 20-23: running until 23
+  const a = validate([{ days: [5], start: '18:00', stop: '22:00' }, { days: [5], start: '20:00', stop: '23:00' }]);
+  assert.equal(due(a, fri(22)), null);
+  assert.equal(due(a, fri(23)), 'stop');
+  // back to back, the ending one listed first: keeps running
+  const b = validate([{ days: [5], start: '18:00', stop: '20:00' }, { days: [5], start: '20:00', stop: '23:00' }]);
+  assert.equal(due(b, fri(20)), 'start');
+  // overnight Thursday 22-02 next to Friday 01-04: the 02:00 stop is covered by Friday's entry
+  const c = validate([{ days: [4], start: '22:00', stop: '02:00' }, { days: [5], start: '01:00', stop: '04:00' }]);
+  assert.equal(due(c, fri(2)), null);
+  assert.equal(due(c, fri(4)), 'stop');
+  // a start and stop at the same minute in one entry would never stop
+  assert.throws(() => validate([{ days: [5], start: '20:00', stop: '20:00' }]));
+});

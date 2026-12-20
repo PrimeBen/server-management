@@ -182,3 +182,17 @@ test('playit: agent download retries and checks it got a Linux binary', async ()
     assert.equal(f.calls.filter(c => c.path === '/bin').length, 2);
   } finally { f.server.close(); }
 });
+
+test('playit: unlinking while the agent is still downloading does not start it afterwards', { skip: process.platform === 'win32' && 'the agent only runs on Linux' }, async () => {
+  const f = await fakeApi();
+  const dir = path.dirname(claimFile);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.rmSync(path.join(dir, 'playitd'), { force: true });
+  fs.writeFileSync(path.join(dir, 'playit.toml'), 'secret_key = "abc123"\n');
+  try {
+    const starting = playit.startAgent(); // first /bin answer is 503: the download waits for a retry
+    await playit.reset();
+    await starting.catch(() => {});
+    assert.equal(playit.agent.status().running, false);
+  } finally { playit.agent.stop(); f.server.close(); }
+});

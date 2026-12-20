@@ -38,7 +38,7 @@ function saveState(patch) {
   fs.renameSync(file + '.tmp', file);
 }
 
-// Version choice: 'latest' (GitHub's latest stable) or a fixed tag. The panel was tested with v0.0.54.
+// Version choice: 'latest' (newest release in the list, prereleases included) or a fixed tag. The panel was tested with v0.0.54.
 const TESTED = 'v0.0.54';
 const TAG_RE = /^v\d+\.\d+\.\d+(-[\w.]+)?$/;
 const RELEASES_TTL = 6 * 3600e3;
@@ -55,7 +55,8 @@ async function refreshReleases() {
     .filter(r => !r.draft && TAG_RE.test(r.tag_name || '') && (r.assets || []).some(a => a.name === urls.asset))
     .map(r => ({ tag: r.tag_name, pre: !!r.prerelease }));
   fs.mkdirSync(base(), { recursive: true });
-  fs.writeFileSync(releasesFile(), JSON.stringify({ at: Date.now(), list }));
+  fs.writeFileSync(releasesFile() + '.tmp', JSON.stringify({ at: Date.now(), list }));
+  fs.renameSync(releasesFile() + '.tmp', releasesFile());
   return list;
 }
 
@@ -82,10 +83,11 @@ async function newestTag() {
   try { return (await refreshReleases())[0]?.tag || ''; } catch { return cache?.list[0]?.tag || ''; }
 }
 
-function saveVersion(v) {
+// Returns the value for state.wantVersion ('' = latest).
+function checkVersion(v) {
   v = String(v).trim();
   if (v !== 'latest' && (!TAG_RE.test(v) || !versionOptions().some(([o]) => o === v))) throw new Error('Unbekannte AssettoServer-Version');
-  saveState({ wantVersion: v === 'latest' ? '' : v });
+  return v === 'latest' ? '' : v;
 }
 
 // server_cfg.ini is written by CM as ANSI: read/write latin1 and only touch the keys we change.
@@ -126,7 +128,14 @@ function checks() {
   };
 }
 
-async function install(onProgress = () => {}, onStep = () => {}) {
+let installing = false; // start() must not run while the server files are being replaced
+async function install(...args) {
+  if (installing) throw new Error('Läuft schon');
+  installing = true;
+  try { return await installFiles(...args); } finally { installing = false; }
+}
+
+async function installFiles(onProgress = () => {}, onStep = () => {}) {
   onStep('Suche AssettoServer-Version …');
   const want = state().wantVersion || await newestTag();
   if (want && !TAG_RE.test(want)) throw new Error('Unbekannte AssettoServer-Version');
@@ -154,6 +163,7 @@ async function install(onProgress = () => {}, onStep = () => {}) {
   body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
   const archive = path.join(base(), 'assetto-server.tar.gz');
   const tmp = path.join(base(), 'unpack');
+  let releaseFiles;
   try {
     await pipeline(body, fs.createWriteStream(archive));
     onStep('Entpacke …');
@@ -161,16 +171,20 @@ async function install(onProgress = () => {}, onStep = () => {}) {
     await extract(archive, tmp);
     if (!fs.existsSync(path.join(tmp, BIN))) throw new Error('Im Download fehlt das AssettoServer-Programm');
     // The release has no cfg/ or content/, so the user's pack survives; plugins/ etc. are replaced.
-    for (const e of fs.readdirSync(tmp)) {
-      if (['cfg', 'content'].includes(e.toLowerCase())) continue;
-      move(path.join(tmp, e), path.join(dir(), e));
+    releaseFiles = fs.readdirSync(tmp).filter(e => !['cfg', 'content'].includes(e.toLowerCase()));
+    // Top-level files of the previous release that this one no longer has (only those: the rest may be the pack's).
+    for (const old of state().releaseFiles || []) {
+      if (!releaseFiles.includes(old) && old === path.basename(old) && !['cfg', 'content', '.', '..'].includes(old.toLowerCase())) {
+        fs.rmSync(path.join(dir(), old), { recursive: true, force: true });
+      }
     }
+    for (const e of releaseFiles) move(path.join(tmp, e), path.join(dir(), e));
     if (process.platform !== 'win32') fs.chmodSync(path.join(dir(), BIN), 0o755);
   } finally {
     fs.rmSync(archive, { force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  saveState({ version: rel.tag_name || '' });
+  saveState({ version: rel.tag_name || '', releaseFiles });
   onProgress(1, done);
   return rel.tag_name || '';
 }
@@ -186,6 +200,7 @@ function writeRconPort(port) {
 }
 
 function start() {
+  if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
   if (process.platform !== 'linux') throw new Error('Assetto Corsa läuft im Panel nur auf dem Linux-Server');
   if (!checks().installed) throw new Error('AssettoServer ist noch nicht installiert');
   const c = parsedCfg();
@@ -348,9 +363,11 @@ const weatherNow = c => cfgGet(c, 'WEATHER_0', 'GRAPHICS') ?? '';
 const weatherOptions = c => (WEATHER.some(([v]) => v === weatherNow(c)) ? WEATHER : [[weatherNow(c), weatherNow(c)], ...WEATHER]);
 
 function saveSettings(values = {}) {
-  if (values.version !== undefined) saveVersion(values.version);
+  // saved only after every other field passed, so a rejected form changes nothing
+  const want = values.version !== undefined ? checkVersion(values.version) : undefined;
+  const saveVersion = () => { if (want !== undefined) saveState({ wantVersion: want }); };
   const c = parsedCfg();
-  if (!c && Object.keys(values).every(k => k === 'version')) return;
+  if (!c && Object.keys(values).every(k => k === 'version')) return saveVersion();
   if (!c) throw new Error(NO_CFG);
   const changes = [];
   // AssettoServer reads server_cfg.ini as ASCII (ini-parser default), so anything else would arrive as "?".
@@ -396,6 +413,7 @@ function saveSettings(values = {}) {
     changes.push(['WEATHER_0', 'GRAPHICS', values.weather]);
   }
   patchCfg(changes);
+  saveVersion();
 }
 
 const tunnels = () => [
@@ -577,7 +595,7 @@ const layoutsOf = id => {
   return subdirs(d).filter(n => hasSurfaces(path.join(d, n)))
     .map(n => ({ id: n, name: uiName(path.join(d, 'ui', n, 'ui_track.json')) || n }));
 };
-const skinsOf = id => subdirs(path.join(contentDir('cars', id), 'skins'));
+const skinsOf = id => subdirs(path.join(contentDir('cars', id), 'skins')).filter(iniSafe); // names go into entry_list.ini
 
 function lineup() {
   const c = parsedCfg() || [];

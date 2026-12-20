@@ -3,28 +3,22 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const EventEmitter = require('events');
 const crypto = require('crypto');
 const store = require('../store');
 const ini = require('../ini');
 const resources = require('../resources');
 const { LiveTiming, RemoteAdmin } = require('../live');
 const upnp = require('../upnp');
-const { readLines, killOrphan } = require('../proc');
+const { createProc, readLines, killOrphan } = require('../proc');
 
-const events = new EventEmitter();
-const log = [];
-let proc = null;
-let startedAt = 0;
-let stopRequested = false; // tells a crash apart from a wanted stop
+// Server left running by a panel that was killed (no systemd, e.g. npm start + kill -9): it would block the port.
+// (Checked here and not by createProc, which would need the pid file's program pattern and word the message differently.)
+const PID_FILE = path.join(store.paths.data, 'mxbikes.pid');
+const proc = createProc('Server', { pidFile: PID_FILE });
+const { events, push } = proc;
+if (killOrphan(PID_FILE, /xvfb-run|wine|mxbikes/i, store.get().gameDir)) push('[Panel] Alter MX-Bikes-Server von vor dem Panel-Neustart wurde beendet.');
 let busy = ''; // set while the game folder is being replaced; blocks start()
 const setBusy = reason => { busy = reason; };
-
-function push(line) {
-  log.push(line);
-  if (log.length > 1000) log.shift();
-  events.emit('log', line);
-}
 
 // PATH lookup without spawning a shell (checks() runs this on every page load).
 const which = bin => (bin.startsWith('/') ? [bin] : (process.env.PATH || '').split(':').filter(Boolean).map(d => path.join(d, bin)))
@@ -38,10 +32,6 @@ const wineserverBin = () => ['wineserver', 'wineserver-stable', '/usr/lib/wine/w
 function wineEnv() {
   return { ...process.env, WINEPREFIX: store.paths.winePrefix, WINEDEBUG: '-all', WINEDLLOVERRIDES: 'mscoree,mshtml=;winemenubuilder.exe=d' };
 }
-
-// Server left running by a panel that was killed (no systemd, e.g. npm start + kill -9): it would block the port.
-const PID_FILE = path.join(store.paths.data, 'mxbikes.pid');
-if (killOrphan(PID_FILE, /xvfb-run|wine|mxbikes/i, store.get().gameDir)) push('[Panel] Alter MX-Bikes-Server von vor dem Panel-Neustart wurde beendet.');
 
 // The game reads mods either next to the exe or from Documents\PiBoSo\MX Bikes; point the second to the first.
 function linkDocumentsMods() {
@@ -111,47 +101,31 @@ function prepareWine() {
 }
 
 function start() {
-  if (proc) throw new Error('Server läuft bereits');
+  if (proc.status().running) throw new Error('Server läuft bereits');
   if (busy) throw new Error(`Start nicht möglich: ${busy}`);
   const s = store.get();
   const exe = path.join(s.gameDir || '', 'mxbikes.exe');
   if (!s.gameDir || !fs.existsSync(exe)) throw new Error('mxbikes.exe nicht gefunden. Erst die Spieldateien hochladen.');
   if (!fs.existsSync(store.paths.configPath())) throw new Error(`${s.configFile} fehlt. Erst die Grundeinstellungen speichern.`);
   if (!ini.get(ini.readFile(store.paths.configPath()), 'event', 'track')) throw new Error('Erst unter „Auf dem Server“ mindestens eine Strecke anhaken und speichern.');
-  stopRequested = false;
   prepareConfig();
   configureGame();
   renewPortForward();
   const args = ['-dedicated', String(s.gamePort), '-set', 'params', s.configFile];
-  if (process.platform === 'win32') {
-    proc = spawn(exe, args, { cwd: s.gameDir });
-  } else {
+  let cmd = [exe, args], env;
+  if (process.platform !== 'win32') {
     const wine = wineBin();
     if (!wine) throw new Error('Wine ist nicht installiert');
     linkDocumentsMods();
-    // detached: own process group, so stop() can end wine and all its children together
-    proc = spawn(...resources.wrap('mxbikes', 'xvfb-run', ['-a', wine, 'mxbikes.exe', ...args], push), { cwd: s.gameDir, env: wineEnv(), detached: true });
-    if (proc.pid) try { fs.writeFileSync(PID_FILE, String(proc.pid)); } catch {}
+    cmd = resources.wrap('mxbikes', 'xvfb-run', ['-a', wine, 'mxbikes.exe', ...args], push);
+    env = wineEnv();
   }
-  proc.stdin.on('error', () => {}); // EPIPE when Wine closes stdin must not crash the panel
-  startedAt = Date.now();
   push(`[Panel] Server startet auf Port ${s.gamePort} …`);
-  readLines(proc, push);
-  const p = proc;
-  const ended = msg => {
-    if (proc !== p) return; // already handled ('error' and 'exit' can both fire)
-    try { fs.rmSync(PID_FILE, { force: true }); } catch {}
-    push(msg);
-    proc = null;
-    closeClients();
-    events.emit('status', status());
-  };
-  p.on('error', e => ended(`[Panel] Fehler beim Start: ${e.message}`));
-  // 'exit', not 'close': wineserver can keep the output pipe open after the game has ended
-  p.on('exit', code => ended(`[Panel] Server beendet (Code ${code ?? '–'}).`));
+  proc.start(...cmd, { cwd: s.gameDir, env }); // own process group on Linux: stop() ends wine and its children too
   openClients();
-  events.emit('status', status());
 }
+// live timing and remote admin only while the server runs
+events.on('status', st => { if (!st.running) closeClients(); });
 
 // Turns on live timing, remote admin and result export with panel-owned passwords before each start.
 const LIVE_PORT = 54220, ADMIN_PORT = 54230, RESULTS_DIR = 'results';
@@ -189,36 +163,28 @@ function closeClients() {
 }
 const liveState = () => (live ? { connected: live.connected, ...live.state } : null);
 
+// SIGTERM, after 5 s SIGKILL and wineserver -k for what Wine left behind (the panel itself exits 8 s after SIGTERM).
 function stop() {
-  if (!proc) return;
-  stopRequested = true;
-  push('[Panel] Server wird gestoppt …');
-  const p = proc;
-  try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, 'SIGTERM'); } catch {}
-  if (process.platform !== 'win32') {
-    // Only force-kill if this same process is still running; otherwise a quick Stop+Start would kill the new server.
-    setTimeout(() => {
-      if (proc !== p) return;
-      try { process.kill(-p.pid, 'SIGKILL'); } catch {}
-      const ws = wineserverBin();
+  proc.stop({
+    killAfter: 5000,
+    onKill: () => {
+      const ws = process.platform !== 'win32' && wineserverBin();
       if (ws) spawn(ws, ['-k'], { env: wineEnv(), stdio: 'ignore' }).on('error', () => {});
-    }, 5000);
-  }
+    },
+  });
 }
 
 // Chat text or "!" commands. Remote admin is the documented way; console input is the fallback.
 async function command(text) {
-  if (!proc) throw new Error('Server läuft nicht');
+  if (!proc.status().running) throw new Error('Server läuft nicht');
   push(`> ${text}`);
   if (admin?.connected) {
     try { await admin.say(text); return 'admin'; }
     catch (e) { push(`[Panel] ${e.message}, versuche es über die Konsole.`); }
   }
-  proc.stdin.write(text + '\r\n'); // fallback; under Wine it may not reach the game
+  proc.write(text + '\r', { quiet: true }); // fallback (CRLF); under Wine it may not reach the game
   return 'console';
 }
-
-const status = () => ({ running: !!proc, since: proc ? startedAt : 0 });
 
 function checks() {
   const s = store.get();
@@ -250,7 +216,7 @@ const connectHint = () => 'MX Bikes → Multiplayer → Direkt verbinden (oder i
 module.exports = {
   id: 'mxbikes',
   name: 'MX Bikes',
-  proc: { events, log, push, status, wasStopped: () => stopRequested },
+  proc,
   start, stop, command, checks,
   tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint,
   // MX-only, used by mxbikes-routes.js and the connection check
