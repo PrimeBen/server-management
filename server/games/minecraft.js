@@ -88,11 +88,16 @@ async function javaMajorFor(mc) {
 
 // --- server.properties --------------------------------------------------
 
+// Java's Properties format: Minecraft writes \: \= \\ and \uXXXX, and reads a raw trailing \ as "continue on the
+// next line". Values are written with \\ and \uXXXX for anything non-ASCII (older versions read the file as latin1).
+const unescapeProp = v => v.replace(/\\(u[0-9a-fA-F]{4}|.)/g, (m, c) => (c.length === 5 ? String.fromCharCode(parseInt(c.slice(1), 16)) : { t: '\t', n: '\n', r: '\r', f: '\f' }[c] ?? c));
+const escapeProp = v => String(v).replace(/\\/g, '\\\\').replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
 function parseProps(text) {
   const out = {};
   for (const line of String(text).split(/\r?\n/)) {
     const m = line.match(/^\s*([^#!=\s][^=]*?)\s*=(.*)$/);
-    if (m) out[m[1]] = m[2];
+    if (m) out[m[1]] = unescapeProp(m[2]);
   }
   return out;
 }
@@ -106,9 +111,9 @@ function patchProps(text, values) {
     if (!m || !(m[1] in left)) return line;
     const v = left[m[1]];
     delete left[m[1]];
-    return `${m[1]}=${v}`;
+    return `${m[1]}=${escapeProp(v)}`;
   });
-  for (const [k, v] of Object.entries(left)) out.push(`${k}=${v}`);
+  for (const [k, v] of Object.entries(left)) out.push(`${k}=${escapeProp(v)}`);
   return out.join('\n') + '\n';
 }
 
