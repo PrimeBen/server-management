@@ -61,3 +61,35 @@ test('minecraft: a download that never ends stops at the size limit', async () =
   try { await assert.rejects(mc._internal.getBuffer(`${base}/x`, () => {}, 8 << 20), /zu groß/); }
   finally { server.closeAllConnections(); server.close(); }
 });
+
+test('playit: the agent binary is checked against the SHA-256 GitHub publishes for the release', async () => {
+  const playit = require('../server/playit');
+  const crypto = require('crypto');
+  const elf = Buffer.concat([Buffer.from('\x7fELF', 'latin1'), Buffer.from('agent')]);
+  const good = crypto.createHash('sha256').update(elf).digest('hex');
+  const realFetch = global.fetch, oldUrl = playit.cfg.binUrl, oldPoll = playit.cfg.pollMs;
+  playit.cfg.pollMs = 5;
+  let digest = 'sha256:' + good;
+  global.fetch = async url => (String(url).startsWith('https://api.github.com/')
+    ? new Response(JSON.stringify({ assets: [{ name: `playit-linux-${{ x64: 'amd64', arm64: 'aarch64', arm: 'armv7', ia32: 'i686' }[process.arch]}`, digest }] }))
+    : new Response(elf));
+  playit.cfg.binUrl = `https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-linux-x`;
+  const bin = path.join(process.env.MXB_DATA, 'playit', 'playitd');
+  const log = console.log; console.log = () => {};
+  try {
+    await playit.download();
+    assert.ok(fs.existsSync(bin), 'matching checksum installs');
+    fs.rmSync(bin);
+    digest = 'sha256:' + 'f'.repeat(64);
+    await assert.rejects(playit.download(), /Prüfsumme/);
+    assert.ok(!fs.existsSync(bin), 'a binary with the wrong checksum is not kept');
+  } finally { global.fetch = realFetch; playit.cfg.binUrl = oldUrl; playit.cfg.pollMs = oldPoll; console.log = log; }
+});
+
+test('files in the data folder are private to the owner', { skip: process.platform === 'win32' && 'no POSIX modes on Windows' }, () => {
+  const mode = f => fs.statSync(f).mode & 0o777;
+  const store = require('../server/store');
+  store.save({ gamePort: 54211 });
+  assert.equal(mode(process.env.MXB_DATA), 0o700);
+  assert.equal(mode(path.join(process.env.MXB_DATA, 'panel.json')), 0o600);
+});
