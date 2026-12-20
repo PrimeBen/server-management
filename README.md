@@ -1,25 +1,51 @@
-# Server Management für MX Bikes, Minecraft und Assetto Corsa
+# Server Management
 
-Ein Web-Panel, mit dem du einen eigenen MX-Bikes-Server auf einem Ubuntu-Rechner betreibst. Die Einrichtung erledigt das Panel mit einem Klick selbst, danach suchst Strecken und Bikes auf mxb-mods.com aus und installierst sie mit einem Klick.
+Ein Web-Panel für eigene Spielserver auf einem Ubuntu-Rechner: **MX Bikes**, **Minecraft (Fabric)** und **Assetto Corsa**. Gedacht für ein paar Freunde, die zusammen spielen wollen, ohne einen Server zu mieten. Alles läuft im Browser und ist auf Deutsch.
 
-Der MX-Bikes-Server ist ein Windows-Programm. Das Panel startet ihn unter Linux mit Wine, ohne Bildschirm.
+![Server-Seite von MX Bikes im hellen Design](docs/screenshots/mxbikes-server.png)
 
-## Installation auf dem Ubuntu-Server
+## Was es kann
 
-1. Kopiere diesen Ordner auf den Server, zum Beispiel nach `~/mxb-panel` (per `scp`, WinSCP oder `git clone`).
-2. Im Ordner ausführen:
+- **Ein Knopf pro Spiel.** „Alles einrichten“ lädt das Spiel, installiert es, macht es erreichbar und startet den Server.
+- **MX Bikes unter Linux.** Der Dedicated Server ist ein Windows-Programm. Das Panel startet ihn mit Wine, ohne Bildschirm.
+- **Strecken und Bikes von mxb-mods.com** mit Bild durchsuchen und mit einem Klick auf den Server laden. Rotation, erlaubte Bikes, Wetter und Regeln stellst du im Panel ein.
+- **Minecraft-Mods von Modrinth** mit einem Klick, tägliche Backups, Whitelist, OP, Kicken und Bannen.
+- **Assetto Corsa** mit [AssettoServer](https://github.com/compujuckel/AssettoServer). Ein kleines PC-Programm packt deine Autos und Strecken für den Server zusammen, das Rennen stellst du im Panel zusammen.
+- **Erreichbar ohne Portfreigabe** über [playit.gg](https://playit.gg), oder über den Router per UPnP mit Anleitung für gängige Router.
+- **Live-Timing, Konsole und Admin-Knöpfe** für laufende Server.
+- **Automatik:** Neustart nach Absturz, Start beim Hochfahren, Zeitplan pro Spiel.
+- **CPU-Kerne und RAM pro Spiel** begrenzen, Panel-Passwort ändern, alle anderen Geräte abmelden.
 
-   ```bash
-   sudo bash install.sh
-   ```
+| Minecraft | Assetto Corsa | Einstellungen |
+|---|---|---|
+| ![Minecraft-Übersicht](docs/screenshots/minecraft.png) | ![Autos und Strecken bei Assetto Corsa](docs/screenshots/assetto-corsa.png) | ![Leistung pro Spiel und Passwort](docs/screenshots/einstellungen.png) |
 
-   Das Skript installiert Wine, Xvfb, einen Entpacker und Node.js. Es fragt nach einem Passwort für das Panel und richtet einen Dienst ein, der das Panel nach jedem Neustart wieder hochfährt.
-3. Öffne im Browser `http://<server-ip>:8095` und melde dich an.
-4. Unter „Einrichtung“ Servername und Passwort eintragen und auf **Alles einrichten** drücken. Das Panel lädt MX Bikes von mx-bikes.com (etwa 2,4 GB), richtet Wine ein, trägt den Mod-Ordner ein und gibt den Port im Router frei, sofern der Router UPnP erlaubt. Klappt ein Schritt nicht, steht dort warum, und darunter gibt es die Schritte von Hand.
+## Installation
 
-Den MX-Bikes-Server selbst startest und stoppst du im Panel von Hand. Automatisch startet er nur, wenn du unter „Server“ einen Zeitplan anlegst.
+Auf dem Ubuntu-Server im Terminal:
 
-## Was ihr braucht
+```bash
+git clone https://github.com/PrimeBen/server-management.git
+cd server-management
+sudo bash install.sh
+```
+
+Das Skript installiert Wine, Xvfb, Java, Node.js und einen Entpacker. Es fragt nach einem Passwort für das Panel und richtet den Dienst `mxb-panel` ein, der nach jedem Neustart des Rechners wieder hochfährt.
+
+Danach im Browser `http://<server-ip>:8095` öffnen, anmelden, oben rechts das Spiel wählen und auf **Alles einrichten** drücken. Klappt ein Schritt nicht, steht dort warum, und darunter gibt es die Schritte von Hand.
+
+## Aktualisieren
+
+Im Panel-Ordner:
+
+```bash
+git pull
+sudo bash install.sh
+```
+
+Einstellungen, Spiele, Mods, Welten und das Passwort liegen in `data/` und bleiben dabei erhalten. Laufende Spielserver gehen beim Aktualisieren kurz aus.
+
+## MX Bikes: was ihr braucht
 
 - Etwa 6 GB freien Speicher. Das Panel lädt die Vollversion von [mx-bikes.com](https://mx-bikes.com/) selbst. Klappt das nicht, kannst du den Installationsordner von einem Windows-PC als ZIP hochladen (die Steam-Version geht nicht).
 - Port 54210 muss offen sein, für UDP und zur Sicherheit auch für TCP. Wenn `ufw` aktiv ist, öffnet `install.sh` den Port selbst. Steht der Server zu Hause hinter einem Router, versucht das Panel die Weiterleitung per UPnP selbst anzulegen und erneuert sie bei jedem Start. Erlaubt der Router das nicht (bei der FRITZ!Box muss man es pro Gerät erlauben), zeigt das Panel eine Anleitung für FRITZ!Box, Telekom Speedport, TP-Link und andere.
@@ -73,7 +99,7 @@ Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der S
 systemctl status mxb-panel       # läuft das Panel?
 journalctl -u mxb-panel -f       # Logs des Panels
 sudo systemctl restart mxb-panel # Panel neu starten
-npm run set-password -- <neu>    # Panel-Passwort ändern (im Panel-Ordner, danach neu starten)
+npm run set-password -- <neu>    # Panel-Passwort ändern, wenn du es vergessen hast (Panel vorher stoppen)
 ```
 
 Alle Daten (Spiel, Mods, Wine, Einstellungen) liegen im Ordner `data/`.
