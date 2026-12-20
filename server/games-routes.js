@@ -171,24 +171,80 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     return playit.reset(); // { warning } when tunnels may be left in the playit account
   }));
 
+  // Router forwardings the panel made, per game ({ port: ['UDP', 'TCP'] }), so a switch to playit can remove them.
+  // MX Bikes from before this record: settings.upnp means its game port is forwarded.
+  const portsByNumber = list => {
+    const out = {};
+    for (const p of list) (out[p.port] ||= []).push(p.proto.toUpperCase());
+    return out;
+  };
+  function forgetRouter(id, before) {
+    const s = store.get();
+    const mapped = s.upnpMapped?.[id] || (id === 'mxbikes' && s.upnp ? portsByNumber(before) : null);
+    const rest = { ...s.upnpMapped };
+    delete rest[id];
+    if (mapped || s.upnpMapped?.[id]) store.save({ upnpMapped: rest });
+    if (id === 'mxbikes' && s.upnp) store.save({ upnp: false }); // MX Bikes renews it on every start otherwise
+    if (!mapped || process.platform === 'win32') return;
+    // background, best effort: without a router the lookup alone takes 3 s
+    (async () => {
+      for (const [port, protos] of Object.entries(mapped)) {
+        await upnp.closePort(Number(port), undefined, protos).catch(e => console.error(`Portfreigabe ${port} entfernen: ${e.message}`));
+      }
+    })();
+  }
+
   // mode: 'playit' or 'router'. For playit the game moves to the public port playit hands out.
   async function reach(id, mode) {
     const g = server(id);
     if (mode === 'playit') {
+      const before = g.routerPorts();
       const out = await playit.ensureTunnels(g.id, g.tunnels());
       g.applyPublicPorts(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.port])));
       g.usePlayit(true);
-      return { address: Object.values(out)[0].address, restart: g.proc.status().running };
+      forgetRouter(g.id, before); // playit needs no forwarding in the router
+      // a running server keeps its old port until restarted; only say so when the port really changed
+      const moved = JSON.stringify(before) !== JSON.stringify(g.routerPorts());
+      return { address: Object.values(out)[0].address, restart: moved && g.proc.status().running };
     }
     playit.disableGame(g.id);
     g.usePlayit(false);
     if (process.platform === 'win32') return { router: 'nur auf dem Linux-Server' };
-    const byPort = {};
-    for (const p of g.routerPorts()) (byPort[p.port] ||= []).push(p.proto.toUpperCase());
+    const byPort = portsByNumber(g.routerPorts());
     const results = [];
     for (const [port, protos] of Object.entries(byPort)) results.push(await upnp.openPort(Number(port), undefined, protos));
+    store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: byPort } });
     if (g.id === 'mxbikes') store.save({ upnp: true }); // MX Bikes renews the router lease on every start
     return { router: results[0] };
+  }
+
+  // Both setups (MX Bikes, the other games): playit.gg when linked, so no router forwarding is needed;
+  // the router only without playit or when playit fails (e.g. Assetto Corsa needs Premium for TCP).
+  // Returns { state, note, playit, address, router } for the step list.
+  async function makeReachable(id) {
+    const g = server(id);
+    if (process.platform === 'win32') return { state: 'skip', note: 'nur auf dem Linux-Server' };
+    let viaPlayit = '';
+    if (playit.status().linked) {
+      try {
+        const r = await reach(g.id, 'playit');
+        return { state: 'ok', playit: true, address: r.address, note: `über playit.gg: ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}` };
+      } catch (e) { viaPlayit = `playit.gg: ${e.message}`; }
+    }
+    const list = Object.entries(portsByNumber(g.routerPorts())).map(([p, protos]) => `${p} (${protos.join('+')})`).join(', ');
+    try {
+      const { router } = await reach(g.id, 'router');
+      if (router.cgnat) {
+        return { state: 'fail', router, note: `${viaPlayit ? viaPlayit + ' ' : ''}Im Router freigegeben, aber der Anschluss hat keine eigene öffentliche IPv4-Adresse (${router.external}). Von außen kommt so niemand drauf. Nimm playit.gg.` };
+      }
+      return { state: 'ok', router, note: viaPlayit
+        ? `${viaPlayit} Darum läuft ${g.name} nicht über playit.gg, sondern ganz über den Router: Port ${list} ist dort freigegeben.`
+        : `Port ${list} im Router freigegeben` };
+    } catch (e) {
+      return { state: 'fail', note: viaPlayit
+        ? `${viaPlayit} Auch die Freigabe im Router hat nicht geklappt: ${e.message}`
+        : `${e.message}. Unter „Erreichbarkeit“ playit.gg verbinden oder den Port im Router freigeben.` };
+    }
   }
   app.post('/api/g/:id/reach', wrap(req => reach(req.params.id, req.body?.mode)));
 
@@ -238,19 +294,9 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       }
 
       step('reach', 'run');
-      let address = '';
-      if (process.platform === 'win32') step('reach', 'skip', 'nur auf dem Linux-Server');
-      else if (playit.status().linked) {
-        try { address = (await reach(g.id, 'playit')).address; step('reach', 'ok', `über playit.gg: ${address}`); }
-        catch (e) {
-          // e.g. Assetto Corsa without playit Premium: fall back to the router
-          const r = await reach(g.id, 'router').catch(() => null);
-          step('reach', r ? 'ok' : 'fail', `${e.message}${r ? ' Stattdessen ist der Port im Router freigegeben.' : ''}`);
-        }
-      } else {
-        const r = await reach(g.id, 'router').catch(e => ({ error: e.message }));
-        step('reach', r.error ? 'fail' : 'ok', r.error ? `${r.error}. Unter „Erreichbarkeit“ playit.gg verbinden oder den Port im Router freigeben.` : 'Port im Router freigegeben');
-      }
+      const r = await makeReachable(g.id);
+      const address = r.playit ? r.address : '';
+      step('reach', r.state, r.note);
 
       step('start', 'run');
       let note = '';
@@ -315,13 +361,20 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
         const off = mine.find(t => t.disabled_reason);
         add('Tunnel bei playit.gg aktiv', mine.length > 0 && !off, off ? `Abgeschaltet: ${off.disabled_reason}` : mine.length ? '' : 'Kein Tunnel gefunden. Unter „Erreichbarkeit“ neu anlegen.');
       } catch (e) { add('Tunnel bei playit.gg aktiv', false, e.message); }
+      // A tunnel without its own local port forwards to the same port as the public one: the game must use it.
+      const have = new Set(g.routerPorts().map(p => p.port));
+      const wrong = g.tunnels().filter(t => t.localPort == null).map(t => info.ports?.[t.key]?.port).filter(p => p && !have.has(p));
+      add('Server nutzt den Port des Tunnels', !wrong.length, wrong.length
+        ? `Der Tunnel leitet auf Port ${wrong.join(', ')}, der Server ist auf einen anderen eingestellt. Klick unter „Erreichbarkeit“ auf „Tunnel prüfen“ und starte den Server danach neu.` : '');
     } else if (process.platform !== 'win32') {
-      // Without playit: ask the router for the public address; a private one means CGNAT.
+      // Without playit: ask the router (read only) whether the port is forwarded here; a private address means CGNAT.
       try {
-        const port = g.routerPorts()[0].port;
-        const r = await upnp.openPort(port, undefined, [...new Set(g.routerPorts().filter(p => p.port === port).map(p => p.proto.toUpperCase()))]);
-        add('Portfreigabe im Router', !r.cgnat, r.cgnat ? 'Keine eigene öffentliche IPv4-Adresse (CGNAT). Nimm playit.gg.' : '');
-        if (r.external && !r.cgnat) address = `${r.external}:${port}`;
+        const p = g.routerPorts()[0];
+        const r = await upnp.checkPort(p.port, undefined, p.proto.toUpperCase());
+        add('Portfreigabe im Router', r.mapped && !r.cgnat, r.cgnat ? 'Keine eigene öffentliche IPv4-Adresse (CGNAT). Nimm playit.gg.'
+          : r.other ? `Der Port ist im Router an ein anderes Gerät (${r.other}) vergeben.`
+            : r.mapped ? '' : 'Keine Freigabe gefunden. Klick unter „Erreichbarkeit“ auf „Über den Router“ oder gib den Port von Hand frei.');
+        if (r.external && !r.cgnat) address = `${r.external}:${p.port}`;
       } catch (e) { add('Portfreigabe im Router', false, `${e.message}. Wenn du den Port von Hand freigegeben hast, kann es trotzdem gehen.`); }
     }
 
@@ -339,5 +392,5 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   playit.onLinked(id => reach(id, 'playit')); // right after the claim: tunnels for the game the user linked from
   if (playit.status().linked) playit.startAgent().catch(e => console.error('playit:', e.message));
   if (process.platform !== 'win32') playit.resumeClaim();
-  return { GAMES, startGame };
+  return { GAMES, startGame, makeReachable };
 };

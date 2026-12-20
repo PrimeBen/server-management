@@ -1263,10 +1263,9 @@ document.addEventListener('click', async e => {
     }
     if (b.dataset.mode) {
       setState(st, b.dataset.mode === 'playit' ? 'Tunnel wird angelegt …' : 'Router wird gefragt …');
-      const before = Object.values(playitState?.games?.[b.dataset.id]?.on ? playitState.games[b.dataset.id].ports || {} : {}).map(x => x.address);
       const r = await post(`/api/g/${b.dataset.id}/reach`, { mode: b.dataset.mode });
-      // the port only changes when playit handed out a new address
-      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart && !before.includes(r.address) ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
+      // restart: the server runs on the old port (the server only says so when the port really changed)
+      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
         : typeof r.router === 'string' ? `Router: ${r.router}` : `Port im Router freigegeben${r.router?.external ? `, Adresse: ${r.router.external}` : ''}`;
       setState(st, msg, 'ok');
       renderReach(true);

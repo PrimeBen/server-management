@@ -80,4 +80,29 @@ async function openPort(port, target, protos = ['UDP', 'TCP']) {
   return { client, external, cgnat: PRIVATE.test(external) };
 }
 
-module.exports = { openPort, PRIVATE };
+// Removes a forwarding the panel made earlier (e.g. the game now goes over playit.gg). Only mappings
+// that point at this machine; a mapping that is already gone is fine.
+async function closePort(port, target, protos = ['UDP', 'TCP']) {
+  const svc = await findService(await discover(target));
+  const client = await localAddressFor(new URL(svc.control).hostname);
+  for (const proto of protos) {
+    let mapped;
+    try { mapped = (await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto })).match(/<NewInternalClient>([^<]+)</)?.[1]; }
+    catch { continue; } // no such mapping
+    if (mapped && mapped !== client) continue; // another device's forwarding: not ours to remove
+    await soap(svc, 'DeletePortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto });
+  }
+}
+
+// Read only (for the connection check): is the port forwarded to this machine, and the router's public address.
+async function checkPort(port, target, proto = 'UDP') {
+  const svc = await findService(await discover(target));
+  const client = await localAddressFor(new URL(svc.control).hostname);
+  let mapped = '';
+  try { mapped = (await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto })).match(/<NewInternalClient>([^<]+)</)?.[1] || ''; } catch {}
+  let external = '';
+  try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {}
+  return { mapped: mapped === client, other: mapped && mapped !== client ? mapped : '', external, cgnat: PRIVATE.test(external) };
+}
+
+module.exports = { openPort, closePort, checkPort, PRIVATE };

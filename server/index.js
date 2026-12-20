@@ -167,8 +167,8 @@ app.get('/api/system', wrap(() => {
   return { cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime() };
 }));
 
-const { GAMES, startGame } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
-require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame });
+const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
+require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable });
 
 // ---------- General settings (gear, bottom right) ----------
 app.post('/api/settings/password', wrap(async req => {
