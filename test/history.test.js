@@ -40,3 +40,23 @@ test('history: range returns shape, filters by time, rejects unknown range; file
   fs.writeFileSync(file, '{"points": [[1,2],"x"');
   assert.equal(history.create({ file, now: () => t, sample: () => ({}) }).range('7d').points.length, 0);
 });
+
+test('history: range result is reused until a sample arrives or the minute changes', () => {
+  let t = 100 * MIN;
+  const h = history.create({ file: path.join(process.env.MXB_DATA, 'memo.json'), sample: () => ({ cpu: 5, ramMb: 1000, running: 1, players: [null, null, null] }), now: () => t });
+  h.tick();
+  const a = h.range('24h');
+  assert.equal(h.range('24h'), a, 'same object');
+  assert.notEqual(h.range('6h'), a, 'other range, other result');
+  t += 10e3;
+  assert.equal(h.range('24h'), a, 'same minute');
+  t += MIN;
+  h.tick();
+  const b = h.range('24h');
+  assert.notEqual(b, a, 'new sample');
+  assert.equal(b.points.length, 2);
+  t += 2 * MIN;
+  assert.equal(h.range('24h').points.length, 2, 'new minute: recomputed, still correct');
+  t += 25 * 60 * MIN;
+  assert.equal(h.range('24h').points.length, 0, 'old points leave the window');
+});

@@ -215,7 +215,14 @@ const history = createHistory({
   },
 });
 history.start();
-app.get('/api/history', wrap(req => ({ ...history.range(String(req.query.range || '24h')), memTotalMb: Math.round(os.totalmem() / 1048576) })));
+const historyBody = new WeakMap(); // history.range() result -> the same result plus memTotalMb, one object so sendJson can keep its encoding
+app.get('/api/history', async (req, res) => {
+  try {
+    const r = history.range(String(req.query.range || '24h'));
+    if (!historyBody.has(r)) historyBody.set(r, { ...r, memTotalMb: Math.round(os.totalmem() / 1048576) });
+    await sendJson(req, res, historyBody.get(r), true);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 
 require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable });
 
