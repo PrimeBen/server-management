@@ -51,3 +51,18 @@ test('jobs: progress ticks are throttled, state changes always go out, old finis
   job('d', { id: 'd', state: 'lädt' });
   assert.deepEqual([...jobs.keys()], ['c', 'd'], 'finished jobs dropped first, running ones kept');
 });
+
+test('login lockout: parallel wrong logins are all counted, the 6th is locked, it lifts after 15 minutes', async () => {
+  let t = 0;
+  const lock = require('../server/lockout')({ now: () => t });
+  // as in the login route: count, then the slow async password check
+  const login = async () => { const a = lock.attempt('1.2.3.4'); await new Promise(r => setTimeout(r, 5)); return a; };
+  const out = await Promise.all(Array.from({ length: 8 }, login));
+  assert.deepStrictEqual(out.slice(0, 5).map(a => a.left), [4, 3, 2, 1, 0]);
+  assert.ok(out.slice(5).every(a => a.lockedMs > 0));
+  assert.ok(lock.attempt('5.6.7.8').left === 4); // other IPs are not affected
+  t += 15 * 60e3 + 1;
+  assert.strictEqual(lock.attempt('1.2.3.4').left, 4);
+  lock.success('1.2.3.4');
+  assert.strictEqual(lock.attempt('1.2.3.4').left, 4);
+});

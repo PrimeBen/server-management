@@ -83,27 +83,20 @@ app.use(async (req, res, next) => {
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(PUBLIC));
 
-// Per IP, not per account: with one shared password a global lockout would let anyone lock you out.
-const MAX_FAILS = 5, LOCK_MS = 15 * 60e3;
-const fails = new Map(); // ip -> { count, until, at }
+const lockout = require('./lockout')();
 app.post('/api/login', async (req, res) => {
   const { passwordHash } = store.get();
   if (!passwordHash) return res.status(400).json({ error: 'Noch kein Passwort gesetzt. Auf dem Server ausführen: npm run set-password -- <passwort>' });
-  const now = Date.now();
-  for (const [k, v] of fails) if (Math.max(v.until, v.at + LOCK_MS) < now) fails.delete(k); // old entries would pile up forever
   const ip = req.socket.remoteAddress;
-  const f = fails.get(ip);
-  if (f?.until > Date.now()) {
-    return res.status(429).json({ error: `Zu viele Fehlversuche. Bitte in ${Math.ceil((f.until - Date.now()) / 60e3)} Minuten noch mal versuchen.` });
+  const { lockedMs, left } = lockout.attempt(ip);
+  if (lockedMs) {
+    return res.status(429).json({ error: `Zu viele Fehlversuche. Bitte in ${Math.ceil(lockedMs / 60e3)} Minuten noch mal versuchen.` });
   }
   if (!await verify(String(req.body?.password || ''), passwordHash)) {
-    const count = (f?.until ? 0 : f?.count || 0) + 1; // after a lockout the count starts over
-    fails.set(ip, { count, until: count >= MAX_FAILS ? Date.now() + LOCK_MS : 0, at: Date.now() });
     await new Promise(r => setTimeout(r, 1000)); // slows down guessing
-    const left = MAX_FAILS - count;
     return res.status(401).json({ error: left > 0 ? `Falsches Passwort (noch ${left} ${left === 1 ? "Versuch" : "Versuche"})` : 'Falsches Passwort. Login für 15 Minuten gesperrt.' });
   }
-  fails.delete(ip);
+  lockout.success(ip);
   const token = crypto.randomBytes(24).toString('hex');
   sessions.add(token);
   setCookie(res, token);
