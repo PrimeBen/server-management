@@ -7,7 +7,7 @@ const store = require('../store');
 const { createProc } = require('../proc');
 const resources = require('../resources');
 const files = require('../files');
-const { execFile } = require('child_process');
+const { execFile, spawnSync } = require('child_process');
 
 const UA = 'mxb-panel/2.0 (multi-game server panel)';
 const FABRIC_API = 'P7dR8mSH';
@@ -66,17 +66,36 @@ const firstStable = list => (list.find(v => v.stable) || {}).version;
 
 // --- Java ---------------------------------------------------------------
 
+// "java -version" prints e.g. openjdk version "21.0.2" or java version "1.8.0_402" (to stderr). 0 = not found.
+const parseJavaMajor = text => {
+  const m = String(text).match(/version "(\d+)(?:\.(\d+))?/);
+  return !m ? 0 : m[1] === '1' ? Number(m[2]) || 0 : Number(m[1]);
+};
+// `java` on PATH (installed by hand, SDKMAN, ...): its major version, cached for a minute since checks() runs often.
+const pathJava = { run: () => spawnSync('java', ['-version'], { encoding: 'utf8', timeout: 5000 }), at: 0, major: 0 };
+function pathJavaMajor() {
+  if (Date.now() - pathJava.at < 60000) return pathJava.major;
+  let r = {};
+  try { r = pathJava.run() || {}; } catch {}
+  pathJava.major = parseJavaMajor(`${r.stderr || ''}${r.stdout || ''}`);
+  pathJava.at = Date.now();
+  return pathJava.major;
+}
+
 // Debian/Ubuntu layout: /usr/lib/jvm/java-25-openjdk-amd64 (or -arm64, temurin-25-jre, java-1.21.0-openjdk-amd64, ...).
 // Exact major first, else the smallest newer one: Java runs older bytecode, e.g. MC 1.20.1 (Java 17) on Java 21.
-function javaBin(major, root = '/usr/lib/jvm') {
+// Then `java` on PATH if it is new enough. '' = no suitable Java.
+function findJava(major, root = '/usr/lib/jvm') {
   if (process.platform === 'win32' || !major) return 'java';
   let dirs = [];
   try { dirs = fs.readdirSync(root); } catch {}
   const found = dirs.map(d => ({ d, v: Number((d.match(/-(?:1\.)?(\d+)(?=[.-]|$)/) || [])[1]) }))
     .filter(x => x.v >= major && fs.existsSync(path.join(root, x.d, 'bin', 'java')))
     .sort((a, b) => a.v - b.v || a.d.localeCompare(b.d));
-  return found.length ? path.join(root, found[0].d, 'bin', 'java') : 'java';
+  if (found.length) return path.join(root, found[0].d, 'bin', 'java');
+  return pathJavaMajor() >= major ? 'java' : '';
 }
+const javaBin = (major, root) => findJava(major, root) || 'java';
 
 async function javaMajorFor(mc) {
   const manifest = await getJson(api.mojang);
@@ -139,7 +158,7 @@ function checks() {
   const s = state();
   const installed = fs.existsSync(path.join(serverDir(), JAR)) && !!s.mcVersion;
   const missing = [];
-  if (process.platform !== 'win32' && s.javaMajor && javaBin(s.javaMajor) === 'java')
+  if (process.platform !== 'win32' && s.javaMajor && !findJava(s.javaMajor))
     missing.push(`Java ${s.javaMajor} (openjdk-${s.javaMajor}-jre-headless)`);
   return { installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing };
 }
@@ -575,5 +594,5 @@ module.exports = {
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   // for tests
-  api, _internal: { parseProps, patchProps, parseList, resolve, firstStable, javaBin, JVM_FLAGS },
+  api, _internal: { parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
 };

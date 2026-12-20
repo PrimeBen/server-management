@@ -135,6 +135,33 @@ test('minecraft: javaBin finds the JDK folder for the major version', () => {
   assert.equal(mc._internal.javaBin(22, root), path.join(root, 'java-25-openjdk-arm64', 'bin', 'java'));
 });
 
+test('minecraft: java on PATH counts when its version is new enough', () => {
+  const { parseJavaMajor, pathJavaMajor, pathJava } = mc._internal;
+  assert.equal(parseJavaMajor('openjdk version "21.0.2" 2024-01-16\nOpenJDK Runtime Environment'), 21);
+  assert.equal(parseJavaMajor('java version "1.8.0_402"'), 8);
+  assert.equal(parseJavaMajor('openjdk version "25" 2025-09-16'), 25);
+  assert.equal(parseJavaMajor(''), 0);
+  const { run } = pathJava;
+  let calls = 0;
+  try {
+    pathJava.run = () => { calls++; return { stderr: 'openjdk version "25.0.1" 2025-10-21' }; };
+    pathJava.at = 0;
+    assert.equal(pathJavaMajor(), 25);
+    assert.equal(pathJavaMajor(), 25);
+    assert.equal(calls, 1, 'cached');
+    pathJava.run = () => { throw Object.assign(new Error('spawn java ENOENT'), { code: 'ENOENT' }); };
+    pathJava.at = 0;
+    assert.equal(pathJavaMajor(), 0);
+    if (process.platform !== 'win32') {
+      const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'jvm-'));
+      pathJava.run = () => ({ stderr: 'openjdk version "21.0.2"' });
+      pathJava.at = 0;
+      assert.equal(mc._internal.findJava(21, empty), 'java');
+      assert.equal(mc._internal.findJava(25, empty), '');
+    }
+  } finally { pathJava.run = run; pathJava.at = 0; }
+});
+
 test('minecraft: list output parsing', () => {
   assert.deepEqual(parseList('[12:00:01] [Server thread/INFO]: There are 2 of a max of 20 players online: Steve, Alex'), [{ name: 'Steve' }, { name: 'Alex' }]);
   assert.deepEqual(parseList('[Server thread/INFO]: There are 0 of a max of 20 players online:'), []);
@@ -160,7 +187,7 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
     const c = mc.checks();
     assert.equal(c.installed, true);
     assert.equal(c.version, '26.1 (Fabric 0.17.3)');
-    if (process.platform !== 'win32' && !fs.existsSync('/usr/lib/jvm/java-25-openjdk-amd64/bin/java')) assert.deepEqual(c.missing, ['Java 25 (openjdk-25-jre-headless)']);
+    if (process.platform !== 'win32' && !mc._internal.findJava(25)) assert.deepEqual(c.missing, ['Java 25 (openjdk-25-jre-headless)']);
 
     // resolve: release over newer beta, recursive, dedupe (C twice, A cycle), skip embedded/optional
     const r = await resolve('A', '26.1');
