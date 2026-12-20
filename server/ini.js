@@ -28,7 +28,13 @@ function get(ini, section, key) {
   return e ? e[1] : undefined;
 }
 
+// A line break in a value (track name, form field) would add lines, e.g. a second password.
+const oneLine = v => String(v).replace(/[\r\n]+/g, ' ');
+const name = v => oneLine(v).replace(/[[\]=]/g, '').trim();
+
 function set(ini, section, key, value) {
+  [section, key, value] = [name(section), name(key), oneLine(value)];
+  if (!key) return;
   let s = findSection(ini, section);
   if (!s) { s = { name: section, entries: [] }; ini.push(s); }
   const e = s.entries.find(([k]) => k.toLowerCase() === key.toLowerCase());

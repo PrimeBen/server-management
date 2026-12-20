@@ -74,3 +74,15 @@ test('ini: files are written as latin1 for the Windows game and old UTF-8 files 
   fs.writeFileSync(p, '[connection]\nname = Größe\n', 'utf8');
   assert.equal(ini.get(ini.readFile(p), 'connection', 'name'), 'Größe');
 });
+
+test('ini: line breaks in values, keys or sections cannot add lines (rotation, allowed bikes, config form)', () => {
+  const cfg = ini.parse('[connection]\npassword = geheim\n');
+  ini.setRotation(cfg, ['Track\n[connection]\npassword=']);
+  ini.set(cfg, 'event', 'allowed_bikes', 'A/B\r\nadmin_password=x');
+  ini.set(cfg, 'conn]\n[x', 'na=me\nfoo', 'v');
+  const back = ini.parse(ini.serialize(cfg));
+  assert.equal(ini.get(back, 'connection', 'password'), 'geheim');
+  assert.equal(ini.get(back, 'event', 'admin_password'), undefined);
+  assert.equal(back.filter(s => s.name.toLowerCase() === 'connection').length, 1);
+  assert.equal(ini.serialize(cfg).split('\n').filter(l => l.startsWith('[')).length, 3);
+});
