@@ -79,8 +79,9 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
     return p;
   }
 
-  // stopCommand (e.g. "stop" for Minecraft) is written to stdin; after `grace` ms signals follow.
-  function stop({ stopCommand, grace = 15000 } = {}) {
+  // stopCommand (e.g. "stop" for Minecraft) is written to stdin; after `grace` ms SIGTERM follows, after
+  // `killAfter` ms SIGKILL and onKill (MX Bikes: wineserver -k).
+  function stop({ stopCommand, grace = 15000, killAfter = grace + 15000, onKill } = {}) {
     stopRequested = true; // also when not running: a crash restart may be waiting (supervisor.js)
     if (!proc) return;
     const p = proc;
@@ -92,7 +93,8 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
       p.stdin.write(stopCommand + '\n');
       setTimeout(() => { if (proc === p) kill('SIGTERM'); }, grace);
     } else kill('SIGTERM');
-    setTimeout(() => { if (proc === p) kill('SIGKILL'); }, grace + 15000);
+    // only this same process: after a quick Stop+Start the new one must live
+    setTimeout(() => { if (proc === p) { kill('SIGKILL'); onKill?.(); } }, killAfter);
   }
 
   // quiet: not echoed to the console (for the panel's own polling such as "list")

@@ -56,3 +56,21 @@ test('wiring: the MX Bikes start route gets startGame from the shared routes and
   await routes['get /api/g/:id']({ params: { id: 'minecraft' } }, res);
   assert.deepStrictEqual(out.settings.map(x => x.key), ['mcVersion']);
 });
+
+test('mxbikes: start and exit through the shared process code (Windows: node.exe stands in for mxbikes.exe)', { skip: process.platform !== 'win32' && 'needs Wine on Linux' }, async () => {
+  const gameDir = path.join(process.env.MXB_DATA, 'game');
+  fs.mkdirSync(gameDir, { recursive: true });
+  fs.copyFileSync(process.execPath, path.join(gameDir, 'mxbikes.exe')); // "-dedicated" is an unknown node option: exits at once
+  store.save({ gameDir, gamePort: 54210 });
+  fs.writeFileSync(store.paths.configPath(), '[event]\ntrack = Redwick\n');
+  const ended = new Promise(r => mx.proc.events.on('status', s => { if (!s.running) r(); }));
+  mx.start();
+  assert.equal(mx.proc.status().running, true);
+  assert.ok(mx.liveState(), 'live timing client open while running');
+  assert.throws(() => mx.start(), /läuft bereits/);
+  await ended;
+  assert.equal(mx.liveState(), null, 'live timing closed after the exit');
+  assert.match(mx.proc.log.at(-1), /^\[Panel\] Server beendet \(Code \d+\)\.$/);
+  assert.equal(mx.proc.wasStopped(), false, 'an exit on its own counts as a crash');
+  await assert.rejects(mx.command('hallo'), /läuft nicht/);
+});

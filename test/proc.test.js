@@ -32,3 +32,29 @@ test('proc: orphan from an old panel is killed only if /proc shows the expected 
   assert.equal(killOrphan('/nope', /java/, '/data/games/minecraft/server', io), false);
   assert.equal(killed.length, 2);
 });
+
+test('proc: stop kills after killAfter ms and then runs onKill, a quick restart is not killed', async () => {
+  const p = createProc('Stur');
+  const ended = () => new Promise(r => p.events.on('status', function f(s) { if (!s.running) { p.events.off('status', f); r(); } }));
+  // ignores SIGTERM where it exists (Linux); on Windows kill() ends it at once
+  const stubborn = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+  let kills = 0;
+  p.start(process.execPath, ['-e', stubborn]);
+  let done = ended();
+  const t = Date.now();
+  p.stop({ killAfter: 200, onKill: () => { kills++; } });
+  await done;
+  if (process.platform !== 'win32') assert.ok(Date.now() - t >= 150, 'SIGTERM alone must not end it');
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(kills, process.platform === 'win32' ? 0 : 1);
+  // stop, start again at once: the pending kill must not hit the new process
+  p.start(process.execPath, ['-e', 'setTimeout(() => {}, 600)']);
+  done = ended();
+  p.stop({ killAfter: 100, onKill: () => { kills++; } });
+  await done;
+  p.start(process.execPath, ['-e', 'setTimeout(() => {}, 400)']);
+  const second = ended();
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(p.status().running, true, 'new process survives the old pending kill');
+  await second;
+});
