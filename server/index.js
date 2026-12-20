@@ -61,6 +61,9 @@ async function sendJson(req, res, body, keep = false) {
   res.send(gz ? e.gz : e.json);
 }
 
+// Service worker (only active once the page registers it, see README): must not be cached for long and may control "/".
+app.get('/sw.js', (req, res, next) => { res.set({ 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' }); next(); });
+
 // app.js, style.css and index.html gzipped once per file change (~4x smaller); everything else via express.static.
 const PUBLIC = path.join(__dirname, '..', 'public');
 const gzFiles = new Map(); // file -> { mtimeMs, gz }
@@ -188,6 +191,24 @@ app.get('/api/system', wrap(() => {
 }));
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
+// ---------- Load history (Settings > Verlauf) ----------
+// Reuses the CPU value measured above; players only where known without asking the game (MX Bikes live timing).
+const { create: createHistory, GAME_IDS } = require('./history');
+const history = createHistory({
+  file: path.join(store.paths.data, 'history.json'),
+  sample: () => {
+    const st = GAME_IDS.map(id => GAMES[id]?.proc.status().running);
+    const live = st[0] ? GAMES.mxbikes.liveState() : null;
+    return {
+      cpu: Math.round(cpu * 1000) / 10, ramMb: Math.round((os.totalmem() - os.freemem()) / 1048576),
+      running: st.reduce((m, r, i) => m | (r ? 1 << i : 0), 0),
+      players: GAME_IDS.map((id, i) => (i === 0 && live?.connected ? Object.keys(live.riders).length : null)),
+    };
+  },
+});
+history.start();
+app.get('/api/history', wrap(req => ({ ...history.range(String(req.query.range || '24h')), memTotalMb: Math.round(os.totalmem() / 1048576) })));
+
 require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable });
 
 // ---------- General settings (gear, bottom right) ----------
@@ -208,6 +229,7 @@ let quitting = false;
 function shutdown(code = 0) {
   if (quitting) return;
   quitting = true;
+  history.flush();
   for (const g of Object.values(GAMES)) g.stop();
   require('./playit').agent.stop();
   setTimeout(() => process.exit(code), 8000).unref();

@@ -339,3 +339,14 @@ details.more[open] > summary { margin-bottom: 8px; }
 .addr-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
 .addr-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .addr-list .addr { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* Verlauf (Einstellungen): calm line charts, the ink line is the data, plate marks when a server ran */
+.hist { display: grid; gap: 16px; max-width: 640px; }
+.hist-chart h3 { font-size: 13px; font-weight: 500; margin: 0 0 4px; }
+.hist-chart h3 span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.hist-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hist-grid { stroke: var(--line-strong); stroke-width: 1; }
+.hist-line { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+.hist-bar { fill: var(--plate); }
+.hist-track { fill: var(--line); }
+.hist-axis { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
+.hist-axis-end { text-anchor: end; }

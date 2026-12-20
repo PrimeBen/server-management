@@ -1556,6 +1556,7 @@ $('#gLineup').addEventListener('submit', async e => {
 // ---------- General settings (gear) ----------
 const RAM_ZERO = { minecraft: '0 = automatisch: 40 % des RAMs, höchstens 4 GB', assetto: '0 = keine Grenze' };
 async function loadSettings() {
+  loadHistory();
   let r;
   try { r = await api('/api/settings'); } catch (e) { return setState($('#resState'), e.message, 'bad'); }
   $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. CPU-Kerne 0 = alle Kerne. Gilt ab dem nächsten Start.`;
@@ -1575,6 +1576,72 @@ $('#resForm').addEventListener('click', async e => {
     setState($('#resState'), `${row.querySelector('.name').textContent}: gespeichert. Gilt ab dem nächsten Start.`, 'ok');
   } catch (err) { setState($('#resState'), err.message, 'bad'); }
 });
+// ---------- History charts (settings) ----------
+let histRange = '24h', histData = null;
+const HIST_GAPS = 6 * 60e3; // longer pause between two points = panel was off, the line breaks
+const num1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
+function histSvg(w, h, inner) { return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Verlauf">${inner}</svg>`; }
+function histChart(title, pts, { max, unit, fmt = num1 }) { // pts: [t, value|null]
+  const vals = pts.map(p => p[1]).filter(v => v != null);
+  if (!vals.length) return '';
+  const W = Math.max(280, $('#histBody').clientWidth || 600), H = 96, L = 36, T = 6, B = 16, t0 = histData.from, t1 = histData.to;
+  const x = t => L + (t - t0) / (t1 - t0 || 1) * (W - L - 2), y = v => T + (1 - Math.min(v, max) / max) * (H - T - B);
+  let d = '', last = null;
+  for (const [t, v] of pts) {
+    if (v == null) { last = null; continue; }
+    d += (last == null || t - last > HIST_GAPS ? 'M' : 'L') + x(t).toFixed(1) + ' ' + y(v).toFixed(1);
+    last = t;
+  }
+  const grid = [0, max / 2, max].map(v => `<line class="hist-grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="hist-axis" x="0" y="${y(v) + 4}">${fmt(v)}</text>`).join('');
+  const fmtT = t => new Date(t).toLocaleString('de-DE', histRange === '7d' ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+  const ends = `<text class="hist-axis" x="${L}" y="${H}">${fmtT(t0)}</text><text class="hist-axis hist-axis-end" x="${W}" y="${H}">${fmtT(t1)}</text>`;
+  return `<div class="hist-chart"><h3>${title}<span>jetzt ${fmt(vals.at(-1))}${unit} · min ${fmt(Math.min(...vals))}${unit} · max ${fmt(Math.max(...vals))}${unit}</span></h3>${histSvg(W, H, grid + `<path class="hist-line" d="${d}"/>` + ends)}</div>`;
+}
+function histStrip(names, pts) { // when each server ran: one bar row per game
+  const W = Math.max(280, $('#histBody').clientWidth || 600), L = 96, t0 = histData.from, t1 = histData.to;
+  const x = t => L + (t - t0) / (t1 - t0 || 1) * (W - L - 2);
+  const rows = names.map((name, i) => {
+    let bars = '', start = null, prev = null;
+    const close = () => { if (start != null) bars += `<rect class="hist-bar" x="${x(start).toFixed(1)}" y="${i * 20 + 4}" width="${Math.max(2, x(prev) - x(start)).toFixed(1)}" height="8"/>`; start = null; };
+    for (const p of pts) {
+      if (p[3] >> i & 1) { if (start != null && p[0] - prev > HIST_GAPS) close(); start ??= p[0]; prev = p[0]; } else close();
+    }
+    close();
+    return `<text class="hist-axis" x="0" y="${i * 20 + 13}">${esc(name)}</text><rect class="hist-track" x="${L}" y="${i * 20 + 4}" width="${W - L - 2}" height="8"/>${bars}`;
+  }).join('');
+  return `<div class="hist-chart"><h3>Server aktiv</h3>${histSvg(W, names.length * 20, rows)}</div>`;
+}
+function drawHistory() {
+  const body = $('#histBody'), d = histData;
+  if (!d) return;
+  const pts = d.points;
+  if (pts.length < 10 || pts.at(-1)[0] - pts[0][0] < 10 * 60e3) {
+    body.innerHTML = '<p class="muted">Noch zu wenig Daten. Das Panel misst jede Minute, nach etwa 10 Minuten erscheint hier der Verlauf.</p>';
+    return;
+  }
+  d.from = pts[0][0]; d.to = pts.at(-1)[0];
+  const names = d.games.map(id => games.find(g => g.id === id)?.name || id);
+  const players = pts.map(p => [p[0], p.slice(4).some(v => v != null) ? p.slice(4).reduce((s, v) => s + (v || 0), 0) : null]);
+  const pMax = Math.max(4, ...players.map(p => p[1] || 0));
+  body.innerHTML = histChart('CPU', pts.map(p => [p[0], p[1]]), { max: 100, unit: ' %', fmt: v => Math.round(v) })
+    + histChart('Arbeitsspeicher', pts.map(p => [p[0], p[2] / 1024]), { max: Math.max(1, d.memTotalMb / 1024), unit: ' GB' })
+    + histStrip(names, pts)
+    + histChart('Spieler', players, { max: pMax, unit: '', fmt: v => Math.round(v) })
+    + (players.some(p => p[1] != null) ? '<p class="muted">Spielerzahlen kennt das Panel nur bei MX Bikes ohne Abfrage; bei den anderen Spielen fehlen sie.</p>' : '');
+}
+async function loadHistory() {
+  for (const b of document.querySelectorAll('#histRange .chip')) b.setAttribute('aria-pressed', String(b.dataset.range === histRange));
+  try {
+    const r = await api(`/api/history?range=${histRange}`);
+    histData = r;
+    drawHistory();
+  } catch (e) { $('#histBody').innerHTML = `<p class="state bad">${esc(e.message)}</p>`; }
+}
+$('#histRange').addEventListener('click', e => {
+  const r = e.target.closest('[data-range]')?.dataset.range;
+  if (r) { histRange = r; loadHistory(); }
+});
+window.addEventListener('resize', () => { if (!$('#view-settings').hidden) drawHistory(); });
 $('#pwForm').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
@@ -1667,3 +1734,5 @@ async function loadGames(retry = 0) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && systemTimer) loadSystem(); });
 api('/api/me').then(r => (r.authed ? boot() : showLogin()));
+// PWA: zum Einschalten die Zeilen darunter einkommentieren (nur über HTTPS oder auf localhost, sonst lehnt der Browser ab)
+// if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
