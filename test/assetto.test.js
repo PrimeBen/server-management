@@ -74,11 +74,13 @@ test('ports and lobby flag: only the changed lines differ, playit off restores t
   assert.deepEqual(ac.routerPorts(), [{ proto: 'udp', port: 41234 }, { proto: 'tcp', port: 41234 }, { proto: 'tcp', port: 41235 }]);
   ac.usePlayit(false);
   assert.match(fs.readFileSync(cfgFile(), 'latin1'), /REGISTER_TO_LOBBY=1\r\n/);
+  assert.equal(fs.readFileSync(cfgFile(), 'latin1'), SERVER_CFG, 'router mode: the own ports are back');
   // lobby was off in the pack: playit off must not switch it on
   fs.writeFileSync(cfgFile(), fs.readFileSync(cfgFile(), 'latin1').replace('REGISTER_TO_LOBBY=1', 'REGISTER_TO_LOBBY=0'), 'latin1');
   ac.usePlayit(true);
   ac.usePlayit(false);
   assert.match(fs.readFileSync(cfgFile(), 'latin1'), /REGISTER_TO_LOBBY=0\r\n/);
+  ac.applyPublicPorts({ game: 41234, http: 41235 });
   ac.usePlayit(true);
   assert.throws(() => ac.applyPublicPorts({ game: 70000 }), /Port/);
 });
@@ -89,6 +91,14 @@ test('a new pack keeps the panel ports and the playit lobby setting', async () =
   assert.match(text, /UDP_PORT=41234\r\nTCP_PORT=41234\r\nHTTP_PORT=41235\r\n/);
   assert.match(text, /REGISTER_TO_LOBBY=0\r\n/);
   assert.match(text, /NAME=Bens Rennstall \xe4\r\n/);
+  // playit off: the pack's own ports come back, and a later pack doesn't get the old playit ports again
+  ac.usePlayit(false);
+  assert.match(fs.readFileSync(cfgFile(), 'latin1'), /UDP_PORT=9600\r\nTCP_PORT=9600\r\nHTTP_PORT=8081\r\n/);
+  await ac.content.upload(makePack(), 'pack.tgz');
+  assert.match(fs.readFileSync(cfgFile(), 'latin1'), /UDP_PORT=9600\r\nTCP_PORT=9600\r\nHTTP_PORT=8081\r\n/);
+  // back to playit for the following tests
+  ac.applyPublicPorts({ game: 41234, http: 41235 });
+  ac.usePlayit(true);
 });
 
 test('settings: fields from server_cfg, saving patches keys and never adds a missing session', () => {

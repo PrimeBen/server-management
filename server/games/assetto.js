@@ -439,7 +439,13 @@ const tunnels = () => [
 
 const validPort = p => Number.isInteger(Number(p)) && Number(p) > 0 && Number(p) < 65536;
 
+// The cfg's own ports, written back when playit is switched off (router mode, playit reset).
+const DEFAULT_PORTS = { udp: 9600, tcp: 9600, http: 8081 };
+
 function applyPublicPorts(p = {}) {
+  const st = state();
+  // remember the cfg's own ports once; a stale publicPorts from an older panel means the cfg already holds playit's
+  if (!st.ownPorts) saveState({ ownPorts: st.publicPorts ? DEFAULT_PORTS : ports() });
   const changes = [];
   if (p.game != null) {
     if (!validPort(p.game)) throw new Error('Ungültiger Port');
@@ -454,18 +460,23 @@ function applyPublicPorts(p = {}) {
 }
 
 // Lobby registration would announce the server's own (unreachable) IP, so it is off while playit is used.
+// Off: the server's own ports come back and playit's are forgotten, so a new pack doesn't get them again.
 function usePlayit(on) {
   const st = state();
-  saveState({ playit: !!on });
+  saveState(on ? { playit: true } : { playit: false, publicPorts: undefined, ownPorts: undefined });
   const c = parsedCfg();
   if (!c) return;
   if (on) {
     const cur = cfgGet(c, 'SERVER', 'REGISTER_TO_LOBBY');
     if (!st.playit && cur != null) saveState({ lobbyBefore: cur });
     patchCfg([['SERVER', 'REGISTER_TO_LOBBY', 0]]);
-  } else if (st.playit) {
-    patchCfg([['SERVER', 'REGISTER_TO_LOBBY', st.lobbyBefore ?? 1]]);
+    return;
   }
+  const changes = [];
+  if (st.playit) changes.push(['SERVER', 'REGISTER_TO_LOBBY', st.lobbyBefore ?? 1]);
+  const own = st.ownPorts || (st.publicPorts && DEFAULT_PORTS);
+  if (own) changes.push(['SERVER', 'UDP_PORT', own.udp], ['SERVER', 'TCP_PORT', own.tcp], ['SERVER', 'HTTP_PORT', own.http]);
+  if (changes.length) patchCfg(changes);
 }
 
 function routerPorts() {
@@ -560,7 +571,11 @@ const PACK_HELP = 'So packst du es in Content Manager: Server-Preset → „Pack
 // The pack (or a new default config) brings its own ports and lobby flag: put back what the panel set.
 function reapplyPanel() {
   const st = state();
-  if (st.publicPorts) applyPublicPorts(st.publicPorts);
+  if (st.playit && st.publicPorts) {
+    const p = ports(); // the new cfg's ports are the ones to come back to later, unless they are playit's already
+    if (p.tcp !== Number(st.publicPorts.game)) saveState({ ownPorts: p });
+    applyPublicPorts(st.publicPorts);
+  }
   if (st.playit) { saveState({ playit: false }); usePlayit(true); }
 }
 
