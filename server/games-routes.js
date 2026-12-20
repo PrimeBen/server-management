@@ -124,7 +124,10 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.put('/api/g/:id/upload', wrap(async req => {
     const g = get(req.params.id);
     if (!g.content?.upload) throw new Error('Hochladen gibt es für dieses Spiel nicht');
-    const file = await receive(req, req.query.name || 'upload.tar.gz');
+    // an upload that stops sending is cut after 2 minutes; unpacking sends nothing for a while, so the timer ends after the body
+    req.setTimeout(120e3, () => req.destroy());
+    const file = await receive(req, req.query.name || 'upload.tar.gz', g.id === 'assetto' ? 12e9 : 512e6);
+    req.setTimeout(0);
     try { return await g.content.upload(file, String(req.query.name || '')); }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
   }));

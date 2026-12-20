@@ -202,7 +202,7 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
     } finally { clearTimeout(idle); }
     onStep('Entpacke …');
     fs.rmSync(tmp, { recursive: true, force: true });
-    await extract(archive, tmp);
+    await extract(archive, tmp, { links: 'inside' });
     if (!fs.existsSync(path.join(tmp, BIN))) throw new Error('Im Download fehlt das AssettoServer-Programm');
     // The release has no cfg/ or content/, so the user's pack survives; plugins/ etc. are replaced.
     releaseFiles = fs.readdirSync(tmp).filter(e => !['cfg', 'content'].includes(e.toLowerCase()));

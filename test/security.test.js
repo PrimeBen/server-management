@@ -1,0 +1,211 @@
+// The panel as a whole, attacked from outside: login wall, headers, Host and CSRF checks, error messages, limits.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const { startPanel, PASSWORD } = require('./panel-harness');
+
+const SERVER = path.join(__dirname, '..', 'server');
+const PUBLIC_OK = new Set(['/api/login', '/api/logout', '/api/me']);
+
+// Every /api route registered anywhere in server/, found in the source so a route added later is covered too.
+function apiRoutes() {
+  const out = [];
+  const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => {
+    const f = path.join(d, e.name);
+    if (e.isDirectory()) return walk(f);
+    for (const m of fs.readFileSync(f, 'utf8').matchAll(/\bapp\.(get|post|put|delete)\(\s*'(\/api[^']*)'/g)) out.push([m[1].toUpperCase(), m[2].replace(/:\w+/g, 'x')]);
+  });
+  walk(SERVER);
+  return out;
+}
+
+test('auth: every /api route answers 401 without a login cookie (except login, logout, me)', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const routes = apiRoutes();
+  assert.ok(routes.length > 60, `found ${routes.length} routes`);
+  for (const [method, url] of routes) {
+    if (PUBLIC_OK.has(url)) continue;
+    const r = await p.json(method, url, method === 'GET' ? undefined : {}).catch(e => { throw new Error(`${method} ${url}: ${e.message}`); });
+    assert.equal(r.status, 401, `${method} ${url} -> ${r.status}`);
+  }
+  // a forged or empty cookie is no login either
+  assert.equal((await p.json('GET', '/api/system', undefined, { cookie: 'mxbp=' })).status, 401);
+  assert.equal((await p.json('GET', '/api/system', undefined, { cookie: 'mxbp=' + 'a'.repeat(64) })).status, 401);
+  // the data folder is not served, and neither is anything outside public/
+  for (const u of ['/data/panel.json', '/../data/panel.json', '/%2e%2e/data/panel.json', '/server/index.js', '/package.json', '/.git/config']) {
+    const r = await p.request('GET', u);
+    assert.ok(r.status === 404 || r.status === 400 || r.status === 403, `${u} -> ${r.status}`);
+    assert.ok(!/passwordHash|require\(/.test(r.text), u);
+  }
+});
+
+test('errors: a broken body gives a short German answer, no stack trace and no path', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const r = await p.request('POST', '/api/login', { headers: { 'Content-Type': 'application/json' }, body: '{' });
+  assert.equal(r.status, 400);
+  assert.ok(!/\bat |node_modules|\.js|SyntaxError/.test(r.text), r.text);
+  const big = await p.request('POST', '/api/login', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'x'.repeat(5000) }) });
+  assert.equal(big.status, 413);
+  // a server-side file error must not show its path
+  const cookie = await p.login();
+  const r2 = await p.json('POST', '/api/profiles/load', { name: 'gibtesnicht' }, { cookie });
+  assert.ok(!/[\\/]mxbp-sec-/.test(r2.text), r2.text);
+});
+
+test('headers: CSP and friends on pages and API, no-store on the API, results frame allowed', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  for (const u of ['/', '/app.js', '/api/me']) {
+    const h = (await p.request('GET', u)).headers;
+    assert.match(h['content-security-policy'], /default-src 'self'/, u);
+    assert.match(h['content-security-policy'], /script-src 'self' 'sha256-/, u);
+    assert.match(h['content-security-policy'], /frame-ancestors 'none'/, u);
+    assert.match(h['content-security-policy'], /base-uri 'none'/, u);
+    assert.equal(h['x-content-type-options'], 'nosniff', u);
+    assert.equal(h['referrer-policy'], 'no-referrer', u);
+    assert.equal(h['x-frame-options'], 'DENY', u);
+    assert.equal(h['cross-origin-opener-policy'], 'same-origin', u);
+    assert.ok(h['permissions-policy'], u);
+    assert.equal(h['x-powered-by'], undefined, u);
+  }
+  assert.equal((await p.request('GET', '/api/me')).headers['cache-control'], 'no-store');
+  // gzip path of the static files keeps the headers
+  assert.match((await p.request('GET', '/app.js', { headers: { 'Accept-Encoding': 'gzip' } })).headers['content-security-policy'], /default-src/);
+  // the inline theme script of index.html is allowed by its hash (page must keep working)
+  const { inlineScriptHashes } = require('../server/security');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const csp = (await p.request('GET', '/')).headers['content-security-policy'];
+  assert.ok(inlineScriptHashes(html).length >= 1);
+  for (const h of inlineScriptHashes(html)) assert.ok(csp.includes(h), 'hash of an inline script missing');
+  assert.ok(!/<script(?![^>]*\ssrc=)[^>]*>[\s\S]*?<\/script>/i.test(html.replace(/<script(?![^>]*\ssrc=)[^>]*>[\s\S]*?<\/script>/i, '')), 'a second inline script would need its own hash');
+});
+
+test('host: a foreign name is refused (DNS rebinding), IP, localhost and own name pass, extra names via env', async t => {
+  const p = await startPanel({ env: { MXB_ALLOWED_HOSTS: 'panel.example.org,*.mein-netz.test' } });
+  t.after(p.stop);
+  const host = async h => (await p.request('GET', '/api/me', { headers: { Host: h } })).status;
+  assert.equal(await host('evil.example.com'), 421);
+  assert.equal(await host('evil.example.com:8095'), 421);
+  assert.equal(await host('127.0.0.1:8095'), 200);
+  assert.equal(await host('192.168.1.5'), 200);
+  assert.equal(await host('[::1]:8095'), 200);
+  assert.equal(await host('localhost'), 200);
+  assert.equal(await host('server'), 200);
+  assert.equal(await host('server.fritz.box'), 200);
+  assert.equal(await host('panel.example.org'), 200);
+  assert.equal(await host('x.mein-netz.test'), 200);
+  assert.equal(await host('panel.example.org.evil.com'), 421);
+  const msg = (await p.request('GET', '/', { headers: { Host: 'evil.example.com' } })).text;
+  assert.match(msg, /MXB_ALLOWED_HOSTS/);
+  assert.ok(!/<script/i.test(msg));
+});
+
+test('csrf: cross-site, same-site, foreign Origin and form-encoded posts are refused, normal ones pass', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const cookie = await p.login();
+  const post = (headers, body = '{}') => p.request('POST', '/api/settings/logout-others', { cookie, headers, body });
+  assert.equal((await post({ 'Content-Type': 'application/json' })).status, 200);
+  assert.equal((await post({ 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' })).status, 200);
+  assert.equal((await post({ 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await post({ 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  assert.equal((await post({ 'Content-Type': 'application/json', Origin: 'http://evil.example' })).status, 403);
+  assert.equal((await post({ 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${p.port}` })).status, 200);
+  assert.equal((await post({ 'Content-Type': 'text/plain' }, 'a=b')).status, 415);
+  assert.equal((await post({ 'Content-Type': 'application/x-www-form-urlencoded' }, 'a=b')).status, 415);
+  // the cookie is no good for the forged requests: the state stayed
+  assert.equal((await p.json('GET', '/api/me', undefined, { cookie })).json().authed, true);
+  // login itself is protected too
+  const l = await p.request('POST', '/api/login', { headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' }, body: JSON.stringify({ password: PASSWORD }) });
+  assert.equal(l.status, 403);
+});
+
+test('cookie: HttpOnly, SameSite=Strict, Path, Max-Age; Secure only behind a trusted https proxy; new token after a password change', async t => {
+  const plain = await startPanel();
+  t.after(plain.stop);
+  const r = await plain.json('POST', '/api/login', { password: PASSWORD });
+  const c = r.headers['set-cookie'][0];
+  assert.match(c, /^mxbp=[0-9a-f]{64};/);
+  for (const flag of ['HttpOnly', 'SameSite=Strict', 'Path=/', 'Max-Age=']) assert.ok(c.includes(flag), flag);
+  assert.ok(!/Secure/.test(c), 'plain http: the browser would drop a Secure cookie');
+  // an untrusted X-Forwarded-Proto changes nothing
+  const spoof = await plain.json('POST', '/api/login', { password: PASSWORD }, { headers: { 'X-Forwarded-Proto': 'https' } });
+  assert.ok(!/Secure/.test(spoof.headers['set-cookie'][0]));
+  const wrong = await plain.json('POST', '/api/login', { password: 'falsch' });
+  assert.equal(wrong.status, 401);
+  assert.equal(wrong.headers['set-cookie'], undefined);
+  assert.equal((await plain.json('POST', '/api/login', { password: ['a'] })).status, 401);
+  assert.equal((await plain.json('POST', '/api/login', { password: { $ne: 1 } })).status, 401);
+
+  // password change: this browser gets a new token, the old token (and everyone else's) is void
+  const old = c.split(';')[0], other = await plain.login();
+  const ch = await plain.json('POST', '/api/settings/password', { current: PASSWORD, next: 'neues-passwort-1' }, { cookie: old });
+  assert.equal(ch.status, 200, ch.text);
+  const fresh = ch.headers['set-cookie'][0].split(';')[0];
+  assert.notEqual(fresh, old);
+  assert.equal((await plain.json('GET', '/api/me', undefined, { cookie: fresh })).json().authed, true);
+  assert.equal((await plain.json('GET', '/api/me', undefined, { cookie: old })).json().authed, false);
+  assert.equal((await plain.json('GET', '/api/me', undefined, { cookie: other })).json().authed, false);
+  assert.equal((await plain.json('POST', '/api/settings/password', { current: 'neues-passwort-1', next: 'kurz' }, { cookie: fresh })).status, 400);
+
+  const proxied = await startPanel({ env: { MXB_TRUST_PROXY: '1' } });
+  t.after(proxied.stop);
+  const s = await proxied.json('POST', '/api/login', { password: PASSWORD }, { headers: { 'X-Forwarded-Proto': 'https' } });
+  assert.match(s.headers['set-cookie'][0], /; Secure/);
+});
+
+test('sse: no more than 20 live connections', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const cookie = await p.login();
+  const open = [];
+  const connect = () => new Promise((resolve, reject) => {
+    const r = http.get({ host: '127.0.0.1', port: p.port, path: '/api/events', headers: { Cookie: cookie } }, res => { open.push(res); resolve(res.statusCode); });
+    r.on('error', reject);
+  });
+  const codes = [];
+  for (let i = 0; i < 22; i++) codes.push(await connect());
+  open.forEach(r => r.destroy());
+  assert.equal(codes.filter(c => c === 200).length, 20);
+  assert.deepEqual(codes.slice(20), [429, 429]);
+});
+
+test('uploads: a body over the limit is refused, a stalled body of a normal route is cut', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const cookie = await p.login();
+  // declared size over the cap of the route: refused before anything is written
+  const r = await p.request('PUT', '/api/upload/mod?kind=track&name=x.zip', { cookie, headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(3e9) } });
+  assert.equal(r.status, 413);
+  assert.match(r.json().error, /größer/);
+  // nothing left in the tmp folder
+  assert.deepEqual(fs.readdirSync(path.join(p.data, 'tmp')), []);
+});
+
+test('deadline: a request body that stops coming is cut (slowloris), uploads are exempt', async () => {
+  const express = require('express');
+  const net = require('net');
+  const sec = require('../server/security').middleware({ deadlineMs: 200 });
+  const app = express();
+  app.use(sec.deadline, express.json());
+  app.post('/api/x', (req, res) => res.json({ ok: true }));
+  app.put('/api/upload/mod', (req, res) => req.on('end', () => res.json({ ok: true })).resume());
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const closedAfter = (head, ms) => new Promise(resolve => {
+    const t0 = Date.now();
+    const sock = net.connect(server.address().port, '127.0.0.1', () => sock.write(head));
+    sock.on('close', () => resolve(Date.now() - t0));
+    sock.on('error', () => {});
+    setTimeout(() => { sock.destroy(); resolve(-1); }, ms);
+  });
+  try {
+    const cut = await closedAfter('POST /api/x HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"a"', 2000);
+    assert.ok(cut > 0 && cut < 1500, `slow body cut after ${cut} ms`);
+    const kept = await closedAfter('PUT /api/upload/mod HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nab', 700);
+    assert.equal(kept, -1, 'an upload may be slow');
+  } finally { server.closeAllConnections(); server.close(); }
+});

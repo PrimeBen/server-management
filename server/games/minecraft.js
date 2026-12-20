@@ -672,7 +672,7 @@ const restoreBackup = name => locked(async () => {
     if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) safety = await createBackupUnlocked('vor-wiederherstellung');
     rm(tmp);
     try {
-      await files.extract(file, tmp).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
+      await files.extract(file, tmp, { links: 'inside' }).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
       const entries = fs.readdirSync(tmp);
       if (!entries.length) throw new Error('Das Backup ist leer');
       for (const f of new Set([...worldFolders(), ...entries])) rm(path.join(serverDir(), f));

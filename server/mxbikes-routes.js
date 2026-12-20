@@ -42,7 +42,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
 
   app.put('/api/upload/game', wrap(req => withGameLock(async () => {
     idleUpload(req);
-    const zip = await receive(req, req.query.name || 'game.zip');
+    const zip = await receive(req, req.query.name || 'game.zip', 8e9);
     req.setTimeout(0); // unpacking sends nothing for minutes: the answer must still arrive
     try { return await installGameFolder(dest => files.extract(zip, dest)); }
     finally { fs.rmSync(path.dirname(zip), { recursive: true, force: true }); }
@@ -161,7 +161,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const name = String(req.query.name || '');
     const dir = resultsDir();
     if (!dir || name !== path.basename(name) || !/\.html?$/i.test(name) || !fs.existsSync(path.join(dir, name))) return res.status(404).end();
-    res.setHeader('Content-Security-Policy', 'sandbox'); // the file comes from the game server, so no scripts
+    // the file comes from the game server, so no scripts; shown in an iframe of the panel itself
+    res.set({ 'Content-Security-Policy': "sandbox; frame-ancestors 'self'", 'X-Frame-Options': 'SAMEORIGIN' });
     res.sendFile(path.join(dir, name));
   });
 
@@ -262,7 +263,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.put('/api/upload/mod', wrap(async req => {
     const kind = req.query.kind === 'bike' ? 'bike' : 'track';
     idleUpload(req);
-    const file = await receive(req, req.query.name);
+    const file = await receive(req, req.query.name, 2e9);
     req.setTimeout(0);
     try { return { placed: (await files.installFile(file, kind, req.query.category, modsDir(), store.paths.tmp)).map(p => path.basename(p)) }; }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }

@@ -5,9 +5,11 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { promisify } = require('util');
 const { pipeline } = require('stream/promises');
+const { Transform } = require('stream');
 const express = require('express');
 const store = require('./store');
 const { safeName } = require('./download');
+const security = require('./security');
 const mx = require('./games/mxbikes');
 
 // ---------- Password ----------
@@ -21,19 +23,48 @@ const verify = async (pw, stored) => {
   return crypto.timingSafeEqual(await scrypt(pw, salt, 32), Buffer.from(h, 'hex'));
 };
 
+// Reads a line without echo (TTY only). Synchronous: the rest of this file must not run meanwhile.
+function askHidden(prompt) {
+  process.stderr.write(prompt);
+  process.stdin.setRawMode(true);
+  const buf = Buffer.alloc(1);
+  let line = '';
+  try {
+    for (;;) {
+      if (!fs.readSync(0, buf, 0, 1, null)) break;
+      const c = buf.toString('utf8');
+      if (c === '\r' || c === '\n') break;
+      if (c === '\x03') { process.stderr.write('\n'); process.exit(1); }
+      if (c === '\x7f' || c === '\b') line = line.slice(0, -1); else line += c;
+    }
+  } finally { process.stdin.setRawMode(false); process.stderr.write('\n'); }
+  return line;
+}
+// Password: from the environment (PANEL_PASSWORD), asked for on a terminal, or as an argument (which every user of
+// the machine sees in the process list while it runs: only for scripts that cannot do better).
 if (process.argv.includes('--set-password')) {
-  const pw = process.argv[process.argv.indexOf('--set-password') + 1] || process.env.PANEL_PASSWORD;
-  if (!pw || pw.length < 6) { console.error('Passwort mit mindestens 6 Zeichen angeben: npm run set-password -- <passwort>'); process.exit(1); }
+  let pw = process.env.PANEL_PASSWORD || process.argv[process.argv.indexOf('--set-password') + 1];
+  if (!pw && process.stdin.isTTY) {
+    pw = askHidden('Neues Passwort (mindestens 8 Zeichen): ');
+    if (pw !== askHidden('Noch einmal: ')) { console.error('Die Passwörter sind nicht gleich.'); process.exit(1); }
+  }
+  if (!pw || pw.length < 8) { console.error('Passwort mit mindestens 8 Zeichen nötig. Aufruf: npm run set-password (fragt nach)'); process.exit(1); }
   store.save({ passwordHash: hash(pw) });
   console.log('Passwort gespeichert.');
   process.exit(0);
 }
 
 const app = express();
+app.disable('x-powered-by');
+const sec = security.middleware({ settings: () => store.get() });
+app.use(sec.headers, sec.host, sec.smallLogin, sec.deadline, sec.csrf);
 const sessions = require('./sessions')({ file: path.join(store.paths.data, 'sessions.json'), password: store.get().passwordHash });
 const cookie = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith('mxbp='))?.slice(5);
 const authed = req => sessions.has(cookie(req));
-const setCookie = (res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`);
+// Secure only on https (or behind a proxy we were told to trust): over plain http the browser would drop the cookie.
+const viaHttps = req => !!req.socket.encrypted || (process.env.MXB_TRUST_PROXY === '1' && req.headers['x-forwarded-proto'] === 'https');
+const setCookie = (req, res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${viaHttps(req) ? '; Secure' : ''}`);
+const newToken = () => crypto.randomBytes(32).toString('hex');
 
 // Leftovers of uploads, downloads and unpacking cut off by a crash or restart.
 for (const f of fs.readdirSync(store.paths.tmp)) {
@@ -100,14 +131,15 @@ app.post('/api/login', async (req, res) => {
   if (lockedMs) {
     return res.status(429).json({ error: `Zu viele Fehlversuche. Versuch es in ${Math.ceil(lockedMs / 60e3)} Minuten noch mal.` });
   }
-  if (!await verify(String(req.body?.password || ''), passwordHash)) {
+  const given = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (given.length > 1000 || !await verify(given, passwordHash)) {
     await new Promise(r => setTimeout(r, 1000)); // slows down guessing
     return res.status(401).json({ error: left > 0 ? `Falsches Passwort (noch ${left} ${left === 1 ? "Versuch" : "Versuche"})` : 'Falsches Passwort. Anmeldung für 15 Minuten gesperrt.' });
   }
   lockout.success(ip);
-  const token = crypto.randomBytes(24).toString('hex');
+  const token = newToken();
   sessions.add(token);
-  setCookie(res, token);
+  setCookie(req, res, token);
   res.json({ ok: true });
 });
 
@@ -115,7 +147,7 @@ app.post('/api/logout', (req, res) => { sessions.delete(cookie(req)); closeStale
 // The page asks this on every load: renew the cookie so a panel in regular use never logs out (sliding 30 days).
 app.get('/api/me', (req, res) => {
   const ok = authed(req);
-  if (ok) setCookie(res, cookie(req));
+  if (ok) setCookie(req, res, cookie(req));
   res.json({ authed: ok });
 });
 
@@ -124,7 +156,7 @@ app.use('/api', (req, res, next) => (authed(req) ? next() : res.status(401).json
 const wrap = fn => async (req, res) => {
   let out;
   try { out = (await fn(req, res)) ?? { ok: true }; }
-  catch (e) { return res.status(400).json({ error: e.message }); }
+  catch (e) { return res.status(e.status || 400).json({ error: security.publicMessage(e) }); }
   sendJson(req, res, out).catch(() => res.destroy());
 };
 
@@ -146,7 +178,9 @@ function closeStale() {
 }
 const { jobs, job } = require('./jobs')(broadcast);
 
+const MAX_EVENT_CLIENTS = 20;
 app.get('/api/events', (req, res) => {
+  if (clients.size >= MAX_EVENT_CLIENTS) return res.status(429).json({ error: 'Zu viele offene Panel-Fenster. Schließ ein paar Tabs.' });
   // X-Accel-Buffering: nginx in front would otherwise hold the events back
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   // games: status of every game, so a reconnect also corrects Minecraft and Assetto Corsa
@@ -157,13 +191,24 @@ app.get('/api/events', (req, res) => {
   req.on('close', () => clients.delete(res));
 });
 
-// Streams the uploaded body straight to disk (no size limit in memory). An aborted upload leaves nothing behind.
-async function receive(req, name) {
+// Streams the uploaded body straight to disk (never into memory), at most `max` bytes and only if the disk has room
+// for it. An aborted or too big upload leaves nothing behind.
+const tooBig = max => Object.assign(new Error(`Die Datei ist größer als ${(max / 1e9).toFixed(1)} GB. Das erlaubt das Panel nicht.`), { status: 413 });
+async function receive(req, name, max = 4e9) {
+  const declared = Number(req.headers['content-length']) || 0;
+  if (declared > max) throw tooBig(max);
+  try {
+    const st = fs.statfsSync(store.paths.tmp);
+    if (declared && declared > st.bavail * st.bsize - 512e6) throw Object.assign(new Error('Nicht genug Speicherplatz auf dem Server für diese Datei. Lösch alte Dateien oder Backups und versuch es noch einmal.'), { status: 413 });
+  } catch (e) { if (e.status) throw e; }
   const dir = fs.mkdtempSync(path.join(store.paths.tmp, 'up-'));
   const file = path.join(dir, safeName(name));
-  try { await pipeline(req, fs.createWriteStream(file)); }
+  let got = 0;
+  const count = new Transform({ transform(c, _e, cb) { got += c.length; cb(got > max ? tooBig(max) : null, c); } });
+  try { await pipeline(req, count, fs.createWriteStream(file, { mode: 0o600 })); }
   catch (e) {
     fs.rmSync(dir, { recursive: true, force: true });
+    if (e.status) throw e;
     throw new Error(e.code === 'ENOSPC' ? 'Kein Speicherplatz mehr frei auf dem Server. Lösch alte Dateien oder Backups und versuch es noch einmal.' : 'Upload abgebrochen');
   }
   return file;
@@ -212,13 +257,18 @@ app.get('/api/history', wrap(req => ({ ...history.range(String(req.query.range |
 require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable });
 
 // ---------- General settings (gear, bottom right) ----------
-app.post('/api/settings/password', wrap(async req => {
+app.post('/api/settings/password', wrap(async (req, res) => {
   const { current = '', next = '' } = req.body || {};
   if (!await verify(String(current), store.get().passwordHash)) throw new Error('Das aktuelle Passwort stimmt nicht');
-  if (String(next).length < 6) throw new Error('Das neue Passwort braucht mindestens 6 Zeichen');
-  store.save({ passwordHash: hash(String(next)) });
-  sessions.keepOnly(cookie(req)); // everyone else logs in again
+  if (String(next).length < 8 || String(next).length > 1000) throw new Error('Das neue Passwort braucht mindestens 8 Zeichen');
+  const salt = crypto.randomBytes(16).toString('hex');
+  store.save({ passwordHash: `${salt}:${(await scrypt(String(next), salt, 32)).toString('hex')}` });
+  // a fresh login token for this browser too: the old one may be known to whoever the change protects against
+  const token = newToken();
+  sessions.add(token);
+  sessions.keepOnly(token); // everyone else logs in again
   sessions.setPassword(store.get().passwordHash);
+  setCookie(req, res, token);
   closeStale();
 }));
 app.post('/api/settings/logout-others', wrap(req => { sessions.keepOnly(cookie(req)); closeStale(); }));
@@ -243,7 +293,9 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => shutdown(0));
 // ---------- Panel update from GitHub (gear) ----------
 const update = require('./update');
 update.routes(app, wrap, update.createUpdater(), shutdown);
+app.use(sec.error);
 
 const port = Number(process.env.PORT) || store.get().panelPort;
 const server = app.listen(port, () => console.log(`Server Management läuft auf http://localhost:${port}`));
+security.limitConnections(server);
 server.requestTimeout = 0; // the game ZIP is several GB; Node's default would cut the upload after 5 minutes
