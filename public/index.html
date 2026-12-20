@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server Management</title>
+<meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17181a" media="(prefers-color-scheme: dark)">
+<script>
+try { document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="login" class="login" hidden>
+  <form id="loginForm" class="login-box">
+    <div class="plate plate-lg">SM</div>
+    <h1 class="login-title">Server Management</h1>
+    <input type="text" name="username" value="admin" autocomplete="username" hidden>
+    <label>Passwort <input type="password" id="loginPw" autocomplete="current-password" required autofocus></label>
+    <button class="btn primary" type="submit" id="btnLogin">Anmelden</button>
+    <p class="err" id="loginErr" role="alert"></p>
+  </form>
+</main>
+
+<div id="app" class="shell" hidden>
+  <a class="skip" href="#main" id="skipLink">Zum Inhalt springen</a>
+  <aside class="side">
+    <div class="plate" title="Port des Servers" id="plateNum">54210</div>
+    <div class="power">
+      <span class="status"><i class="dot" id="statusDot"></i><span id="statusText">Aus</span></span>
+      <button class="btn primary" id="btnPower">Starten</button>
+    </div>
+    <p class="state" id="powerState" role="status"></p>
+    <nav class="nav" id="navMx" aria-label="Bereiche">
+      <a href="#setup">Einrichtung</a>
+      <a href="#live">Live</a>
+      <a href="#server">Server</a>
+      <a href="#mods">Mods finden</a>
+      <a href="#installed">Auf dem Server</a>
+    </nav>
+    <nav class="nav" id="navG" aria-label="Bereiche" hidden></nav>
+    <div class="jobs" id="jobs"></div>
+    <p class="sr" id="jobsAnnounce" role="status"></p>
+    <dl class="sys" id="sys" aria-label="Auslastung des Servers"></dl>
+    <div class="side-foot">
+      <button class="link" id="btnTheme">Dunkles Design</button>
+      <button class="link" id="btnLogout">Abmelden</button>
+    </div>
+  </aside>
+
+  <main class="content" id="main" tabindex="-1">
+    <div class="game-switch" id="gameSwitch" role="group" aria-label="Spiel"></div>
+    <!-- Einrichtung -->
+    <section id="view-setup" class="view">
+      <h1>Einrichtung</h1>
+      <form id="autoForm" class="auto">
+        <p class="lead">Ein Klick erledigt den Rest: MX Bikes von mx-bikes.com laden (etwa 2,4 GB), Wine einrichten, den Mod-Ordner eintragen und den Port im Router öffnen, wenn der Router das erlaubt.</p>
+        <div class="grid2">
+          <label>Servername <input name="name" required maxlength="40" value="MX Bikes Server"></label>
+          <label>Passwort zum Beitreten <input name="password" maxlength="40" placeholder="leer = jeder kann beitreten" autocomplete="off"></label>
+        </div>
+        <div><button class="btn primary" id="btnAuto">Alles einrichten</button></div>
+      </form>
+      <ol class="auto-steps" id="autoSteps" hidden></ol>
+      <div class="auto-done" id="autoDone" role="status" hidden></div>
+      <div class="reach block" data-reach="mxbikes"></div>
+
+      <details class="more block" id="manual">
+      <summary>Von Hand einrichten oder etwas ändern</summary>
+      <div class="steps" id="steps">
+        <details class="step" data-step="system">
+          <summary>Programme auf dem Server</summary>
+          <ul class="checks" id="sysChecks"></ul>
+          <p class="hint" id="sysHint" hidden>Fehlt etwas, auf dem Server im Panel-Ordner ausführen: <code>sudo bash install.sh</code></p>
+        </details>
+
+        <details class="step" data-step="game">
+          <summary>Spieldateien hochladen</summary>
+          <p>Nur nötig, wenn der automatische Download nicht klappt. Der Server braucht die Vollversion von <a href="https://mx-bikes.com/" target="_blank" rel="noopener">mx-bikes.com</a>, nicht die Steam-Version. Für den Server selbst brauchst du keine Lizenz.</p>
+          <ol class="sub">
+            <li>Auf einem Windows-PC herunterladen und installieren.</li>
+            <li>Den Installationsordner (mit <code>mxbikes.exe</code>) als ZIP packen: alles markieren, „Senden an“, „ZIP-komprimierter Ordner“.</li>
+            <li>Die ZIP-Datei hier hochladen.</li>
+          </ol>
+          <div class="row">
+            <input type="file" id="gameFile" accept=".zip,.rar,.7z" aria-label="ZIP-Datei mit den Spieldateien">
+            <button class="btn" id="btnGameUpload">Hochladen</button>
+          </div>
+          <progress id="gameProgress" max="1" value="0" hidden></progress>
+          <p class="state" id="gameState" role="status"></p>
+        </details>
+
+        <details class="step" data-step="wine">
+          <summary>Wine vorbereiten</summary>
+          <p>Legt die Wine-Umgebung an. Beim ersten Mal dauert das ein bis zwei Minuten.</p>
+          <button class="btn" id="btnWine">Wine einrichten</button>
+          <p class="state" id="wineState" role="status"></p>
+        </details>
+
+        <details class="step" data-step="basics">
+          <summary>Grundeinstellungen</summary>
+          <form id="basicsForm" class="grid2">
+            <label>Servername <input name="connection.name" required maxlength="40"></label>
+            <label>Max. Spieler <input name="connection.maxclient" type="number" min="2" max="50"></label>
+            <label>Passwort zum Beitreten <input name="connection.password" placeholder="leer = offen" autocomplete="off"></label>
+            <label>Admin-Passwort <input name="connection.admin_password" type="password" autocomplete="new-password"></label>
+            <label>Port <input name="gamePort" type="number" min="1024" max="65535"></label>
+            <div class="form-end"><button class="btn primary" type="submit" disabled>Speichern</button></div>
+          </form>
+          <p class="state" id="basicsState" role="status"></p>
+        </details>
+
+        <details class="step" data-step="ports">
+          <summary>Port freigeben</summary>
+          <p>Port <b id="portLabel">54210</b> muss von außen erreichbar sein. Gib ihn für UDP und TCP frei. Welches Protokoll das Spiel nutzt, ist nicht dokumentiert.</p>
+          <ul class="sub">
+            <li>Firewall auf dem Server: <code id="ufwCmd">sudo ufw allow 54210</code></li>
+            <li>Router: Weiterleitung auf die Server-IP <span id="ips"></span></li>
+            <li>Panel von unterwegs öffnen: zusätzlich Port 8095 (TCP). Zum Spielen nicht nötig.</li>
+          </ul>
+          <div class="chips" id="routerChips" role="group" aria-label="Router auswählen"></div>
+          <div id="routerGuide" class="router-guide"></div>
+          <details class="more">
+            <summary>Es klappt trotz Weiterleitung nicht</summary>
+            <ul class="sub">
+              <li>Von außen testen, z. B. mit dem Handy im Mobilfunknetz. Aus dem eigenen Heimnetz klappt der Test oft nicht.</li>
+              <li>Zeigt der Router eine andere Internet-IP als wieistmeineip.de, oder beginnt sie mit 10., 100.64–100.127, 172.16–172.31 oder 192.168, hat der Anschluss keine eigene IPv4-Adresse (CGNAT, DS-Lite). Dann hilft nur eine öffentliche IPv4 vom Anbieter („Dual Stack“).</li>
+              <li>Läuft auf dem Server ein VPN, kommen Verbindungen nicht an.</li>
+            </ul>
+          </details>
+        </details>
+
+      </div>
+      </details>
+    </section>
+
+    <!-- Live -->
+    <section id="view-live" class="view" hidden>
+      <h1>Live</h1>
+      <p class="lead" id="liveHead">Der Server läuft nicht.</p>
+      <div class="table-wrap">
+      <table class="live" id="liveTable">
+        <thead><tr><th scope="col">Pos.</th><th scope="col">Nr.</th><th scope="col">Fahrer</th><th scope="col">Bike</th><th scope="col" class="num">Runden</th><th scope="col" class="num">Letzte</th><th scope="col" class="num">Beste</th><th scope="col"><span class="sr">Aktionen</span></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      </div>
+      <p class="muted" id="liveEmpty">Gerade fährt niemand.</p>
+
+      <div class="block">
+        <div class="row">
+          <select id="adminSession" aria-label="Session">
+            <option value="practice">Training</option><option value="pre-qualify">Vorqualifikation</option>
+            <option value="qualifypractice">Qualifikationstraining</option><option value="qualify">Qualifikation</option>
+            <option value="warmup">Warm-up</option><option value="race1">Rennen 1</option><option value="race2">Rennen 2</option>
+          </select>
+          <button class="btn" data-admin="session">Session starten</button>
+          <button class="link" data-admin="trackreset">Strecke zurücksetzen</button>
+          <button class="link" data-admin="restart">Event neu starten</button>
+        </div>
+        <form class="row" id="msgForm">
+          <input id="msgInput" maxlength="120" placeholder="Nachricht an alle Fahrer …" aria-label="Nachricht an alle Fahrer" autocomplete="off">
+          <button class="btn">Senden</button>
+        </form>
+        <p class="state" id="adminState" role="status"></p>
+      </div>
+
+      <h2 class="block">Ergebnisse</h2>
+      <div class="results">
+        <ul class="result-list" id="resultList"></ul>
+        <iframe id="resultFrame" title="Ergebnis" sandbox hidden></iframe>
+      </div>
+    </section>
+
+    <!-- Server -->
+    <section id="view-server" class="view" hidden>
+      <h1>Server</h1>
+      <div class="split">
+        <div>
+          <pre class="console" id="console" tabindex="0" aria-label="Server-Ausgabe"></pre>
+          <form id="cmdForm" class="row">
+            <input id="cmdInput" placeholder="Befehl, z. B. !restart …" aria-label="Befehl an den Server" autocomplete="off">
+            <button class="btn">Senden</button>
+          </form>
+        </div>
+        <form id="cfgForm" class="cfg">
+          <h2>Rennen</h2>
+          <label>Name des Events <input name="event.name"></label>
+          <div class="grid2">
+            <label>Training (Min.) <input name="race.practice_length" type="number" min="0"></label>
+            <label>Neustart nach (Sek.) <input name="race.restart_delay" type="number" min="0"></label>
+          </div>
+          <label>Renndauer
+            <select name="race.race_length_format">
+              <option value="0">Prozent + 2 Runden</option>
+              <option value="1">Zeit + Extrarunden</option>
+              <option value="2">Runden</option>
+            </select>
+          </label>
+          <div class="grid2" id="raceLen">
+            <label data-fmt="0">Länge in % <input name="race.race_length" type="number" min="1"></label>
+            <label data-fmt="1">Minuten <input name="race.race_minutes" type="number" min="1"></label>
+            <label data-fmt="2">Runden <input name="race.race_laps" type="number" min="1"></label>
+          </div>
+          <h2>Wetter</h2>
+          <div class="grid2">
+            <label>Wetter
+              <select name="weather.conditions"><option value="0">Sonnig</option><option value="1">Bewölkt</option><option value="2">Regen</option></select>
+            </label>
+            <label>Strecke
+              <select name="weather.track_conditions"><option value="0">Trocken</option><option value="1">Nass</option></select>
+            </label>
+            <label>Temperatur (°C) <input name="weather.temperature" type="number"></label>
+            <label>Max. Ping (0 = egal) <input name="connection.max_ping" type="number" min="0"></label>
+          </div>
+          <h2>Regeln</h2>
+          <label class="check"><input type="checkbox" name="hardcore.force_cockpit"> Nur Cockpit-Kamera</label>
+          <label class="check"><input type="checkbox" name="hardcore.no_aids"> Keine Fahrhilfen</label>
+          <label class="check"><input type="checkbox" name="collisions.disable"> Kollisionen aus</label>
+          <label class="check"><input type="checkbox" name="event.tracks_shuffle"> Strecken-Rotation zufällig mischen</label>
+          <label>Begrüßung <input name="connection.MOTD"></label>
+          <div><button class="btn primary" type="submit" disabled>Speichern</button> <span class="muted">Gilt nach dem nächsten Neustart.</span></div>
+          <p class="state" id="cfgState" role="status"></p>
+          <details class="more">
+            <summary>Konfigurationsdatei bearbeiten</summary>
+            <textarea id="rawCfg" spellcheck="false" rows="18" aria-label="Konfigurationsdatei"></textarea>
+            <button class="btn" type="button" id="btnRawSave" disabled>Datei speichern</button>
+          </details>
+        </form>
+      </div>
+
+      <div class="autostart block" data-autostart="mxbikes"></div>
+      <details class="more block">
+        <summary>Profile</summary>
+        <p class="muted">Speichert alle Einstellungen samt Strecken-Rotation unter einem Namen.</p>
+        <ul class="mods" id="profileList"></ul>
+        <form class="row" id="profileForm">
+          <input id="profileName" maxlength="40" placeholder="z. B. Supercross-Abend …" aria-label="Name des Profils" required>
+          <button class="btn">Speichern</button>
+        </form>
+        <p class="state" id="profileState" role="status"></p>
+      </details>
+      <details class="more">
+        <summary>Zeitplan</summary>
+        <p class="muted">Startet und stoppt den Server automatisch. Uhrzeit des Servers: <b id="serverTime">–</b></p>
+        <div id="schedRows" class="sched"></div>
+        <div class="row">
+          <button class="btn" type="button" id="btnSchedAdd">Zeile hinzufügen</button>
+          <button class="btn primary" type="button" id="btnSchedSave">Speichern</button>
+        </div>
+        <p class="state" id="schedState" role="status"></p>
+      </details>
+    </section>
+
+    <!-- Minecraft / Assetto Corsa -->
+    <section id="view-g" class="view" hidden>
+      <h1 id="gTitle"></h1>
+      <div data-sec="overview">
+        <div class="row" id="gInstallRow"></div>
+        <ol class="auto-steps" id="gSteps" hidden></ol>
+        <p class="state" id="gState" role="status"></p>
+        <ol class="auto-steps" id="gGuide" hidden></ol>
+        <p class="lead" id="gHint"></p>
+        <div class="reach" data-reach="game"></div>
+        <div class="autostart" data-autostart="game"></div>
+        <h2 class="block">Spieler</h2>
+        <ul class="mods" id="gPlayers"></ul>
+        <div id="gAdmin" hidden>
+          <h2 class="block">Whitelist</h2>
+          <label class="check"><input type="checkbox" id="gWlOn"> Nur Spieler auf der Whitelist dürfen rein</label>
+          <form class="row" id="gWlForm">
+            <input id="gWlName" placeholder="Minecraft-Name …" aria-label="Minecraft-Name" maxlength="16" autocomplete="off" spellcheck="false">
+            <button class="btn" data-act="whitelist-add">Zur Whitelist</button>
+            <button class="btn" type="button" data-act="op">OP geben</button>
+          </form>
+          <ul class="mods" id="gWl"></ul>
+          <p class="state" id="gAdminState" role="status"></p>
+        </div>
+        <h2 class="block">Konsole</h2>
+        <pre class="console" id="gConsole" tabindex="0" aria-label="Server-Ausgabe"></pre>
+        <form id="gCmdForm" class="row">
+          <input id="gCmdInput" placeholder="Befehl …" aria-label="Befehl an den Server" autocomplete="off">
+          <button class="btn">Senden</button>
+        </form>
+      </div>
+      <form data-sec="settings" id="gSettings" class="cfg narrow" hidden></form>
+      <div data-sec="backups" hidden>
+        <p class="muted">Die Welt wird jeden Tag ab 4 Uhr automatisch gesichert. Die letzten 10 Sicherungen bleiben erhalten.</p>
+        <div class="row"><button class="btn primary" type="button" id="btnBackup">Jetzt sichern</button></div>
+        <p class="state" id="gBackupState" role="status"></p>
+        <ul class="mods" id="gBackups"></ul>
+      </div>
+      <div data-sec="content" hidden>
+        <div id="acPc" hidden>
+          <h2>Deine Autos und Strecken vom PC</h2>
+          <p class="muted">Das kleine PC-Programm findet dein Assetto Corsa (Steam) und packt von allen Autos und Strecken, auch den originalen und deinen Mods, nur das, was der Server braucht, in eine ZIP auf deinem Desktop. Meist sind das nur ein paar MB. Die ZIP dann hier unten hochladen.</p>
+          <p><a class="btn primary" href="/ac-server-inhalt.cmd" download>PC-Programm herunterladen</a></p>
+          <p class="muted">Doppelklick auf die Datei. Warnt Windows („Der Computer wurde durch Windows geschützt“): „Weitere Informationen“ → „Trotzdem ausführen“. Neue Mods später einfach wieder so hochladen oder einzeln von assettoworld.com.</p>
+        </div>
+        <form id="gLineup" class="cfg narrow" hidden>
+          <h2>Rennen</h2>
+          <div class="grid2">
+            <label>Strecke <select name="track" id="luTrack"></select></label>
+            <label>Variante <select name="layout" id="luLayout"></select></label>
+          </div>
+          <p class="muted">Plätze pro Auto (0 = nicht dabei). Die Summe ist die Zahl der Fahrer, die gleichzeitig fahren können.</p>
+          <input type="search" id="luFilter" placeholder="Auto suchen …" aria-label="Auto suchen" autocomplete="off" hidden>
+          <ul class="mods" id="luCars"></ul>
+          <div><button class="btn primary">Rennen speichern</button> <span class="muted" id="luTotal"></span></div>
+          <p class="state" id="luState" role="status"></p>
+        </form>
+        <h2 class="block" id="gUploadTitle" hidden>Mods hinzufügen</h2>
+        <div id="gUpload" hidden>
+          <p class="muted" id="gUploadHint"></p>
+          <div class="row">
+            <input type="file" id="gFile" accept=".zip,.7z,.rar,.tar,.gz,.tgz,.jar" aria-label="Mod-Datei">
+            <button class="btn" type="button" id="btnGUpload">Hochladen</button>
+          </div>
+          <progress id="gProgress" max="1" value="0" hidden></progress>
+          <p class="state" id="gUploadState" role="status"></p>
+        </div>
+        <div id="gSearch" hidden>
+          <input type="search" id="gQ" placeholder="Mods suchen …" aria-label="Mods suchen" autocomplete="off">
+          <p class="state" id="gSearchState" role="status"></p>
+          <div class="grid" id="gGrid"></div>
+        </div>
+        <h2 class="block">Installiert</h2>
+        <ul class="mods" id="gContent"></ul>
+        <p class="state" id="gContentState" role="status"></p>
+      </div>
+    </section>
+
+    <!-- Mods finden -->
+    <section id="view-mods" class="view" hidden>
+      <div class="browse-head">
+        <h1>Mods finden</h1>
+        <input type="search" id="search" placeholder="Suchen …" aria-label="Suchen" autocomplete="off">
+      </div>
+      <div class="chips" id="kindChips" role="group" aria-label="Art">
+        <button class="chip" data-kind="track" aria-pressed="true">Strecken</button>
+        <button class="chip" data-kind="bike" aria-pressed="false">Bikes</button>
+      </div>
+      <div class="chips" id="typeChips" role="group" aria-label="Streckentyp"></div>
+      <p class="state" id="browseState" role="status"></p>
+      <div class="grid" id="grid"></div>
+      <button class="btn more-btn" id="btnMore" hidden>Mehr anzeigen</button>
+    </section>
+
+    <!-- Auf dem Server -->
+    <section id="view-installed" class="view" hidden>
+      <h1>Auf dem Server</h1>
+      <div class="split">
+        <div>
+          <h2>Strecken</h2>
+          <p class="muted">Bis zu 10 anhaken. Der Server fährt sie der Reihe nach.</p>
+          <ul class="mods" id="trackList"></ul>
+          <button class="btn primary" id="btnRotation">Rotation speichern</button>
+          <p class="state" id="rotState" role="status"></p>
+        </div>
+        <div>
+          <h2>Bikes</h2>
+          <p class="muted">Nichts angehakt: alle Bikes erlaubt. Sonst nur die angehakten.</p>
+          <ul class="mods" id="bikeList"></ul>
+          <label>Klasse <input id="category" placeholder="leer = Open, z. B. MX1/MX2"></label>
+          <button class="btn primary" id="btnBikes">Bikes speichern</button>
+          <p class="state" id="bikeState" role="status"></p>
+        </div>
+      </div>
+      <details class="more block">
+        <summary>Eigene Datei hochladen</summary>
+        <p class="muted">Für Shop-Strecken oder Links, die das Panel nicht selbst laden kann (.pkz, .zip, .rar, .7z).</p>
+        <div class="row">
+          <select id="upKind" aria-label="Art"><option value="track">Strecke</option><option value="bike">Bike</option></select>
+          <select id="upCat" aria-label="Kategorie">
+            <option value="motocross">Motocross</option><option value="supercross">Supercross</option>
+            <option value="enduro">Enduro</option><option value="supermoto">Supermoto</option>
+          </select>
+          <input type="file" id="modFile" accept=".pkz,.zip,.rar,.7z" aria-label="Mod-Datei">
+          <button class="btn" id="btnModUpload">Hochladen</button>
+        </div>
+        <progress id="modProgress" max="1" value="0" hidden></progress>
+        <p class="state" id="modState" role="status"></p>
+      </details>
+      <p class="hint">Jeder Spieler braucht dieselben Mods (Spieler-Version) in <code>Dokumente\PiBoSo\MX Bikes\mods</code>. „Für Spieler“ führt zur passenden Seite.</p>
+    </section>
+    <section id="view-settings" class="view" hidden>
+      <h1>Einstellungen</h1>
+      <h2>Leistung pro Spiel</h2>
+      <p class="muted" id="resHint"></p>
+      <form id="resForm" class="res"></form>
+      <p class="state" id="resState" role="status"></p>
+
+      <h2 class="block">Panel-Passwort ändern</h2>
+      <form id="pwForm" class="cfg narrow">
+        <input type="text" name="username" value="admin" autocomplete="username" hidden>
+        <label>Aktuelles Passwort <input type="password" name="current" autocomplete="current-password" required></label>
+        <label>Neues Passwort <input type="password" name="next" autocomplete="new-password" minlength="6" required></label>
+        <div><button class="btn primary">Passwort ändern</button></div>
+        <p class="state" id="pwState" role="status"></p>
+      </form>
+
+      <h2 class="block">Anmeldungen</h2>
+      <p class="muted">Meldet alle anderen Browser und Geräte ab, z. B. wenn jemand das Passwort nicht mehr haben soll.</p>
+      <div class="row"><button class="btn" type="button" id="btnLogoutOthers">Alle anderen abmelden</button></div>
+      <p class="state" id="sessState" role="status"></p>
+    </section>
+  </main>
+  <a href="#settings" class="gear" id="gear" aria-label="Einstellungen" title="Einstellungen">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+  </a>
+</div>
+
+<dialog id="detail" class="detail" aria-labelledby="dTitle">
+  <form method="dialog" class="detail-close"><button class="btn">Schließen</button></form>
+  <img id="dImg" alt="">
+  <div class="detail-body">
+    <h2 id="dTitle"></h2>
+    <p class="muted" id="dTypes"></p>
+    <a id="dLink" target="_blank" rel="noopener">Seite auf mxb-mods.com</a>
+    <div id="dLinks"></div>
+    <p class="state" id="dState" role="status"></p>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

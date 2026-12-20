@@ -1,0 +1,560 @@
+// Minecraft Java with Fabric: server via Fabric's launcher jar, mods from Modrinth.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const store = require('../store');
+const { createProc } = require('../proc');
+const resources = require('../resources');
+const files = require('../files');
+const { execFile } = require('child_process');
+
+const UA = 'mxb-panel/2.0 (multi-game server panel)';
+const FABRIC_API = 'P7dR8mSH';
+const PORT = 25565;
+// Overridable for tests.
+const api = {
+  fabric: 'https://meta.fabricmc.net/v2',
+  mojang: 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
+  modrinth: 'https://api.modrinth.com/v2',
+};
+
+const dir = () => path.join(store.paths.data, 'games', 'minecraft');
+const serverDir = () => path.join(dir(), 'server');
+const modsDir = () => path.join(serverDir(), 'mods');
+const JAR = 'fabric-server-launch.jar';
+const proc = createProc('Minecraft', { pidFile: path.join(dir(), 'server.pid'), looksLike: /java/, cwd: serverDir() });
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+function writeJson(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2));
+  fs.renameSync(file + '.tmp', file);
+}
+const stateFile = () => path.join(dir(), 'state.json');
+const modsFile = () => path.join(dir(), 'mods.json');
+const state = () => readJson(stateFile(), {});
+const saveState = patch => writeJson(stateFile(), { ...state(), ...patch });
+
+const defaultMemory = () => Math.max(1024, Math.min(4096, Math.floor(os.totalmem() / 1048576 * 0.4)));
+
+async function getJson(url) {
+  let res;
+  try { res = await fetch(url, { headers: { 'User-Agent': UA } }); }
+  catch (e) { throw new Error(`Keine Verbindung zu ${new URL(url).host}: ${e.message}`); }
+  if (!res.ok) throw new Error(`${new URL(url).host} antwortet mit Fehler ${res.status}`);
+  return res.json();
+}
+
+async function getBuffer(url, onProgress = () => {}) {
+  const res = await fetch(url, { headers: { 'User-Agent': UA } });
+  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}): ${url}`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  const chunks = [];
+  let done = 0;
+  for await (const c of res.body) {
+    chunks.push(c);
+    done += c.length;
+    onProgress(total ? done / total : 0, done);
+  }
+  return Buffer.concat(chunks.map(c => Buffer.from(c)));
+}
+
+const firstStable = list => (list.find(v => v.stable) || {}).version;
+
+// --- Java ---------------------------------------------------------------
+
+// Debian/Ubuntu layout: /usr/lib/jvm/java-25-openjdk-amd64 (or -arm64, temurin-25-jre, java-1.21.0-openjdk-amd64, ...).
+// Exact major first, else the smallest newer one: Java runs older bytecode, e.g. MC 1.20.1 (Java 17) on Java 21.
+function javaBin(major, root = '/usr/lib/jvm') {
+  if (process.platform === 'win32' || !major) return 'java';
+  let dirs = [];
+  try { dirs = fs.readdirSync(root); } catch {}
+  const found = dirs.map(d => ({ d, v: Number((d.match(/-(?:1\.)?(\d+)(?=[.-]|$)/) || [])[1]) }))
+    .filter(x => x.v >= major && fs.existsSync(path.join(root, x.d, 'bin', 'java')))
+    .sort((a, b) => a.v - b.v || a.d.localeCompare(b.d));
+  return found.length ? path.join(root, found[0].d, 'bin', 'java') : 'java';
+}
+
+async function javaMajorFor(mc) {
+  const manifest = await getJson(api.mojang);
+  const entry = (manifest.versions || []).find(v => v.id === mc);
+  if (!entry) return 0;
+  const info = await getJson(entry.url);
+  return (info.javaVersion && info.javaVersion.majorVersion) || 0;
+}
+
+// --- server.properties --------------------------------------------------
+
+function parseProps(text) {
+  const out = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.match(/^\s*([^#!=\s][^=]*?)\s*=(.*)$/);
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+// Replaces values in place, appends new keys, keeps comments and unknown keys.
+function patchProps(text, values) {
+  const left = { ...values };
+  const lines = String(text || '').split(/\r?\n/).filter((l, i, a) => l || i < a.length - 1);
+  const out = lines.map(line => {
+    const m = line.match(/^\s*([^#!=\s][^=]*?)\s*=/);
+    if (!m || !(m[1] in left)) return line;
+    const v = left[m[1]];
+    delete left[m[1]];
+    return `${m[1]}=${v}`;
+  });
+  for (const [k, v] of Object.entries(left)) out.push(`${k}=${v}`);
+  return out.join('\n') + '\n';
+}
+
+const propsFile = () => path.join(serverDir(), 'server.properties');
+const readProps = () => { try { return fs.readFileSync(propsFile(), 'utf8'); } catch { return ''; } };
+
+const PROP_DEFAULTS = {
+  motd: 'Minecraft Server', 'max-players': '10', 'online-mode': 'true', 'white-list': 'false',
+  difficulty: 'normal', gamemode: 'survival', 'level-seed': '', 'view-distance': '10',
+};
+
+function ensureServerFiles() {
+  fs.mkdirSync(modsDir(), { recursive: true });
+  fs.writeFileSync(path.join(serverDir(), 'eula.txt'), 'eula=true\n');
+  const current = parseProps(readProps());
+  const missing = Object.fromEntries(Object.entries(PROP_DEFAULTS).filter(([k]) => !(k in current)));
+  fs.writeFileSync(propsFile(), patchProps(readProps(), { ...missing, 'server-port': PORT }));
+}
+
+// --- lifecycle ----------------------------------------------------------
+
+function checks() {
+  const s = state();
+  const installed = fs.existsSync(path.join(serverDir(), JAR)) && !!s.mcVersion;
+  const missing = [];
+  if (process.platform !== 'win32' && s.javaMajor && javaBin(s.javaMajor) === 'java')
+    missing.push(`Java ${s.javaMajor} (openjdk-${s.javaMajor}-jre-headless)`);
+  return { installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing };
+}
+
+async function install(onProgress = () => {}, onStep = () => {}) {
+  if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
+  onStep('Suche Minecraft- und Fabric-Versionen …');
+  const wanted = (state().wantedVersion || '').trim();
+  const games = await getJson(`${api.fabric}/versions/game`);
+  const mc = wanted || firstStable(games);
+  if (!games.some(g => g.version === mc)) throw new Error(`Minecraft-Version "${mc}" gibt es bei Fabric nicht`);
+  const loader = firstStable(await getJson(`${api.fabric}/versions/loader`));
+  const installer = firstStable(await getJson(`${api.fabric}/versions/installer`));
+  if (!loader || !installer) throw new Error('Keine stabile Fabric-Version gefunden');
+
+  onStep(`Prüfe benötigte Java-Version für ${mc} …`);
+  const javaMajor = await javaMajorFor(mc).catch(() => 0) || (state().mcVersion === mc && state().javaMajor) || 21;
+
+  onStep(`Lade Fabric-Server ${mc} (Loader ${loader}) …`);
+  const jar = await getBuffer(`${api.fabric}/versions/loader/${encodeURIComponent(mc)}/${loader}/${installer}/server/jar`, onProgress);
+  fs.mkdirSync(serverDir(), { recursive: true });
+  fs.writeFileSync(path.join(serverDir(), JAR + '.tmp'), jar);
+  fs.renameSync(path.join(serverDir(), JAR + '.tmp'), path.join(serverDir(), JAR));
+  const s = state();
+  // Fabric caches vanilla server + libraries per version; stale cache breaks a version change.
+  if (s.mcVersion !== mc || s.loaderVersion !== loader) fs.rmSync(path.join(serverDir(), '.fabric'), { recursive: true, force: true });
+  if (s.mcVersion && s.mcVersion !== mc) {
+    // Mods are built for one game version: drop them, Fabric API comes back below.
+    for (const f of Object.values(readJson(modsFile(), {}))) fs.rmSync(path.join(modsDir(), f.file), { force: true });
+    writeJson(modsFile(), {});
+  }
+  saveState({ mcVersion: mc, loaderVersion: loader, installerVersion: installer, javaMajor });
+  ensureServerFiles();
+
+  onStep('Installiere Fabric API …');
+  await installMod(FABRIC_API);
+  onProgress(1, jar.length);
+  return `${mc} (Fabric ${loader})`;
+}
+
+function start() {
+  const c = checks();
+  if (!c.installed) throw new Error('Minecraft ist noch nicht installiert');
+  if (proc.status().running) throw new Error('Minecraft läuft bereits');
+  if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt, bitte kurz warten');
+  if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
+  ensureServerFiles();
+  const mem = resources.get('minecraft').ramMb || Number(state().memoryMb) || defaultMemory();
+  proc.push(`[Panel] Starte Minecraft ${state().mcVersion} mit ${mem} MB RAM. Beim ersten Start lädt Fabric den Server nach, das dauert etwas.`);
+  proc.start(...resources.wrap('minecraft', javaBin(state().javaMajor), [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS, '-jar', JAR, 'nogui'], proc.push), { cwd: serverDir() });
+}
+
+// G1 with short pauses (core of Aikar's flags; only options that exist in Java 17 to 25, an unknown one
+// would stop the JVM from starting). Explicit, because with 1-2 pinned cores the JVM would pick SerialGC.
+const JVM_FLAGS = ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200', '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem'];
+
+// Saving a big world can take a while; signals only after a minute.
+const stop = () => proc.stop({ stopCommand: 'stop', grace: 60000 });
+
+async function command(text) { proc.write(String(text).replace(/^\//, '')); }
+
+const LIST_RE = /There are (\d+) of a max(?: of)? (\d+) players online:?\s*(.*)/;
+function parseList(line) {
+  const m = String(line).match(LIST_RE);
+  if (!m) return null;
+  return m[3].split(',').map(s => s.trim()).filter(Boolean).map(name => ({ name }));
+}
+
+function players() {
+  if (!proc.status().running) return Promise.resolve([]);
+  return new Promise(resolve => {
+    const done = list => { clearTimeout(timer); proc.events.off('log', onLog); resolve(list); };
+    const onLog = line => { const l = parseList(line); if (l) done(l); };
+    const timer = setTimeout(() => done([]), 2000);
+    proc.events.on('log', onLog);
+    try { proc.write('list', { quiet: true }); } catch { done([]); }
+  });
+}
+
+// --- settings -----------------------------------------------------------
+
+const BOOL = v => (/^(true|1|on|yes)$/i.test(String(v)) ? 'true' : 'false');
+
+function settingsFields() {
+  const p = { ...PROP_DEFAULTS, ...parseProps(readProps()) };
+  const s = state();
+  return [
+    { key: 'motd', label: 'Servername (MOTD)', type: 'text', value: p.motd },
+    { key: 'max-players', label: 'Max. Spieler', type: 'number', value: p['max-players'] },
+    { key: 'gamemode', label: 'Spielmodus', type: 'select', value: p.gamemode,
+      options: [['survival', 'Überleben'], ['creative', 'Kreativ'], ['adventure', 'Abenteuer'], ['spectator', 'Zuschauer']] },
+    { key: 'difficulty', label: 'Schwierigkeit', type: 'select', value: p.difficulty,
+      options: [['peaceful', 'Friedlich'], ['easy', 'Einfach'], ['normal', 'Normal'], ['hard', 'Schwer']] },
+    { key: 'view-distance', label: 'Sichtweite (Chunks)', type: 'number', value: p['view-distance'] },
+    { key: 'level-seed', label: 'Welt-Seed', type: 'text', value: p['level-seed'], hint: 'Wirkt nur bei einer neuen Welt' },
+    { key: 'online-mode', label: 'Nur echte Minecraft-Accounts', type: 'check', value: p['online-mode'] === 'true' },
+    { key: 'white-list', label: 'Whitelist an', type: 'check', value: p['white-list'] === 'true', hint: 'Spieler mit "whitelist add <Name>" in der Konsole freischalten' },
+    { key: 'pvp', label: 'Spieler können sich angreifen (PvP)', type: 'check', value: p.pvp !== 'false' },
+    { key: 'allow-flight', label: 'Fliegen erlauben (für Mods wie Jetpacks)', type: 'check', value: p['allow-flight'] === 'true' },
+    { key: 'hardcore', label: 'Hardcore (ein Leben)', type: 'check', value: p.hardcore === 'true', hint: 'Wirkt nur bei einer neuen Welt' },
+    { key: 'enable-command-block', label: 'Befehlsblöcke erlauben', type: 'check', value: p['enable-command-block'] === 'true' },
+    { key: 'spawn-protection', label: 'Spawn-Schutz (Blöcke)', type: 'number', value: p['spawn-protection'] ?? '16', hint: '0 = aus' },
+    { key: 'simulation-distance', label: 'Simulationsweite (Chunks)', type: 'number', value: p['simulation-distance'] ?? '10' },
+    { key: 'mcVersion', label: 'Minecraft-Version', type: 'text', value: s.wantedVersion || '',
+      hint: `Leer = neueste. Installiert: ${s.mcVersion || '–'}. Nach Änderung "Installieren/Update" ausführen.` },
+  ];
+}
+
+function saveSettings(values = {}) {
+  const num = (key, min, max) => {
+    const n = Number(values[key]);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${key}: bitte eine Zahl von ${min} bis ${max}`);
+    return n;
+  };
+  const props = {};
+  if ('motd' in values) props.motd = String(values.motd).replace(/[\r\n]/g, ' ').slice(0, 150);
+  if ('max-players' in values) props['max-players'] = num('max-players', 1, 1000);
+  if ('view-distance' in values) props['view-distance'] = num('view-distance', 2, 32);
+  if ('gamemode' in values) {
+    if (!['survival', 'creative', 'adventure', 'spectator'].includes(values.gamemode)) throw new Error('Unbekannter Spielmodus');
+    props.gamemode = values.gamemode;
+  }
+  if ('difficulty' in values) {
+    if (!['peaceful', 'easy', 'normal', 'hard'].includes(values.difficulty)) throw new Error('Unbekannte Schwierigkeit');
+    props.difficulty = values.difficulty;
+  }
+  if ('level-seed' in values) props['level-seed'] = String(values['level-seed']).replace(/[\r\n]/g, '');
+  if ('online-mode' in values) props['online-mode'] = BOOL(values['online-mode']);
+  if ('white-list' in values) props['white-list'] = BOOL(values['white-list']);
+  for (const k of ['pvp', 'allow-flight', 'hardcore', 'enable-command-block']) if (k in values) props[k] = BOOL(values[k]);
+  if ('spawn-protection' in values) props['spawn-protection'] = num('spawn-protection', 0, 1000);
+  if ('simulation-distance' in values) props['simulation-distance'] = num('simulation-distance', 2, 32);
+  const patch = {};
+  if ('memoryMb' in values) patch.memoryMb = num('memoryMb', 512, 65536);
+  if ('mcVersion' in values) {
+    const v = String(values.mcVersion).trim();
+    if (v && !/^[\w.\-]+$/.test(v)) throw new Error('Ungültige Minecraft-Version');
+    patch.wantedVersion = v;
+  }
+  fs.mkdirSync(serverDir(), { recursive: true });
+  const current = parseProps(readProps());
+  const missing = Object.fromEntries(Object.entries(PROP_DEFAULTS).filter(([k]) => !(k in current)));
+  // white-list defaults to true in new versions, so it is always written explicitly
+  fs.writeFileSync(propsFile(), patchProps(readProps(), { ...missing, ...props, 'server-port': PORT }));
+  if (Object.keys(patch).length) saveState(patch);
+}
+
+// --- networking ---------------------------------------------------------
+
+const tunnels = () => [{ key: 'game', label: 'Minecraft', portType: 'tcp', tunnelType: 'minecraft-java', localPort: PORT }];
+const applyPublicPorts = () => {}; // playit forwards to 25565, nothing to change
+const usePlayit = () => {};
+const routerPorts = () => [{ proto: 'tcp', port: PORT }];
+const connectHint = address => address
+  ? `In Minecraft (Java, Version ${state().mcVersion || 'passend'}) auf "Mehrspieler" → "Server hinzufügen" und ${address} eintragen.`
+  : `Im selben Netzwerk: Mehrspieler → Direkt verbinden → IP dieses Servers (Port ${PORT}).`;
+
+// --- mods (Modrinth) ----------------------------------------------------
+
+const q = v => encodeURIComponent(JSON.stringify(v));
+
+async function search(query = '', offset = 0) {
+  const mc = state().mcVersion;
+  const facets = [['project_type:mod'], ['categories:fabric']];
+  if (mc) facets.push([`versions:${mc}`]);
+  const url = `${api.modrinth}/search?query=${encodeURIComponent(query)}&facets=${q(facets)}&index=relevance&offset=${Number(offset) || 0}&limit=20`;
+  const r = await getJson(url);
+  return {
+    hits: (r.hits || []).filter(h => h.server_side !== 'unsupported').map(h => ({
+      id: h.project_id, name: h.title, description: h.description, icon: h.icon_url, downloads: h.downloads,
+    })),
+    total: r.total_hits || 0,
+  };
+}
+
+const pickVersion = versions => {
+  const sorted = [...versions].sort((a, b) => String(b.date_published).localeCompare(String(a.date_published)));
+  return sorted.find(v => v.version_type === 'release') || sorted[0];
+};
+
+async function newestVersion(projectId, mc) {
+  const list = await getJson(`${api.modrinth}/project/${encodeURIComponent(projectId)}/version?loaders=${q(['fabric'])}&game_versions=${q([mc])}`);
+  return pickVersion(list);
+}
+
+// Walks required dependencies; one version per project, first (requested) wins.
+async function resolve(projectId, mc) {
+  const picked = new Map();
+  const queue = [{ projectId }];
+  while (queue.length) {
+    const { projectId: pid, versionId } = queue.shift();
+    if (pid && picked.has(pid)) continue;
+    const v = versionId ? await getJson(`${api.modrinth}/version/${encodeURIComponent(versionId)}`) : await newestVersion(pid, mc);
+    if (!v) {
+      if (pid === projectId) throw new Error(`Für Minecraft ${mc} gibt es keine Fabric-Version dieses Mods`);
+      throw new Error(`Benötigter Mod ${pid} hat keine Version für Minecraft ${mc}`);
+    }
+    if (picked.has(v.project_id)) continue;
+    picked.set(v.project_id, v);
+    for (const d of v.dependencies || []) {
+      if (d.dependency_type !== 'required') continue;
+      if (d.project_id && picked.has(d.project_id)) continue;
+      queue.push({ projectId: d.project_id, versionId: d.version_id });
+    }
+  }
+  return [...picked.values()];
+}
+
+const safeFile = n => path.basename(String(n)).replace(/[^\w.\- +()]/g, '_');
+
+async function installMod(projectId, onProgress = () => {}) {
+  const mc = state().mcVersion;
+  if (!mc) throw new Error('Installiere zuerst den Minecraft-Server');
+  const versions = await resolve(projectId, mc);
+  const tracked = readJson(modsFile(), {});
+  fs.mkdirSync(modsDir(), { recursive: true });
+  // Download and verify everything first, so a bad file leaves mods/ untouched.
+  const got = [];
+  for (const [i, v] of versions.entries()) {
+    const file = (v.files || []).find(f => f.primary) || (v.files || [])[0];
+    if (!file) throw new Error(`Mod ${v.name || v.project_id}: keine Datei`);
+    const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
+    const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
+    if (file.hashes && file.hashes.sha1 && file.hashes.sha1 !== sha1) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
+    got.push({ v, file, buf });
+  }
+  const names = [];
+  for (const { v, file, buf } of got) {
+    const name = safeFile(file.filename);
+    const old = tracked[v.project_id];
+    if (old && old.file !== name) fs.rmSync(path.join(modsDir(), old.file), { force: true });
+    fs.writeFileSync(path.join(modsDir(), name + '.tmp'), buf);
+    fs.renameSync(path.join(modsDir(), name + '.tmp'), path.join(modsDir(), name));
+    const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
+    tracked[v.project_id] = { file: name, title, version: v.version_number || '' };
+    names.push(title);
+  }
+  writeJson(modsFile(), tracked);
+  onProgress(1);
+  return names;
+}
+
+async function projectTitle(v) {
+  try { return (await getJson(`${api.modrinth}/project/${encodeURIComponent(v.project_id)}`)).title || v.name; }
+  catch { return v.name || v.project_id; }
+}
+
+function listMods() {
+  const tracked = readJson(modsFile(), {});
+  const byFile = Object.fromEntries(Object.values(tracked).map(t => [t.file, t]));
+  let files = [];
+  try { files = fs.readdirSync(modsDir()).filter(f => f.endsWith('.jar')); } catch {}
+  return files.map(f => ({ id: f, name: byFile[f] ? byFile[f].title : f, detail: byFile[f] ? byFile[f].version : 'hochgeladen' }));
+}
+
+function removeMod(id) {
+  const name = safeFile(id);
+  fs.rmSync(path.join(modsDir(), name), { force: true });
+  const tracked = readJson(modsFile(), {});
+  for (const [k, t] of Object.entries(tracked)) if (t.file === name) delete tracked[k];
+  writeJson(modsFile(), tracked);
+}
+
+async function upload(filePath, origName) {
+  const name = safeFile(origName || filePath);
+  if (!name.toLowerCase().endsWith('.jar')) throw new Error('Bitte eine Fabric-Mod als .jar hochladen');
+  fs.mkdirSync(modsDir(), { recursive: true });
+  fs.copyFileSync(filePath, path.join(modsDir(), name));
+  return [name];
+}
+
+// --- backups ------------------------------------------------------------
+
+const backupDir = () => path.join(dir(), 'backups');
+const KEEP = 10;
+let backupBusy = false;
+let restoring = false; // start() must not run while the world folders are being replaced
+
+function worldFolders() {
+  let level = path.basename(parseProps(readProps())['level-name'] || 'world');
+  if (level === '.' || level === '..') level = 'world'; // restore deletes these folders: never the server dir or above
+  return [level, `${level}_nether`, `${level}_the_end`];
+}
+
+function listBackups() {
+  let names = [];
+  try { names = fs.readdirSync(backupDir()).filter(f => f.endsWith('.tar.gz')); } catch {}
+  return names.map(name => {
+    const st = fs.statSync(path.join(backupDir(), name));
+    return { name, size: st.size, date: st.mtime.toISOString(), t: st.mtimeMs };
+  }).sort((a, b) => b.t - a.t || b.name.localeCompare(a.name)).map(({ t, ...b }) => b);
+}
+
+function backupPath(name) {
+  const n = String(name || '');
+  if (n !== path.basename(n) || !n.endsWith('.tar.gz') || !fs.existsSync(path.join(backupDir(), n)))
+    throw new Error('Backup nicht gefunden');
+  return path.join(backupDir(), n);
+}
+
+const tar = args => new Promise((resolve, reject) =>
+  execFile(files.TAR, args, { maxBuffer: 1 << 24 }, err => err ? reject(new Error(`Backup fehlgeschlagen: ${err.message}`)) : resolve()));
+
+// Waits for "Saved the game" after save-all, at most 15 s.
+function flushWorld() {
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); proc.events.off('log', onLog); resolve(); };
+    const onLog = line => { if (String(line).includes('Saved the game')) done(); };
+    const timer = setTimeout(done, 15000);
+    proc.events.on('log', onLog);
+    try { proc.write('save-off'); proc.write('save-all flush'); } catch { done(); }
+  });
+}
+
+async function createBackupUnlocked(reason, keep) {
+  const folders = worldFolders().filter(f => fs.existsSync(path.join(serverDir(), f)));
+  if (!folders.length) throw new Error('Es gibt noch keine Welt zum Sichern');
+  fs.mkdirSync(backupDir(), { recursive: true });
+  const d = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  const tag = String(reason || '').replace(/[^\w-]/g, '').slice(0, 30);
+  const base = `welt-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${tag ? '-' + tag : ''}`;
+  let name = `${base}.tar.gz`;
+  for (let i = 2; fs.existsSync(path.join(backupDir(), name)); i++) name = `${base}-${i}.tar.gz`;
+  const file = path.join(backupDir(), name);
+  const running = proc.status().running;
+  try {
+    if (running) await flushWorld();
+    await tar(['-czf', file + '.tmp', '-C', serverDir(), ...folders]);
+    fs.renameSync(file + '.tmp', file);
+  } catch (e) {
+    fs.rmSync(file + '.tmp', { force: true });
+    throw e;
+  } finally {
+    if (running) try { proc.write('save-on'); } catch {}
+  }
+  for (const b of listBackups().slice(KEEP)) if (b.name !== keep) fs.rmSync(path.join(backupDir(), b.name), { force: true });
+  saveState({ lastBackupDay: d.toDateString() });
+  return name;
+}
+
+async function locked(fn) {
+  if (backupBusy) throw new Error('Es läuft schon ein Backup');
+  backupBusy = true;
+  try { return await fn(); } finally { backupBusy = false; }
+}
+
+const createBackup = reason => locked(() => createBackupUnlocked(reason));
+
+const restoreBackup = name => locked(async () => {
+  if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
+  const file = backupPath(name);
+  const keep = path.basename(file);
+  restoring = true;
+  try {
+    if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) await createBackupUnlocked('vor-wiederherstellung', keep);
+    for (const f of worldFolders()) fs.rmSync(path.join(serverDir(), f), { recursive: true, force: true });
+    await files.extract(file, serverDir());
+  } finally { restoring = false; }
+});
+
+const removeBackup = name => fs.rmSync(backupPath(name));
+
+function startDailyBackups() {
+  const tick = () => {
+    const now = new Date();
+    if (now.getHours() < 4 || state().lastBackupDay === now.toDateString()) return;
+    if (!worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return;
+    createBackup('auto').catch(e => proc.push(`[Panel] Automatisches Backup fehlgeschlagen: ${e.message}`));
+  };
+  const timer = setInterval(tick, 10 * 60 * 1000);
+  timer.unref();
+  tick();
+  return timer;
+}
+
+// --- player management --------------------------------------------------
+
+const namesFrom = file => {
+  const list = readJson(path.join(serverDir(), file), []);
+  return Array.isArray(list) ? list.map(e => e && e.name).filter(Boolean) : [];
+};
+
+const adminLists = () => ({
+  whitelist: namesFrom('whitelist.json'),
+  ops: namesFrom('ops.json'),
+  banned: namesFrom('banned-players.json'),
+  whitelistOn: parseProps(readProps())['white-list'] === 'true',
+});
+
+const ADMIN_CMDS = {
+  'whitelist-add': 'whitelist add', 'whitelist-remove': 'whitelist remove',
+  op: 'op', deop: 'deop', kick: 'kick', ban: 'ban', pardon: 'pardon',
+};
+
+async function adminAction(act, name) {
+  if (!ADMIN_CMDS[act]) throw new Error('Unbekannte Aktion');
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(String(name))) throw new Error('Ungültiger Spielername (3–16 Zeichen: Buchstaben, Zahlen, _)');
+  if (!proc.status().running) throw new Error('Der Server muss dafür laufen');
+  proc.write(`${ADMIN_CMDS[act]} ${name}`);
+}
+
+async function setWhitelist(on) {
+  const v = BOOL(on);
+  if (proc.status().running) proc.write(`whitelist ${v === 'true' ? 'on' : 'off'}`);
+  fs.mkdirSync(serverDir(), { recursive: true });
+  fs.writeFileSync(propsFile(), patchProps(readProps(), { 'white-list': v }));
+}
+
+module.exports = {
+  id: 'minecraft',
+  name: 'Minecraft',
+  proc,
+  checks, install, start, stop, command, players,
+  settingsFields, saveSettings,
+  tunnels, applyPublicPorts, usePlayit, connectHint, routerPorts,
+  backups: { list: listBackups, create: createBackup, restore: restoreBackup, file: backupPath, remove: removeBackup },
+  startDailyBackups,
+  admin: { lists: adminLists, action: adminAction, setWhitelist },
+  content: { list: listMods, remove: removeMod, search, install: installMod, upload },
+  // for tests
+  api, _internal: { parseProps, patchProps, parseList, resolve, firstStable, javaBin, JVM_FLAGS },
+};

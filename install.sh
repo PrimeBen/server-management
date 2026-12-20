@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Installs everything the MX Bikes panel needs on Ubuntu and sets it up as a systemd service.
+# Usage (in the panel folder): sudo bash install.sh
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then echo "Bitte mit sudo starten: sudo bash install.sh"; exit 1; fi
+
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+RUN_USER="${SUDO_USER:-root}"
+if [ "$RUN_USER" = "root" ]; then
+  echo "Hinweis: Das Panel und Wine laufen dann als root. Besser als normaler Benutzer mit sudo starten."
+fi
+PANEL_PORT="${PANEL_PORT:-8095}"
+GAME_PORT="${GAME_PORT:-54210}"
+
+# Another program (e.g. AMP on 8080) may already use the port; the panel would then fail to start.
+if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! systemctl is-active --quiet mxb-panel; then
+  echo "Port $PANEL_PORT ist schon belegt. Anderen Port wählen, z. B.: sudo PANEL_PORT=8096 bash install.sh"
+  exit 1
+fi
+
+echo "== Pakete installieren (Wine, Xvfb, Entpacker) =="
+dpkg --add-architecture i386
+apt-get update
+# "wine" brings /usr/bin/wine and wineserver; wine64 alone only has /usr/lib/wine/wine64. util-linux has taskset.
+DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates xvfb xauth libarchive-tools util-linux wine wine64
+# 32-bit Wine is only needed for a 32-bit mxbikes.exe; some Ubuntu versions name it differently.
+DEBIAN_FRONTEND=noninteractive apt-get install -y wine32:i386 || DEBIAN_FRONTEND=noninteractive apt-get install -y wine32 || echo "Hinweis: wine32 nicht installiert (nur für 32-Bit-Programme nötig)."
+
+echo "== Java für Minecraft =="
+# Minecraft 26.x needs Java 25, older versions Java 21. Not every Ubuntu has both packages.
+DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-25-jre-headless || echo "Hinweis: Java 25 nicht verfügbar (Ubuntu zu alt?). Minecraft 26.x braucht es."
+DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-21-jre-headless || true
+
+echo "== Node.js prüfen =="
+NODE_MAJOR=$(node -v 2>/dev/null | sed 's/v\([0-9]*\).*/\1/' || echo 0)
+if [ "${NODE_MAJOR:-0}" -lt 20 ] || ! command -v npm >/dev/null; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  apt-get install -y nodejs
+fi
+
+echo "== Panel-Abhängigkeiten installieren =="
+chown -R "$RUN_USER": "$APP_DIR"
+sudo -u "$RUN_USER" bash -c 'cd "$1" && npm install --omit=dev --no-fund --no-audit' _ "$APP_DIR"
+
+if ! grep -q '"passwordHash": "[^"]' "$APP_DIR/data/panel.json" 2>/dev/null; then
+  echo "== Passwort für das Panel festlegen =="
+  while true; do
+    read -rsp "Passwort (mind. 6 Zeichen): " PW; echo
+    read -rsp "Nochmal: " PW2; echo
+    [ "$PW" = "$PW2" ] && [ ${#PW} -ge 6 ] && break
+    echo "Passwörter stimmen nicht überein oder sind zu kurz."
+  done
+  sudo -u "$RUN_USER" env PANEL_PASSWORD="$PW" bash -c 'cd "$1" && node server/index.js --set-password' _ "$APP_DIR"
+fi
+
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+  echo "== Firewall-Ports öffnen =="
+  ufw allow "$PANEL_PORT"/tcp
+  ufw allow "$GAME_PORT"/udp
+  ufw allow "$GAME_PORT"/tcp  # protocol isn't documented; UDP is the usual one, TCP opened to be safe
+  ufw allow 25565/tcp            # Minecraft
+  ufw allow 9600                 # Assetto Corsa (UDP + TCP)
+  ufw allow 8081/tcp             # Assetto Corsa HTTP
+fi
+
+echo "== Dienst einrichten =="
+cat > /etc/systemd/system/mxb-panel.service <<EOF
+[Unit]
+Description=Server Management (MX Bikes, Minecraft, Assetto Corsa)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$RUN_USER
+WorkingDirectory=$APP_DIR
+Environment=PORT=$PANEL_PORT
+ExecStart=$(command -v node) server/index.js
+Restart=on-failure
+# Game servers run in the panel's cgroup: stopping the panel stops them too (SIGTERM to all, so Minecraft
+# saves the world), and none are left behind holding their ports. 90 s gives big worlds time to save.
+KillMode=control-group
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable mxb-panel
+systemctl restart mxb-panel
+
+IP=$(hostname -I | awk '{print $1}')
+echo
+echo "Fertig. Panel öffnen: http://$IP:$PANEL_PORT und unter Einrichtung auf \"Alles einrichten\" drücken."
+echo "Status ansehen: systemctl status mxb-panel   Logs: journalctl -u mxb-panel -f"

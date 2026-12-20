@@ -1,0 +1,641 @@
+// Assetto Corsa via AssettoServer (compujuckel). Content (cfg + cars + track) comes as a Content Manager "Pack".
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const dns = require('dns');
+const crypto = require('crypto');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
+const store = require('../store');
+const ini = require('../ini');
+const { extract, move } = require('../files');
+const { createProc } = require('../proc');
+const resources = require('../resources');
+
+const UA = 'mxb-panel/2.0';
+const urls = {
+  release: 'https://api.github.com/repos/compujuckel/AssettoServer/releases/latest',
+  asset: 'assetto-server-linux-x64.tar.gz',
+};
+
+const base = () => path.join(store.paths.data, 'games', 'assetto');
+const dir = () => path.join(base(), 'server');
+const cfgPath = f => path.join(dir(), 'cfg', f);
+const BIN = 'AssettoServer';
+const proc = createProc('Assetto Corsa', { pidFile: path.join(base(), 'server.pid'), looksLike: /AssettoServer/, cwd: dir() });
+
+// Small panel state: installed version, last public ports, playit flag, lobby value before playit, rcon port.
+function state() {
+  try { return JSON.parse(fs.readFileSync(path.join(base(), 'assetto.json'), 'utf8')); } catch { return {}; }
+}
+function saveState(patch) {
+  fs.mkdirSync(base(), { recursive: true });
+  const file = path.join(base(), 'assetto.json');
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ ...state(), ...patch }, null, 2));
+  fs.renameSync(file + '.tmp', file);
+}
+
+// server_cfg.ini is written by CM as ANSI: read/write latin1 and only touch the keys we change.
+const readCfg = () => { try { return fs.readFileSync(cfgPath('server_cfg.ini'), 'latin1'); } catch { return null; } };
+const NO_CFG = 'Erst unter „Autos & Strecken“ eine Strecke und Autos auswählen (oder ein Content-Manager-Paket hochladen).';
+function patchCfg(changes) { // changes: [[section, key, value]]
+  const text = readCfg();
+  if (text == null) throw new Error(NO_CFG);
+  let out = text;
+  for (const [s, k, v] of changes) out = ini.patch(out, s, k, v);
+  if (out !== text) fs.writeFileSync(cfgPath('server_cfg.ini'), Buffer.from(out, 'latin1'));
+}
+const cfgGet = (parsed, s, k) => ini.get(parsed, s, k);
+const parsedCfg = () => { const t = readCfg(); return t == null ? null : ini.parse(t); };
+const hasSection = (parsed, s) => parsed.some(x => x.name.toLowerCase() === s.toLowerCase());
+
+function ports() {
+  const c = parsedCfg() || [];
+  const n = (k, d) => Number(cfgGet(c, 'SERVER', k)) || d;
+  return { udp: n('UDP_PORT', 9600), tcp: n('TCP_PORT', 9600), http: n('HTTP_PORT', 8081) };
+}
+
+// RCON listens on all interfaces; keep it off the game ports.
+function rconPort() {
+  const p = ports();
+  let port = state().rconPort || 9690;
+  while ([p.udp, p.tcp, p.http].includes(port)) port++;
+  return port;
+}
+
+function checks() {
+  const installed = fs.existsSync(path.join(dir(), BIN));
+  return {
+    installed,
+    version: installed ? state().version || '' : '',
+    missing: process.platform === 'linux' ? [] : ['Linux (Assetto Corsa läuft im Panel nur auf dem Linux-Server)'],
+  };
+}
+
+async function install(onProgress = () => {}, onStep = () => {}) {
+  onStep('Suche neueste AssettoServer-Version …');
+  const res = await fetch(urls.release, { headers: { 'User-Agent': UA, Accept: 'application/vnd.github+json' } });
+  if (!res.ok) throw new Error(`GitHub nicht erreichbar (${res.status})`);
+  const rel = await res.json();
+  const asset = (rel.assets || []).find(a => a.name === urls.asset);
+  if (!asset) throw new Error('AssettoServer-Download für Linux nicht gefunden');
+  if (rel.tag_name && rel.tag_name === state().version && fs.existsSync(path.join(dir(), BIN))) {
+    onProgress(1, 0);
+    return rel.tag_name;
+  }
+
+  onStep(`Lade AssettoServer ${rel.tag_name} …`);
+  fs.mkdirSync(dir(), { recursive: true });
+  const dl = await fetch(asset.browser_download_url, { headers: { 'User-Agent': UA } });
+  if (!dl.ok || !dl.body) throw new Error(`Download fehlgeschlagen (${dl.status})`);
+  const total = Number(dl.headers.get('content-length')) || asset.size || 0;
+  let done = 0;
+  const body = Readable.fromWeb(dl.body);
+  body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
+  const archive = path.join(base(), 'assetto-server.tar.gz');
+  const tmp = path.join(base(), 'unpack');
+  try {
+    await pipeline(body, fs.createWriteStream(archive));
+    onStep('Entpacke …');
+    fs.rmSync(tmp, { recursive: true, force: true });
+    await extract(archive, tmp);
+    if (!fs.existsSync(path.join(tmp, BIN))) throw new Error('Im Download fehlt das AssettoServer-Programm');
+    // The release has no cfg/ or content/, so the user's pack survives; plugins/ etc. are replaced.
+    for (const e of fs.readdirSync(tmp)) {
+      if (['cfg', 'content'].includes(e.toLowerCase())) continue;
+      move(path.join(tmp, e), path.join(dir(), e));
+    }
+    if (process.platform !== 'win32') fs.chmodSync(path.join(dir(), BIN), 0o755);
+  } finally {
+    fs.rmSync(archive, { force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  saveState({ version: rel.tag_name || '' });
+  onProgress(1, done);
+  return rel.tag_name || '';
+}
+
+// RconPort lives in cfg/extra_cfg.yml (AssettoServer writes a full default file if it is missing).
+function writeRconPort(port) {
+  const file = cfgPath('extra_cfg.yml');
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch {}
+  const line = `RconPort: ${port}`;
+  const out = /^RconPort:.*$/m.test(text) ? text.replace(/^RconPort:.*$/m, line) : text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n';
+  if (out !== text) fs.writeFileSync(file, out);
+}
+
+function start() {
+  if (process.platform !== 'linux') throw new Error('Assetto Corsa läuft im Panel nur auf dem Linux-Server');
+  if (!checks().installed) throw new Error('AssettoServer ist noch nicht installiert');
+  const c = parsedCfg();
+  if (!c || !fs.existsSync(cfgPath('entry_list.ini'))) throw new Error(NO_CFG);
+  if (proc.status().running) throw new Error('Assetto Corsa läuft bereits');
+  // RCON authenticates with ADMIN_PASSWORD: an empty one would let anyone in.
+  if (!cfgGet(c, 'SERVER', 'ADMIN_PASSWORD')) {
+    const pw = crypto.randomBytes(9).toString('base64url');
+    patchCfg([['SERVER', 'ADMIN_PASSWORD', pw]]);
+    proc.push(`[Panel] Admin-Passwort war leer und wurde gesetzt: ${pw}`);
+  }
+  const rp = rconPort();
+  saveState({ rconPort: rp });
+  writeRconPort(rp);
+  const { ramMb } = resources.get('assetto');
+  proc.start(...resources.wrap('assetto', path.join(dir(), BIN), [], proc.push), {
+    cwd: dir(),
+    env: {
+      ...process.env, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1',
+      ...(ramMb ? { DOTNET_GCHeapHardLimit: '0x' + (ramMb * 1048576).toString(16) } : {}),
+    },
+  });
+}
+
+const stop = () => proc.stop();
+
+// Minimal Source RCON client as AssettoServer speaks it: int32 LE size, int32 id, int32 type, ASCII body, \0\0.
+// Successful commands often send no reply, so a quiet server resolves after `wait` ms.
+function rcon(port, password, cmd, { wait = 2000, host = '127.0.0.1' } = {}) {
+  const packet = (id, type, body) => {
+    const b = Buffer.from(body, 'ascii');
+    const buf = Buffer.alloc(14 + b.length);
+    buf.writeInt32LE(10 + b.length, 0);
+    buf.writeInt32LE(id, 4);
+    buf.writeInt32LE(type, 8);
+    b.copy(buf, 12);
+    return buf;
+  };
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, host);
+    let buf = Buffer.alloc(0), authed = false, timer = null;
+    const finish = (err, val) => { clearTimeout(timer); sock.destroy(); err ? reject(err) : resolve(val); };
+    const arm = (ms, fn) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
+    arm(5000, () => finish(new Error('RCON antwortet nicht')));
+    sock.on('connect', () => sock.write(packet(1, 3, password)));
+    sock.on('error', e => finish(new Error(`RCON nicht erreichbar: ${e.message}`)));
+    sock.on('close', () => finish(authed ? null : new Error('RCON: Verbindung abgelehnt (Admin-Passwort?)'), ''));
+    sock.on('data', d => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 4 && buf.length >= 4 + buf.readInt32LE(0)) {
+        const size = buf.readInt32LE(0);
+        if (size < 10) return finish(new Error('RCON: ungültiges Paket')); // a size below the header would loop forever
+        const id = buf.readInt32LE(4), type = buf.readInt32LE(8);
+        const body = buf.subarray(12, 4 + size).toString('ascii').replace(/\0+$/, '').trim();
+        buf = buf.subarray(4 + size);
+        if (!authed) {
+          if (type !== 2 || id === -1) return finish(new Error('RCON: Admin-Passwort falsch'));
+          authed = true;
+          sock.write(packet(2, 2, cmd));
+          arm(wait, () => finish(null, ''));
+        } else if (type === 0) return finish(null, body);
+      }
+    });
+  });
+}
+
+async function command(text) {
+  if (!proc.status().running) throw new Error('Assetto Corsa läuft nicht');
+  const cmd = String(text || '').trim().replace(/^\//, '');
+  if (!cmd) return '';
+  proc.push(`> /${cmd}`);
+  const reply = await rcon(state().rconPort || rconPort(), cfgGet(parsedCfg() || [], 'SERVER', 'ADMIN_PASSWORD') || '', cmd);
+  if (reply) reply.split(/\r?\n/).filter(Boolean).forEach(l => proc.push(l));
+  return reply;
+}
+
+// AssettoServer HttpController: /JSON{guid}, first char dropped; Cars[] with DriverName, Model, IsConnected.
+async function fetchPlayers(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/JSON|0`, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const cars = data?.Cars || data?.cars || [];
+    return Array.isArray(cars)
+      ? cars.filter(c => c && (c.IsConnected ?? c.isConnected) && (c.DriverName ?? c.driverName))
+        .map(c => ({ name: c.DriverName ?? c.driverName, car: c.Model ?? c.model ?? '' }))
+      : [];
+  } catch { return []; }
+}
+
+async function players() {
+  if (!proc.status().running) return [];
+  return fetchPlayers(ports().http);
+}
+
+function entryCars() {
+  try {
+    const e = ini.parse(fs.readFileSync(cfgPath('entry_list.ini'), 'latin1'));
+    return e.filter(s => /^CAR_\d+$/i.test(s.name)).map(s => ini.get([s], s.name, 'MODEL')).filter(Boolean);
+  } catch { return []; }
+}
+
+const SESSIONS = [['PRACTICE', 'Training'], ['QUALIFY', 'Qualifying'], ['RACE', 'Rennen']];
+
+function settingsFields() {
+  const c = parsedCfg();
+  if (!c) return [];
+  const g = k => cfgGet(c, 'SERVER', k) ?? '';
+  const cars = entryCars();
+  const layout = g('CONFIG_TRACK');
+  const fields = [
+    { key: 'name', label: 'Servername', type: 'text', value: g('NAME') },
+    { key: 'password', label: 'Passwort zum Beitreten', type: 'text', value: g('PASSWORD'), hint: 'Leer = offen für alle' },
+    { key: 'adminPassword', label: 'Admin-Passwort', type: 'text', value: g('ADMIN_PASSWORD'), hint: 'Im Spiel mit /admin <Passwort>. Wird auch fürs Panel (RCON) gebraucht, leer = wird beim Start erzeugt. Nur einfache Zeichen ohne Umlaute' },
+    { key: 'maxClients', label: 'Max. Spieler', type: 'number', value: g('MAX_CLIENTS'),
+      hint: `Die Plätze bestimmt die entry_list.ini (${cars.length} Autos). Strecke: ${g('TRACK')}${layout ? ` (${layout})` : ''}. Autos: ${[...new Set(cars)].join(', ') || '–'}` },
+  ];
+  for (const [sec, label] of SESSIONS.slice(0, 2)) {
+    if (hasSection(c, sec)) fields.push({ key: `${sec.toLowerCase()}Time`, label: `${label} (Minuten)`, type: 'number', value: cfgGet(c, sec, 'TIME') ?? '' });
+  }
+  if (hasSection(c, 'RACE')) {
+    const timed = Number(cfgGet(c, 'RACE', 'LAPS') || 0) === 0 && Number(cfgGet(c, 'RACE', 'TIME') || 0) > 0;
+    fields.push(timed
+      ? { key: 'raceTime', label: 'Rennen (Minuten)', type: 'number', value: cfgGet(c, 'RACE', 'TIME') }
+      : { key: 'raceLaps', label: 'Rennen (Runden)', type: 'number', value: cfgGet(c, 'RACE', 'LAPS') ?? '' });
+  }
+  const opts = (...o) => o.map((label, i) => [String(i), label]);
+  fields.push(
+    { key: 'abs', label: 'ABS', type: 'select', value: g('ABS_ALLOWED'), options: opts('Aus', 'Wie im echten Auto', 'Bei allen Autos') },
+    { key: 'tc', label: 'Traktionskontrolle', type: 'select', value: g('TC_ALLOWED'), options: opts('Aus', 'Wie im echten Auto', 'Bei allen Autos') },
+    { key: 'stability', label: 'Stabilitätskontrolle erlauben', type: 'check', value: g('STABILITY_ALLOWED') === '1' },
+    { key: 'autoclutch', label: 'Automatische Kupplung erlauben', type: 'check', value: g('AUTOCLUTCH_ALLOWED') === '1' },
+    { key: 'damage', label: 'Schaden (%)', type: 'number', value: g('DAMAGE_MULTIPLIER'), hint: '0 = kein Schaden' },
+    { key: 'fuel', label: 'Spritverbrauch (%)', type: 'number', value: g('FUEL_RATE'), hint: '0 = kein Verbrauch' },
+    { key: 'tyres', label: 'Reifenabnutzung (%)', type: 'number', value: g('TYRE_WEAR_RATE') },
+  );
+  if (hasSection(c, 'WEATHER_0')) {
+    fields.push(
+      { key: 'weather', label: 'Wetter', type: 'select', value: weatherNow(c), options: weatherOptions(c) },
+      { key: 'ambient', label: 'Lufttemperatur (°C)', type: 'number', value: cfgGet(c, 'WEATHER_0', 'BASE_TEMPERATURE_AMBIENT') ?? '' },
+    );
+  }
+  return fields;
+}
+
+// Kunos weather presets (folder names under content/weather)
+const WEATHER = [['3_clear', 'Klar'], ['4_mid_clear', 'Leicht bewölkt'], ['5_light_clouds', 'Wolken'], ['6_mid_clouds', 'Bewölkt'], ['7_heavy_clouds', 'Stark bewölkt'], ['1_heavy_fog', 'Nebel']];
+
+const weatherNow = c => cfgGet(c, 'WEATHER_0', 'GRAPHICS') ?? '';
+// A pack's own weather (e.g. from CSP) stays selectable, so saving the form doesn't replace it.
+const weatherOptions = c => (WEATHER.some(([v]) => v === weatherNow(c)) ? WEATHER : [[weatherNow(c), weatherNow(c)], ...WEATHER]);
+
+function saveSettings(values = {}) {
+  const c = parsedCfg();
+  if (!c) throw new Error(NO_CFG);
+  const changes = [];
+  // AssettoServer reads server_cfg.ini as ASCII (ini-parser default), so anything else would arrive as "?".
+  const UML = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };
+  const text = (key, iniKey, label, required) => {
+    if (values[key] === undefined) return;
+    let v = String(values[key]).trim();
+    if (/[\r\n]/.test(v)) throw new Error('Zeilenumbrüche sind nicht erlaubt');
+    if (key === 'name') v = v.replace(/[äöüÄÖÜß]/g, ch => UML[ch]);
+    if (/[^\x20-\x7e]/.test(v)) throw new Error(`${label}: nur einfache Zeichen ohne Umlaute/Akzente erlaubt`);
+    if (required && !v) throw new Error(`${label} darf nicht leer sein`);
+    if (key === 'name' && /x:\w+$/.test(v)) throw new Error('Der Servername darf nicht auf "x:…" enden');
+    changes.push(['SERVER', iniKey, v]);
+  };
+  const num = (key, sec, iniKey, label, min, max) => {
+    if (values[key] === undefined || values[key] === '') return;
+    if (String(values[key]).trim() === (cfgGet(c, sec, iniKey) ?? '')) return; // unchanged: don't re-validate the pack's own value
+    const n = Number(values[key]);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${label}: ${min}–${max} erlaubt`);
+    if (sec !== 'SERVER' && !hasSection(c, sec)) return; // ini.patch would add the session
+    changes.push([sec, iniKey, n]);
+  };
+  text('name', 'NAME', 'Servername', true);
+  text('password', 'PASSWORD', 'Passwort');
+  text('adminPassword', 'ADMIN_PASSWORD', 'Admin-Passwort');
+  const slots = entryCars().length;
+  num('maxClients', 'SERVER', 'MAX_CLIENTS', 'Max. Spieler', 1, slots || 128);
+  num('practiceTime', 'PRACTICE', 'TIME', 'Training (Minuten)', 1, 1440);
+  num('qualifyTime', 'QUALIFY', 'TIME', 'Qualifying (Minuten)', 1, 1440);
+  num('raceLaps', 'RACE', 'LAPS', 'Rennen (Runden)', 1, 999);
+  num('raceTime', 'RACE', 'TIME', 'Rennen (Minuten)', 1, 1440);
+  num('abs', 'SERVER', 'ABS_ALLOWED', 'ABS', 0, 2);
+  num('tc', 'SERVER', 'TC_ALLOWED', 'Traktionskontrolle', 0, 2);
+  for (const [key, iniKey] of [['stability', 'STABILITY_ALLOWED'], ['autoclutch', 'AUTOCLUTCH_ALLOWED']]) {
+    if (values[key] !== undefined) changes.push(['SERVER', iniKey, /^(true|1|on)$/i.test(String(values[key])) ? 1 : 0]);
+  }
+  num('damage', 'SERVER', 'DAMAGE_MULTIPLIER', 'Schaden', 0, 100);
+  num('fuel', 'SERVER', 'FUEL_RATE', 'Spritverbrauch', 0, 500);
+  num('tyres', 'SERVER', 'TYRE_WEAR_RATE', 'Reifenabnutzung', 0, 500);
+  num('ambient', 'WEATHER_0', 'BASE_TEMPERATURE_AMBIENT', 'Lufttemperatur', -10, 45);
+  if (values.weather !== undefined && hasSection(c, 'WEATHER_0')) {
+    if (!weatherOptions(c).some(([v]) => v === values.weather)) throw new Error('Unbekanntes Wetter');
+    changes.push(['WEATHER_0', 'GRAPHICS', values.weather]);
+  }
+  patchCfg(changes);
+}
+
+const tunnels = () => [
+  { key: 'game', label: 'Spiel (UDP+TCP)', portType: 'both', tunnelType: null, localPort: null, premium: true },
+  { key: 'http', label: 'HTTP (Content Manager)', portType: 'tcp', tunnelType: null, localPort: null, premium: true },
+];
+
+const validPort = p => Number.isInteger(Number(p)) && Number(p) > 0 && Number(p) < 65536;
+
+function applyPublicPorts(p = {}) {
+  const changes = [];
+  if (p.game != null) {
+    if (!validPort(p.game)) throw new Error('Ungültiger Port');
+    changes.push(['SERVER', 'UDP_PORT', Number(p.game)], ['SERVER', 'TCP_PORT', Number(p.game)]);
+  }
+  if (p.http != null) {
+    if (!validPort(p.http)) throw new Error('Ungültiger Port');
+    changes.push(['SERVER', 'HTTP_PORT', Number(p.http)]);
+  }
+  saveState({ publicPorts: { ...state().publicPorts, ...p } });
+  if (readCfg() != null) patchCfg(changes);
+}
+
+// Lobby registration would announce the server's own (unreachable) IP, so it is off while playit is used.
+function usePlayit(on) {
+  const st = state();
+  saveState({ playit: !!on });
+  const c = parsedCfg();
+  if (!c) return;
+  if (on) {
+    const cur = cfgGet(c, 'SERVER', 'REGISTER_TO_LOBBY');
+    if (!st.playit && cur != null) saveState({ lobbyBefore: cur });
+    patchCfg([['SERVER', 'REGISTER_TO_LOBBY', 0]]);
+  } else if (st.playit) {
+    patchCfg([['SERVER', 'REGISTER_TO_LOBBY', st.lobbyBefore ?? 1]]);
+  }
+}
+
+function routerPorts() {
+  const p = ports();
+  return [{ proto: 'udp', port: p.udp }, { proto: 'tcp', port: p.tcp }, { proto: 'tcp', port: p.http }];
+}
+
+const splitHost = address => String(address).replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+const shareLink = (ip, http) => `https://acstuff.club/s/q:race/online/join?ip=${ip}&httpPort=${http}`;
+
+// Sync one-liner; the share link needs a numeric IP, so for host names it is left to joinLink().
+function connectHint(address) {
+  if (!address) return 'Noch keine öffentliche Adresse: richte den Tunnel ein oder gib die Ports im Router frei.';
+  const host = splitHost(address);
+  const http = ports().http;
+  const link = net.isIPv4(host) ? ` Oder per Link: ${shareLink(host, http)}` : '';
+  return `In Content Manager unter Online → „Server hinzufügen“ ${host}:${http} eingeben (HTTP-Port ${http}).${link}`;
+}
+
+// Async: resolves a host name to an IPv4 address for the acstuff.club join link; '' if not possible.
+async function joinLink(address) {
+  if (!address) return '';
+  let host = splitHost(address);
+  try { if (!net.isIPv4(host)) host = (await dns.promises.lookup(host, { family: 4 })).address; } catch { return ''; }
+  return shareLink(host, ports().http);
+}
+
+// ---- content: Content Manager pack ----
+
+const safeId = name => {
+  if (!name || name !== path.basename(name) || name.startsWith('.')) throw new Error('Ungültiger Name');
+  return name;
+};
+
+const subdirs = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('__MACOSX')).map(e => e.name).sort(); } catch { return []; } };
+const contentDir = (sub, id = '') => path.join(dir(), 'content', sub, id);
+const ls = sub => subdirs(contentDir(sub));
+
+// ui_car.json / ui_track.json are often sloppy JSON (trailing commas, raw tabs/newlines in strings).
+function uiName(file) {
+  let t;
+  try { t = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch { return ''; }
+  try { return String(JSON.parse(t.replace(/[\r\n\t]+/g, ' ').replace(/,\s*([}\]])/g, '$1')).name || '').trim(); } catch {}
+  return (t.match(/"name"\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1] || '').trim();
+}
+const carName = id => uiName(path.join(contentDir('cars', id), 'ui', 'ui_car.json')) || id;
+// Tracks with layouts only have ui/<layout>/ui_track.json: take the first one, minus the layout part.
+const trackName = id => {
+  const ui = path.join(contentDir('tracks', id), 'ui');
+  const own = uiName(path.join(ui, 'ui_track.json'));
+  if (own) return own;
+  const first = subdirs(ui).map(l => uiName(path.join(ui, l, 'ui_track.json'))).find(Boolean);
+  return first ? first.replace(/\s+(GP|Sprint|Nordschleife|Layout.*|Full|Short|Long)$/i, '') : id;
+};
+
+function list() {
+  const used = new Set(entryCars().map(m => m.toLowerCase()));
+  const track = (cfgGet(parsedCfg() || [], 'SERVER', 'TRACK') || '').toLowerCase();
+  return [
+    ...ls('tracks').map(n => ({ id: `track:${n}`, name: trackName(n), detail: n.toLowerCase() === track ? 'Strecke · aktiv' : 'Strecke' })),
+    ...ls('cars').map(n => ({ id: `car:${n}`, name: carName(n), detail: used.has(n.toLowerCase()) ? 'Auto · in der Startliste' : 'Auto' })),
+  ];
+}
+
+function remove(id) {
+  const m = String(id).match(/^(car|track):(.+)$/);
+  if (!m) throw new Error('Ungültiger Name');
+  fs.rmSync(path.join(dir(), 'content', m[1] === 'car' ? 'cars' : 'tracks', safeId(m[2])), { recursive: true, force: true });
+}
+
+// The folder holding cfg/server_cfg.ini, at most two levels below root (packs sometimes have a wrapper folder).
+function findPackRoot(root, depth = 0) {
+  if (fs.existsSync(path.join(root, 'cfg', 'server_cfg.ini'))) return root;
+  if (depth >= 2) return null;
+  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!e.isDirectory() || e.name.startsWith('__MACOSX')) continue;
+    const r = findPackRoot(path.join(root, e.name), depth + 1);
+    if (r) return r;
+  }
+  return null;
+}
+
+const PACK_HELP = 'In Content Manager: Server-Preset → „Pack“, Ziel „Linux 64-bit“, „Include executable“ aus, Server-Details nicht „Via ID in name“.';
+
+// The pack (or a new default config) brings its own ports and lobby flag: put back what the panel set.
+function reapplyPanel() {
+  const st = state();
+  if (st.publicPorts) applyPublicPorts(st.publicPorts);
+  if (st.playit) { saveState({ playit: false }); usePlayit(true); }
+}
+
+// ---- single mods (e.g. from assettoworld.com) ----
+// Original Kunos cars/tracks are no downloadable mods: they reach the server only via a CM pack (their data.acd).
+
+// Graphics, sounds and videos are client-only; the server needs data.acd / data/, ui json and skin names.
+const SKIP = /\.(kn5|dds|png|jpe?g|bank|wav|ogg|mp4|bmp|tga|psd|ksanim|fbx|knh|gif|webm)$/i;
+const has = (d, ...p) => fs.existsSync(path.join(d, ...p));
+const hasSurfaces = d => has(d, 'data', 'surfaces.ini');
+const isCar = d => has(d, 'data.acd') || has(d, 'data', 'car.ini');
+const isTrack = d => has(d, 'ui', 'ui_track.json') || hasSurfaces(d)
+  || fs.readdirSync(d).some(f => /^models(_.*)?\.ini$/i.test(f))
+  || (!/^(tracks|content)$/i.test(path.basename(d)) && subdirs(d).some(n => hasSurfaces(path.join(d, n))));
+
+function installMods(root) {
+  const found = [];
+  (function walk(d, depth) {
+    for (const n of subdirs(d)) {
+      const full = path.join(d, n);
+      if (isCar(full)) found.push(['cars', n, full]);
+      else if (isTrack(full)) found.push(['tracks', n, full]); // layouts stay inside the track
+      else if (depth < 5) walk(full, depth + 1);
+    }
+  })(root, 1);
+  if (!found.length) throw new Error('Kein Auto und keine Strecke im Archiv gefunden. Erwartet wird z. B. ein Ordner mit data.acd (Auto) oder data/surfaces.ini (Strecke), oder ein Content-Manager-Pack.');
+  // A whole AC install often has a folder or two with odd names: skip those instead of failing.
+  const bad = found.filter(([, id]) => !/^[\w.\-]+$/.test(id) || id.startsWith('.'));
+  const ok = found.filter(f => !bad.includes(f));
+  if (!ok.length) throw new Error(`Ungültiger Ordnername im Archiv: ${bad[0][1]}`);
+  return ok.map(([sub, id, src]) => {
+    const dest = contentDir(sub, id);
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.cpSync(src, dest, { recursive: true, filter: s => !SKIP.test(s) || fs.statSync(s).isDirectory() });
+    return `${sub === 'cars' ? 'Auto' : 'Strecke'}: ${id}`;
+  }).concat(bad.map(([, id]) => `Übersprungen: ${id}`));
+}
+
+// For the one-button setup: if nothing is chosen yet, race on the first track with the first car.
+function autoLineup() {
+  const l = lineup();
+  if (l.slots && l.tracks.some(x => x.id === l.track)) return ''; // a deleted track counts as not chosen
+  if (!l.tracks.length || !l.cars.length) throw new Error('Noch keine Autos und Strecken auf dem Server. Unter „Autos & Strecken“ das PC-Programm laden, ausführen und die ZIP hochladen.');
+  const t = l.tracks.find(x => x.id === l.track) || l.tracks[0];
+  const car = l.cars[0];
+  setLineup({ track: t.id, layout: t.layouts[0]?.id || '', cars: { [car.id]: 10 } });
+  return `Rennen festgelegt: ${t.name} mit ${car.name}. Unter „Autos & Strecken“ änderbar.`;
+}
+
+// ---- race lineup (track + cars) without Content Manager ----
+
+const layoutsOf = id => {
+  const d = contentDir('tracks', id);
+  return subdirs(d).filter(n => hasSurfaces(path.join(d, n)))
+    .map(n => ({ id: n, name: uiName(path.join(d, 'ui', n, 'ui_track.json')) || n }));
+};
+const skinsOf = id => subdirs(path.join(contentDir('cars', id), 'skins'));
+
+function lineup() {
+  const c = parsedCfg() || [];
+  const models = entryCars();
+  const count = id => models.filter(m => m.toLowerCase() === id.toLowerCase()).length;
+  return {
+    track: cfgGet(c, 'SERVER', 'TRACK') || '',
+    layout: cfgGet(c, 'SERVER', 'CONFIG_TRACK') || '',
+    tracks: ls('tracks').map(id => ({ id, name: trackName(id), layouts: layoutsOf(id) })),
+    cars: ls('cars').map(id => ({ id, name: carName(id), skins: skinsOf(id), slots: count(id) })),
+    slots: models.length,
+  };
+}
+
+const DEFAULT_CFG = {
+  SERVER: 'NAME=AC Server|CARS=|CONFIG_TRACK=|TRACK=|SUN_ANGLE=16|MAX_CLIENTS=1|RACE_OVER_TIME=180|ALLOWED_TYRES_OUT=2|UDP_PORT=9600|TCP_PORT=9600|HTTP_PORT=8081'
+    + '|PASSWORD=|LOOP_MODE=1|REGISTER_TO_LOBBY=1|PICKUP_MODE_ENABLED=1|SLEEP_TIME=1|VOTING_QUORUM=80|VOTE_DURATION=20|BLACKLIST_MODE=1'
+    + '|TC_ALLOWED=1|ABS_ALLOWED=1|STABILITY_ALLOWED=0|AUTOCLUTCH_ALLOWED=1|DAMAGE_MULTIPLIER=50|FUEL_RATE=100|TYRE_WEAR_RATE=100'
+    + '|CLIENT_SEND_INTERVAL_HZ=18|TYRE_BLANKETS_ALLOWED=1|ADMIN_PASSWORD=|QUALIFY_MAX_WAIT_PERC=120|WELCOME_MESSAGE=|START_RULE=2'
+    + '|NUM_THREADS=2|FORCE_VIRTUAL_MIRROR=1|LEGAL_TYRES=|MAX_BALLAST_KG=150|UDP_PLUGIN_LOCAL_PORT=0|UDP_PLUGIN_ADDRESS=|AUTH_PLUGIN_ADDRESS='
+    + '|RACE_GAS_PENALTY_DISABLED=0|RESULT_SCREEN_TIME=60|RACE_EXTRA_LAP=0|LOCKED_ENTRY_LIST=0|RACE_PIT_WINDOW_START=0|RACE_PIT_WINDOW_END=0'
+    + '|REVERSED_GRID_RACE_POSITIONS=0|TIME_OF_DAY_MULT=1|KICK_QUORUM=85|MAX_CONTACTS_PER_KM=-1',
+  PRACTICE: 'NAME=Practice|TIME=10|IS_OPEN=1',
+  QUALIFY: 'NAME=Qualify|TIME=10|IS_OPEN=1',
+  RACE: 'NAME=Race|LAPS=5|WAIT_TIME=60|IS_OPEN=1',
+  DYNAMIC_TRACK: 'SESSION_START=95|RANDOMNESS=2|SESSION_TRANSFER=90|LAP_GAIN=10',
+  WEATHER_0: 'GRAPHICS=3_clear|BASE_TEMPERATURE_AMBIENT=20|BASE_TEMPERATURE_ROAD=7|VARIATION_AMBIENT=2|VARIATION_ROAD=2'
+    + '|WIND_BASE_SPEED_MIN=3|WIND_BASE_SPEED_MAX=15|WIND_BASE_DIRECTION=30|WIND_VARIATION_DIRECTION=15',
+};
+const crlf = lines => Buffer.from(lines.join('\r\n') + '\r\n', 'latin1'); // as the Windows tools write it
+
+// Folder names land in ini lines: no line breaks, and no ";" (CARS separator).
+const iniSafe = v => !/[\x00-\x1f;\[\]]/.test(v);
+
+function setLineup({ track, layout = '', cars = {} } = {}) {
+  if (!track || !iniSafe(track) || !iniSafe(String(layout || ''))) throw new Error('Ungültiger Name');
+  if (!track || !ls('tracks').includes(track)) throw new Error('Diese Strecke ist nicht installiert');
+  layout = String(layout || '');
+  const layouts = layoutsOf(track).map(l => l.id);
+  if (layout && !layouts.includes(layout)) throw new Error('Dieses Layout gibt es bei der Strecke nicht');
+  if (!layout && layouts.length && !hasSurfaces(contentDir('tracks', track))) throw new Error('Bitte ein Layout der Strecke auswählen');
+  const have = ls('cars');
+  const pick = [];
+  for (const [id, n] of Object.entries(cars || {})) {
+    if (!Number.isInteger(n) || n < 0) throw new Error(`Ungültige Anzahl Plätze für ${id}`);
+    if (!n) continue;
+    if (!have.includes(id) || !iniSafe(id)) throw new Error(`Auto nicht installiert: ${id}`);
+    pick.push([id, n]);
+  }
+  const total = pick.reduce((a, [, n]) => a + n, 0);
+  if (!total) throw new Error('Mindestens ein Auto mit Plätzen auswählen');
+  if (total > 64) throw new Error('Höchstens 64 Plätze insgesamt');
+
+  const entries = [];
+  let car = 0;
+  for (const [id, n] of pick) {
+    const skins = skinsOf(id);
+    for (let k = 0; k < n; k++) {
+      entries.push(`[CAR_${car++}]`, `MODEL=${id}`, `SKIN=${skins.length ? skins[k % skins.length] : ''}`,
+        'SPECTATOR_MODE=0', 'DRIVERNAME=', 'TEAM=', 'GUID=', 'BALLAST=0', 'RESTRICTOR=0', '');
+    }
+  }
+  fs.mkdirSync(cfgPath(''), { recursive: true });
+  fs.writeFileSync(cfgPath('entry_list.ini'), crlf(entries));
+
+  const values = { CARS: pick.map(([id]) => id).join(';'), TRACK: track, CONFIG_TRACK: layout, MAX_CLIENTS: total };
+  if (readCfg() == null) {
+    const lines = [];
+    for (const [sec, body] of Object.entries(DEFAULT_CFG)) {
+      const kvs = body.split('|').map(kv => kv.split('='));
+      lines.push(`[${sec}]`, ...kvs.map(([k, v]) => `${k}=${sec === 'SERVER' && k in values ? values[k] : v}`), '');
+    }
+    fs.writeFileSync(cfgPath('server_cfg.ini'), crlf(lines));
+    reapplyPanel();
+  } else patchCfg(Object.entries(values).map(([k, v]) => ['SERVER', k, v]));
+  return lineup();
+}
+
+async function upload(filePath, origName = '') {
+  if (!/\.(tar\.gz|tgz|tar|zip|7z|rar)$/i.test(origName || filePath)) throw new Error(`Bitte eine .zip, .7z, .rar oder .tar.gz hochladen. ${PACK_HELP}`);
+  fs.mkdirSync(store.paths.tmp, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(store.paths.tmp, 'ac-'));
+  try {
+    await extract(filePath, tmp);
+    const root = findPackRoot(tmp);
+    if (!root) return installMods(tmp);
+    if (!fs.existsSync(path.join(root, 'cfg', 'entry_list.ini'))) {
+      throw new Error(`Im Archiv fehlen cfg/server_cfg.ini und cfg/entry_list.ini. ${PACK_HELP}`);
+    }
+    const name = ini.get(ini.parse(fs.readFileSync(path.join(root, 'cfg', 'server_cfg.ini'), 'latin1')), 'SERVER', 'NAME') || '';
+    if (/x:\w+$/.test(name)) throw new Error(`Der Servername endet auf „x:…“ (Server-Details „Via ID in name“). AssettoServer startet so nicht. ${PACK_HELP}`);
+    for (const e of fs.readdirSync(root)) {
+      if (/^acServer(\.exe|Wrapper.*)?$/i.test(e)) fs.rmSync(path.join(root, e), { recursive: true, force: true });
+    }
+    fs.mkdirSync(dir(), { recursive: true });
+    fs.cpSync(root, dir(), { recursive: true, force: true });
+
+    reapplyPanel();
+
+    const c = parsedCfg();
+    const cars = [...new Set(entryCars())];
+    return [`Strecke: ${cfgGet(c, 'SERVER', 'TRACK') || '?'}`, ...cars.map(m => `Auto: ${m}`)];
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(filePath, { force: true });
+  }
+}
+
+module.exports = {
+  id: 'assetto',
+  name: 'Assetto Corsa',
+  proc,
+  checks,
+  install,
+  start,
+  stop,
+  command,
+  players,
+  settingsFields,
+  saveSettings,
+  tunnels,
+  applyPublicPorts,
+  usePlayit,
+  connectHint,
+  joinLink,
+  routerPorts,
+  lineup,
+  setLineup,
+  autoLineup,
+  content: { list, remove, upload },
+  _test: { urls, rcon, fetchPlayers, dir, uiName },
+};

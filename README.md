@@ -1,0 +1,100 @@
+# Server Management für MX Bikes, Minecraft und Assetto Corsa
+
+Ein Web-Panel, mit dem du einen eigenen MX-Bikes-Server auf einem Ubuntu-Rechner betreibst. Die Einrichtung erledigt das Panel mit einem Klick selbst, danach suchst Strecken und Bikes auf mxb-mods.com aus und installierst sie mit einem Klick.
+
+Der MX-Bikes-Server ist ein Windows-Programm. Das Panel startet ihn unter Linux mit Wine, ohne Bildschirm.
+
+## Installation auf dem Ubuntu-Server
+
+1. Kopiere diesen Ordner auf den Server, zum Beispiel nach `~/mxb-panel` (per `scp`, WinSCP oder `git clone`).
+2. Im Ordner ausführen:
+
+   ```bash
+   sudo bash install.sh
+   ```
+
+   Das Skript installiert Wine, Xvfb, einen Entpacker und Node.js. Es fragt nach einem Passwort für das Panel und richtet einen Dienst ein, der das Panel nach jedem Neustart wieder hochfährt.
+3. Öffne im Browser `http://<server-ip>:8095` und melde dich an.
+4. Unter „Einrichtung“ Servername und Passwort eintragen und auf **Alles einrichten** drücken. Das Panel lädt MX Bikes von mx-bikes.com (etwa 2,4 GB), richtet Wine ein, trägt den Mod-Ordner ein und gibt den Port im Router frei, sofern der Router UPnP erlaubt. Klappt ein Schritt nicht, steht dort warum, und darunter gibt es die Schritte von Hand.
+
+Den MX-Bikes-Server selbst startest und stoppst du im Panel von Hand. Automatisch startet er nur, wenn du unter „Server“ einen Zeitplan anlegst.
+
+## Was ihr braucht
+
+- Etwa 6 GB freien Speicher. Das Panel lädt die Vollversion von [mx-bikes.com](https://mx-bikes.com/) selbst. Klappt das nicht, kannst du den Installationsordner von einem Windows-PC als ZIP hochladen (die Steam-Version geht nicht).
+- Port 54210 muss offen sein, für UDP und zur Sicherheit auch für TCP. Wenn `ufw` aktiv ist, öffnet `install.sh` den Port selbst. Steht der Server zu Hause hinter einem Router, versucht das Panel die Weiterleitung per UPnP selbst anzulegen und erneuert sie bei jedem Start. Erlaubt der Router das nicht (bei der FRITZ!Box muss man es pro Gerät erlauben), zeigt das Panel eine Anleitung für FRITZ!Box, Telekom Speedport, TP-Link und andere.
+- Wer mitfahren will, braucht dieselben Strecken und Bikes in der Spieler-Version im eigenen Ordner `Dokumente\PiBoSo\MX Bikes\mods`.
+
+## Strecken und Bikes
+
+Unter „Mods finden“ (umschaltbar zwischen Strecken und Bikes) siehst du die Mods von mxb-mods.com mit Bild und Typ. Ein Klick auf eine Mod zeigt ihre Download-Links, eine Server-Version steht dabei oben.
+
+Von MediaFire, MEGA und direkten Links lädt das Panel selbst herunter, entpackt die Datei und legt sie in den passenden Ordner (`mods/tracks/<kategorie>`, `mods/bikes`, `mods/tyres`). Bei Google Drive, anderen Hostern und Strecken aus dem MXB-Shop lädst du die Datei selbst herunter und lädst sie unter „Auf dem Server“ hoch.
+
+Unter „Auf dem Server“ hakst du bis zu 10 Strecken an. Der Server fährt sie in dieser Reihenfolge und wechselt bei jedem Neustart zur nächsten. Darunter legst du fest, welche Bikes erlaubt sind.
+
+## Während der Server läuft
+
+- **Live** zeigt, wer gerade fährt, mit Runden, letzter und bester Rundenzeit. Von dort aus kannst du Fahrer kicken oder sperren, eine Session starten, die Strecke zurücksetzen und allen eine Nachricht schicken.
+- Unter **Live** stehen darunter auch die Ergebnisse, die der Server nach jedem Event speichert.
+- Unter **Server** speicherst du Einstellungen als Profil (z. B. „Supercross-Abend“) und legst einen Zeitplan an, wann der Server von selbst startet und stoppt.
+- Links unten stehen CPU, Arbeitsspeicher und freier Speicherplatz des Servers. Dort schaltest du auch auf das dunkle Design um.
+- Unter **Auf dem Server** steht „Update“ an einer Mod, wenn es auf mxb-mods.com eine neuere Version gibt.
+
+Für Live-Anzeige und Admin-Knöpfe schaltet das Panel beim Start das Live-Timing (Port 54220) und den Remote-Admin (Port 54230) des Servers ein, beide mit eigenen Passwörtern. Diese Ports musst du nicht im Router freigeben.
+
+## Weitere Spiele
+
+Oben rechts schaltest du zwischen **MX Bikes**, **Minecraft** und **Assetto Corsa** um. Jedes Spiel hat eigenen Start/Stopp, eine Konsole, Einstellungen und Inhalte. Mehrere Server können gleichzeitig laufen, solange sie verschiedene Ports haben.
+
+- **Minecraft (Java, Fabric):** „Minecraft installieren“ lädt den Fabric-Server und Fabric API. Unter „Mods“ suchst du Mods auf Modrinth und installierst sie mit einem Klick, benötigte Zusatz-Mods kommen automatisch mit. Jeder Spieler braucht dieselben Mods (mit Fabric) auf seinem PC. Minecraft 26.x braucht Java 25 (installiert `install.sh`).
+- **Assetto Corsa:** Das Panel nutzt [AssettoServer](https://github.com/compujuckel/AssettoServer) und lädt es selbst. Strecke, Autos und Einstellungen stellst du im **Content Manager** zusammen: beim Server-Preset Pfeil neben „Pack“ → Optionen: Ziel „Linux (64-bit)“, „Include executable“ aus, „Server details“ nicht „Via ID in name“. Die `.tar.gz` lädst du unter „Autos & Strecken“ hoch. Freunde verbinden sich im Content Manager direkt per IP und HTTP-Port. Am einfachsten: unter „Autos & Strecken“ das PC-Programm (`ac-server-inhalt.cmd`) herunterladen und auf dem Windows-PC doppelklicken. Es findet Assetto Corsa über Steam und packt von allen Autos und Strecken (original und Mods) nur die Server-Dateien in eine kleine ZIP auf dem Desktop, die du hochlädst. „Einrichten und starten“ legt dann automatisch ein erstes Rennen fest, und „Verbindung prüfen“ liefert einen Beitritts-Link für den Content Manager samt Liste der benötigten Mods. Einzelne Auto- und Strecken-Mods (z. B. von assettoworld.com, selbst heruntergeladen) lädst du dort auch hoch. Strecke und Autos fürs Rennen wählst du dann direkt im Panel unter „Rennen“, ganz ohne Content Manager. Jeder Mitspieler braucht dieselben Mods in seinem Assetto Corsa.
+
+## Automatik
+
+- **Ein Knopf pro Spiel:** MX Bikes „Alles einrichten“ lädt das Spiel, installiert gleich eine erste Strecke, gibt den Port frei und startet den Server. Bei Minecraft und Assetto Corsa macht „Alles einrichten und starten“ dasselbe: installieren, über playit.gg (oder ersatzweise Router) erreichbar machen, starten.
+- **Automatik je Spiel** (MX Bikes unter „Server“, sonst unter „Übersicht“): nach einem Absturz neu starten (höchstens 3-mal in 10 Minuten) und mit dem Server-Rechner starten.
+- **Zeitplan** (unter MX Bikes → Server → Zeitplan) gilt jetzt pro Zeile für ein wählbares Spiel.
+- **Minecraft-Backups:** jeden Tag ab 4 Uhr automatisch, die letzten 10 bleiben. Herunterladen und Wiederherstellen unter „Backups“.
+- **Minecraft-Spieler:** Whitelist, OP, Kicken und Bannen per Klick (der Server muss dafür laufen).
+- **Verbindung prüfen:** im Block „Erreichbarkeit“. Zeigt, was klappt und was nicht, und einen Text mit Adresse und Passwort zum Weiterschicken.
+
+## Erreichbar machen: playit.gg oder Router
+
+Bei jedem Spiel gibt es den Block „Erreichbarkeit“:
+- **Über playit.gg:** Einmal „Mit playit.gg verbinden“, den Link öffnen und im (kostenlosen) playit-Konto bestätigen. Danach legt das Panel die Tunnel selbst an und zeigt die Adresse, die ihr im Spiel eingebt. Das klappt auch ohne Portfreigabe und ohne eigene IPv4. Kostenlos gehen MX Bikes (UDP) und Minecraft. **Assetto Corsa braucht TCP, das gibt es bei playit nur mit Premium.**
+- **Über den Router:** Portfreigabe per UPnP oder von Hand (Anleitung im Panel).
+
+Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der Serverliste im Spiel. Verbindet euch direkt über die angezeigte Adresse.
+
+## Nützliche Befehle
+
+```bash
+systemctl status mxb-panel       # läuft das Panel?
+journalctl -u mxb-panel -f       # Logs des Panels
+sudo systemctl restart mxb-panel # Panel neu starten
+npm run set-password -- <neu>    # Panel-Passwort ändern (im Panel-Ordner, danach neu starten)
+```
+
+Alle Daten (Spiel, Mods, Wine, Einstellungen) liegen im Ordner `data/`.
+
+Ein Neustart des Panels (`systemctl restart mxb-panel`) beendet auch alle laufenden Spielserver. Minecraft speichert dabei die Welt. Danach startet „Mit dem Server-Rechner starten“ sie wieder.
+
+Minecraft nimmt automatisch die passende Java-Version aus `/usr/lib/jvm`. Fehlt genau diese, nimmt es die nächst neuere (z. B. Java 21 für Minecraft 1.20.1).
+
+## Bekannte offene Punkte
+
+- Ob der Server unter Wine startet, ist auf einem echten Ubuntu-Server noch nicht getestet. Wenn er nicht startet, steht der Grund in der Konsole unter „Server“.
+- Einen Schalter „Mods an“ gibt es nicht. `mxbikes.ini` hat nur `[mods] folder=`. Das Panel trägt dort vor jedem Start seinen Mod-Ordner ein (unter Wine als `Z:\…`) und verlinkt zusätzlich `Dokumente\PiBoSo\MX Bikes\mods`. Ob der Server unter Wine diesen Eintrag liest, ist noch nicht auf einem echten Server getestet.
+- Live-Timing und Remote-Admin folgen der Protokollbeschreibung von PiBoSo und sind gegen einen nachgebauten Server getestet, aber noch nicht gegen den echten.
+- playit.gg hat keine offizielle Schnittstelle. Das Panel nutzt die, die auch der playit-Agent verwendet. Getestet ist das nur gegen einen nachgebauten Server, noch nicht mit einem echten Konto.
+- Minecraft- und Assetto-Corsa-Server sind bisher nur bis zur Installation getestet, ein echter Start auf Linux steht noch aus.
+- Für `allowed_bikes` nimmt das Panel den Dateinamen des Bikes. Weicht die interne ID davon ab, trag sie unter „Server“ in der Konfigurationsdatei von Hand ein.
+
+## Entwicklung
+
+```bash
+npm install
+npm test      # Tests für INI, Link-Erkennung, Datei-Sortierung, Spiel-Download, UPnP, Live-Timing
+npm start     # Panel auf http://localhost:8095 (vorher: npm run set-password -- test123)
+```

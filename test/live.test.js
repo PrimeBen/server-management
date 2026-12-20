@@ -1,0 +1,122 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const dgram = require('dgram');
+const { LiveTiming, RemoteAdmin } = require('../server/live');
+const { due, validate } = require('../server/schedule');
+
+const pkt = (...lines) => Buffer.from(lines.map(l => l + '\n').join(''));
+
+// A fake dedicated server speaking the documented UDP protocol.
+function fakeServer(port, onMessage) {
+  const sock = dgram.createSocket('udp4');
+  sock.on('message', (buf, rinfo) => onMessage(buf.toString().split('\n'), (...l) => sock.send(pkt(...l), rinfo.port, rinfo.address)));
+  return new Promise(r => sock.bind(port, '127.0.0.1', () => r(sock)));
+}
+
+test('live timing: handshake, ACK and rider data', async () => {
+  const seen = [];
+  let acked = false;
+  const srv = await fakeServer(54921, (lines, reply) => {
+    seen.push(lines[0]);
+    if (lines[0] === 'CONNECT') reply(lines[1] === 'pw' ? 'OK' : 'WRONGPASSWORD');
+    if (lines[0] === 'START') reply('MSG', '1',
+      'EVENT', 'RACE', 'Freitag', 'Redwick', '1500', '', '',
+      'ENTRY', '7', 'Ben', 'KTM 450', 'K450', 'MX1', 'abc', '', '',
+      'ENTRY', '9', 'Freund', 'YZ 250', 'Y250', 'MX2', 'def', '', '',
+      'LASTLAP', '7', '60000', '61234', '1', '20000', '40000', '15', '',
+      'LAP', '7', '0', '60000', '61234', '20000', '40000', '15', '',
+      'BESTLAP', '7', '60000', '61234', '1', '20000', '40000', '15', '',
+      'LAP', '9', '0', '62000', '63000', '20000', '40000', '15', '',
+      'LAP', '9', '1', '120000', '58000', '20000', '40000', '15', '');
+    if (lines[0] === 'ACK' && lines[1] === '1') acked = true;
+  });
+  const live = new LiveTiming(54921, 'pw');
+  const state = await new Promise(r => live.on('update', r));
+  await new Promise(r => setTimeout(r, 100));
+  live.close(); srv.close();
+  assert.deepEqual(seen.slice(0, 2), ['CONNECT', 'START']);
+  assert.ok(acked, 'MSG must be acknowledged');
+  assert.equal(state.event.track, 'Redwick');
+  assert.deepEqual(state.riders['7'], { num: '7', name: 'Ben', bike: 'KTM 450', laps: 1, last: 61234, best: 61234, lastLapAt: 60000, status: '' });
+  // second rider: the invalid (cut) lap counts but doesn't become the best lap
+  assert.equal(state.riders['9'].laps, 2);
+  assert.equal(state.riders['9'].best, 63000);
+});
+
+test('remote admin: command is sent as CMD id MSG text and resolved on ACK', async () => {
+  let got;
+  const srv = await fakeServer(54931, (lines, reply) => {
+    if (lines[0] === 'CONNECT') reply('OK');
+    if (lines[0] === 'CMD') { got = lines.slice(0, 4); reply('ACK', lines[1]); }
+  });
+  const admin = new RemoteAdmin(54931, 'x');
+  await new Promise(r => setTimeout(r, 150));
+  await admin.say('!kick #7');
+  admin.close(); srv.close();
+  assert.deepEqual(got, ['CMD', '1', 'MSG', '!kick #7']);
+});
+
+test('remote admin: a command the server never ACKs is rejected and frees the queue', async () => {
+  const cmds = [];
+  const srv = await fakeServer(54932, (lines, reply) => {
+    if (lines[0] === 'CONNECT') reply('OK');
+    if (lines[0] === 'CMD') { cmds.push(lines[3]); if (lines[3] === 'second') reply('ACK', lines[1]); }
+  });
+  const admin = new RemoteAdmin(54932, 'x');
+  await new Promise(r => setTimeout(r, 150));
+  await assert.rejects(admin.say('first', 300));
+  await admin.say('second', 3000);
+  admin.close(); srv.close();
+  assert.ok(cmds.includes('second'));
+});
+
+test('remote admin: close() with pending commands does not throw later (regression)', async () => {
+  const srv = await fakeServer(54941, (lines, reply) => { if (lines[0] === 'CONNECT') reply('OK'); });
+  const admin = new RemoteAdmin(54941, 'x');
+  await new Promise(r => setTimeout(r, 150));
+  const crashes = [];
+  const onCrash = e => crashes.push(e.code || e.message);
+  process.on('uncaughtException', onCrash);
+  const first = admin.say('a', 300).catch(() => {});
+  admin.say('b', 300).catch(() => {});
+  admin.close();
+  await first;
+  await new Promise(r => setTimeout(r, 500));
+  process.off('uncaughtException', onCrash);
+  srv.close();
+  assert.deepEqual(crashes, []);
+});
+
+test('schedule: due and validate', () => {
+  const entries = validate([{ days: [5], start: '19:00', stop: '23:00' }]);
+  const fri = h => new Date(2026, 11, 4, ...h.split(':').map(Number)); // 4 Dec 2026 is a Friday
+  assert.equal(due(entries, fri('19:00')), 'start');
+  assert.equal(due(entries, fri('23:00')), 'stop');
+  assert.equal(due(entries, fri('20:00')), null);
+  assert.equal(due(entries, new Date(2026, 11, 5, 19, 0)), null);
+  assert.throws(() => validate([{ days: [], start: '19:00', stop: '' }]));
+  assert.throws(() => validate([{ days: [1], start: '25:00', stop: '' }]));
+});
+
+test('schedule: overnight stop belongs to the next day', () => {
+  const entries = validate([{ days: [5], start: '22:00', stop: '01:00' }]);
+  assert.equal(due(entries, new Date(2026, 11, 4, 22, 0)), 'start'); // Friday
+  assert.equal(due(entries, new Date(2026, 11, 5, 1, 0)), 'stop'); // Saturday night
+  assert.equal(due(entries, new Date(2026, 11, 4, 1, 0)), null); // Friday 01:00 belongs to Thursday's entry
+});
+
+test('live timing: a resent MSG with the same id is acknowledged but not counted twice', async () => {
+  let sent = 0;
+  const msg = ['MSG', '5', 'LAP', '3', '0', '60000', '61000', '1', '2', '3', ''];
+  const srv = await fakeServer(54951, (lines, reply) => {
+    if (lines[0] === 'CONNECT') reply('OK');
+    if (lines[0] === 'START') { reply(...msg); reply(...msg); }
+    if (lines[0] === 'ACK') sent++;
+  });
+  const live = new LiveTiming(54951, '');
+  await new Promise(r => setTimeout(r, 300));
+  const laps = live.state.riders['3']?.laps;
+  live.close(); srv.close();
+  assert.equal(sent, 2, 'both copies must be ACKed');
+  assert.equal(laps, 1);
+});

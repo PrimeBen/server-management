@@ -1,0 +1,36 @@
+// Jobs behind the progress bars. Every state change reaches the browsers at once; pure progress ticks
+// (one per downloaded chunk) at most every `every` ms per job, the latest one always arrives.
+module.exports = function createJobs(broadcast, { every = 250, keep = 50 } = {}) {
+  const jobs = new Map();
+  const sentAt = new Map();
+  const timers = new Map();
+  const send = id => {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    if (!jobs.has(id)) return; // pruned meanwhile
+    sentAt.set(id, Date.now());
+    broadcast('job', jobs.get(id));
+  };
+
+  // Finished jobs beyond the newest `keep` are dropped: every new browser connection gets the whole list.
+  function prune() {
+    let extra = jobs.size + 1 - keep; // +1: room for the job being added
+    for (const [id, j] of jobs) {
+      if (extra <= 0) break;
+      if (j.state !== 'lädt') { jobs.delete(id); sentAt.delete(id); clearTimeout(timers.get(id)); timers.delete(id); extra--; }
+    }
+  }
+
+  function job(id, patch) {
+    if (!jobs.has(id)) prune();
+    const j = { ...jobs.get(id), ...patch };
+    jobs.set(id, j);
+    const keys = Object.keys(patch);
+    const tick = keys.length > 0 && keys.every(k => k === 'progress' || k === 'bytes');
+    const wait = every - (Date.now() - (sentAt.get(id) || 0));
+    if (!tick || wait <= 0) send(id);
+    else if (!timers.has(id)) timers.set(id, setTimeout(() => send(id), wait));
+    return j;
+  }
+  return { jobs, job };
+};

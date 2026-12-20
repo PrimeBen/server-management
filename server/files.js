@@ -1,0 +1,112 @@
+// Extracting archives and putting mod files into the right mods/ subfolder.
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+
+const TRACK_CATEGORIES = ['motocross', 'supercross', 'enduro', 'supermoto'];
+const ARCHIVE = /\.(zip|rar|7z)$/i;
+
+// bsdtar (libarchive) reads zip, rar and 7z; on Windows the built-in tar.exe is bsdtar.
+// full path on Windows: Git's GNU tar on PATH reads "C:" as a remote host
+const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'bsdtar';
+
+function extract(archive, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  return new Promise((resolve, reject) =>
+    execFile(TAR, ['-xf', archive, '-C', dest], { maxBuffer: 1 << 24 }, err =>
+      err ? reject(new Error(`Entpacken fehlgeschlagen: ${err.message}`)) : resolve(dest)));
+}
+
+function move(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.rmSync(dest, { recursive: true, force: true });
+  try { fs.renameSync(src, dest); }
+  catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    fs.cpSync(src, dest, { recursive: true });
+    fs.rmSync(src, { recursive: true, force: true });
+  }
+  return dest;
+}
+
+const entries = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith('__MACOSX'));
+
+// Moves everything usable out of an extracted folder. Returns the list of placed paths.
+function placeTree(root, kind, category, modsDir) {
+  const placed = [];
+  const target = kind === 'track' ? path.join(modsDir, 'tracks', category) : path.join(modsDir, 'bikes');
+  const pkzs = [];
+
+  (function walk(dir, depth) {
+    for (const e of entries(dir)) {
+      const full = path.join(dir, e.name);
+      const lower = e.name.toLowerCase();
+      if (e.isDirectory()) {
+        if (lower === 'tyres') {
+          for (const t of entries(full)) placed.push(move(path.join(full, t.name), path.join(modsDir, 'tyres', t.name)));
+        } else if (lower === 'bikes') {
+          for (const b of entries(full)) placed.push(move(path.join(full, b.name), path.join(modsDir, 'bikes', b.name)));
+        } else if (lower === 'tracks') {
+          for (const c of entries(full)) {
+            const sub = path.join(full, c.name);
+            if (c.isDirectory() && TRACK_CATEGORIES.includes(c.name.toLowerCase())) {
+              for (const t of entries(sub)) placed.push(move(path.join(sub, t.name), path.join(modsDir, 'tracks', c.name.toLowerCase(), t.name)));
+            } else placed.push(move(sub, path.join(modsDir, 'tracks', category, c.name)));
+          }
+        } else if (depth < 4) walk(full, depth + 1);
+      } else if (lower.endsWith('.pkz')) pkzs.push(full);
+    }
+  })(root, 0);
+
+  // A track archive often has both versions; the server only needs the server one.
+  const server = kind === 'track' ? pkzs.filter(p => /server/i.test(path.basename(p))) : [];
+  for (const p of server.length ? server : pkzs) placed.push(move(p, path.join(target, path.basename(p))));
+
+  // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s).
+  if (!placed.length) {
+    for (const e of entries(root)) placed.push(move(path.join(root, e.name), path.join(target, e.name)));
+  }
+  return placed;
+}
+
+// Installs a downloaded/uploaded file (pkz or archive) into the mods folder.
+async function installFile(file, kind, category, modsDir, tmpDir) {
+  if (kind === 'track' && !TRACK_CATEGORIES.includes(category)) category = 'motocross';
+  if (/\.pkz$/i.test(file)) {
+    const target = kind === 'track' ? path.join(modsDir, 'tracks', category) : path.join(modsDir, 'bikes');
+    return [move(file, path.join(target, path.basename(file)))];
+  }
+  if (!ARCHIVE.test(file)) throw new Error('Unbekanntes Dateiformat. Erlaubt: .pkz, .zip, .rar, .7z');
+  const dir = fs.mkdtempSync(path.join(tmpDir, 'x-'));
+  try {
+    await extract(file, dir);
+    const placed = placeTree(dir, kind, category, modsDir);
+    if (!placed.length) throw new Error('Im Archiv wurde nichts Brauchbares gefunden');
+    return placed;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(file, { force: true });
+  }
+}
+
+const modName = f => f.replace(/\.pkz$/i, '');
+
+function listInstalled(modsDir) {
+  const list = (dir) => { try { return entries(dir).filter(e => e.isDirectory() || /\.pkz$/i.test(e.name)); } catch { return []; } };
+  const tracks = [];
+  for (const cat of TRACK_CATEGORIES) {
+    for (const e of list(path.join(modsDir, 'tracks', cat))) tracks.push({ name: modName(e.name), file: e.name, category: cat });
+  }
+  const bikes = list(path.join(modsDir, 'bikes')).map(e => ({ name: modName(e.name), file: e.name }));
+  return { tracks, bikes };
+}
+
+// Only plain file names inside known folders may be deleted.
+function removeMod(modsDir, kind, category, file) {
+  if (!file || file !== path.basename(file) || file.startsWith('.')) throw new Error('Ungültiger Name');
+  if (kind === 'track' && !TRACK_CATEGORIES.includes(category)) throw new Error('Ungültige Kategorie');
+  const p = kind === 'track' ? path.join(modsDir, 'tracks', category, file) : path.join(modsDir, 'bikes', file);
+  fs.rmSync(p, { recursive: true, force: true });
+}
+
+module.exports = { TAR, extract, move, placeTree, installFile, listInstalled, removeMod, TRACK_CATEGORIES };

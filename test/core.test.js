@@ -1,0 +1,76 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const ini = require('../server/ini');
+const { parseDownloads, trackCategory } = require('../server/mxbmods');
+const { placeTree, listInstalled, removeMod } = require('../server/files');
+
+test('ini: parse/serialize keeps unknown keys', () => {
+  const cfg = ini.parse('[connection]\nname = A\nfoo = bar\n\n[event]\ntrack = X\n');
+  ini.set(cfg, 'connection', 'name', 'B');
+  const out = ini.serialize(cfg);
+  assert.match(out, /name = B/);
+  assert.match(out, /foo = bar/);
+  assert.equal(ini.get(ini.parse(out), 'event', 'track'), 'X');
+});
+
+test('ini: rotation writes [event] track and [events] track2..n', () => {
+  const cfg = ini.defaultConfig();
+  ini.setRotation(cfg, ['A', 'B', 'C']);
+  assert.deepEqual(ini.getRotation(cfg), ['A', 'B', 'C']);
+  assert.equal(ini.get(cfg, 'events', 'track3'), 'C');
+  ini.setRotation(cfg, ['Z']);
+  assert.deepEqual(ini.getRotation(cfg), ['Z']);
+  assert.equal(ini.get(cfg, 'events', 'track2'), undefined);
+  assert.throws(() => ini.setRotation(cfg, Array(11).fill('x')));
+});
+
+test('mxb-mods: download block parsing marks server versions', () => {
+  const html = `<div id="link1" class="download-container container-highq"><div class="filename">MEGA: Player Version</div><a href="https://mega.nz/file/abc#key" target="_blank">x</a></div>
+  <div id="link2" class="download-container container-serverq"><div class="filename">Mediafire: Server Version</div><a href="https://www.mediafire.com/file/x/TrackServer.pkz/file">y</a></div>`;
+  const { links, shop } = parseDownloads(html);
+  assert.equal(shop, false);
+  assert.deepEqual(links.map(l => [l.host, l.server]), [['mega', false], ['mediafire', true]]);
+  assert.equal(parseDownloads('<a href="https://mxbikes-shop.com/downloads/x/">Shop</a>').shop, true);
+});
+
+test('mxb-mods: track type to folder', () => {
+  assert.equal(trackCategory(['compound', 'motocross']), 'motocross');
+  assert.equal(trackCategory(['arenacross']), 'supercross');
+  assert.equal(trackCategory(['endurocross']), 'enduro');
+  assert.equal(trackCategory([]), 'motocross');
+});
+
+test('files: archive layout is sorted into mods folders', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-'));
+  const src = path.join(tmp, 'src'), mods = path.join(tmp, 'mods');
+  const mk = (p, c = 'x') => { fs.mkdirSync(path.dirname(path.join(src, p)), { recursive: true }); fs.writeFileSync(path.join(src, p), c); };
+  mk('Pack/Track.pkz'); mk('Pack/TrackServer.pkz'); mk('Pack/tyres/mytyre.pkz');
+  placeTree(src, 'track', 'supercross', mods);
+  assert.ok(fs.existsSync(path.join(mods, 'tracks/supercross/TrackServer.pkz')));
+  assert.ok(!fs.existsSync(path.join(mods, 'tracks/supercross/Track.pkz')), 'player version skipped when server version exists');
+  assert.ok(fs.existsSync(path.join(mods, 'tyres/mytyre.pkz')));
+
+  fs.rmSync(src, { recursive: true, force: true });
+  mk('MyBike/bike.edf');
+  placeTree(src, 'bike', null, mods);
+  const inst = listInstalled(mods);
+  assert.deepEqual(inst.bikes.map(b => b.name), ['MyBike']);
+  assert.deepEqual(inst.tracks.map(t => t.name), ['TrackServer']);
+
+  assert.throws(() => removeMod(mods, 'bike', null, '../x'));
+  removeMod(mods, 'bike', null, 'MyBike');
+  assert.equal(listInstalled(mods).bikes.length, 0);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('ini: files are written as latin1 for the Windows game and old UTF-8 files still read', () => {
+  const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-')), 'x.ini');
+  ini.writeFile(p, ini.parse('[connection]\nname = Spaß Fahrer\n'));
+  assert.equal(fs.readFileSync(p).includes(Buffer.from('Spa\xdf', 'latin1')), true);
+  assert.equal(ini.get(ini.readFile(p), 'connection', 'name'), 'Spaß Fahrer');
+  fs.writeFileSync(p, '[connection]\nname = Größe\n', 'utf8');
+  assert.equal(ini.get(ini.readFile(p), 'connection', 'name'), 'Größe');
+});

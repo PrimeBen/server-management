@@ -1,0 +1,83 @@
+// Asks the home router (UPnP) to forward the game port to this machine. Many routers allow it,
+// some only after a setting is switched on (FRITZ!Box: per device), a VPS has no router at all.
+const dgram = require('dgram');
+
+const SSDP = { host: '239.255.255.250', port: 1900 };
+const SERVICE = /urn:schemas-upnp-org:service:WAN(IP|PPP)Connection:\d/;
+
+function discover(target = SSDP, timeout = 3000) {
+  return new Promise((resolve, reject) => {
+    const sock = dgram.createSocket('udp4');
+    const done = (err, val) => { clearTimeout(timer); try { sock.close(); } catch {} err ? reject(err) : resolve(val); };
+    const timer = setTimeout(() => done(new Error('Kein Router mit UPnP gefunden')), timeout);
+    sock.on('error', e => done(e));
+    sock.on('message', msg => {
+      const loc = msg.toString().match(/^location:\s*(\S+)/im);
+      if (loc) done(null, loc[1]);
+    });
+    const q = ['M-SEARCH * HTTP/1.1', `HOST: ${SSDP.host}:${SSDP.port}`, 'MAN: "ssdp:discover"', 'MX: 2',
+      'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1', '', ''].join('\r\n');
+    sock.send(q, target.port, target.host);
+  });
+}
+
+async function findService(location) {
+  const xml = await (await fetch(location, { signal: AbortSignal.timeout(5000) })).text();
+  for (const block of xml.match(/<service>[\s\S]*?<\/service>/g) || []) {
+    const type = block.match(/<serviceType>([^<]+)<\/serviceType>/)?.[1];
+    const control = block.match(/<controlURL>([^<]+)<\/controlURL>/)?.[1];
+    if (type && control && SERVICE.test(type)) return { type, control: new URL(control, location).href };
+  }
+  throw new Error('Der Router bietet keine Portfreigabe per UPnP an');
+}
+
+async function soap(svc, action, args = {}) {
+  const body = `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:${action} xmlns:u="${svc.type}">${
+    Object.entries(args).map(([k, v]) => `<${k}>${v}</${k}>`).join('')}</u:${action}></s:Body></s:Envelope>`;
+  const res = await fetch(svc.control, {
+    method: 'POST', body, signal: AbortSignal.timeout(5000),
+    headers: { 'Content-Type': 'text/xml; charset="utf-8"', SOAPAction: `"${svc.type}#${action}"` },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    const code = text.match(/<errorCode>(\d+)<\/errorCode>/)?.[1];
+    const desc = text.match(/<errorDescription>([^<]*)<\/errorDescription>/)?.[1];
+    throw Object.assign(new Error(`Router lehnt ab (${[code, desc].filter(Boolean).join(' ') || res.status})`), { code });
+  }
+  return text;
+}
+
+// Our address as seen from the router: the source address the OS picks for packets to it.
+function localAddressFor(host) {
+  return new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    s.connect(1900, host, err => {
+      if (err) { s.close(); return reject(err); }
+      const a = s.address().address; s.close(); resolve(a);
+    });
+  });
+}
+
+const PRIVATE = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+
+async function openPort(port, target, protos = ['UDP', 'TCP']) {
+  const svc = await findService(await discover(target));
+  const client = await localAddressFor(new URL(svc.control).hostname);
+  for (const proto of protos) {
+    const args = lease => ({
+      NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto, NewInternalPort: port,
+      NewInternalClient: client, NewEnabled: 1, NewPortMappingDescription: 'MX Bikes Server', NewLeaseDuration: lease,
+    });
+    // Permanent first; some routers only take timed leases (renewed at every server start).
+    try { await soap(svc, 'AddPortMapping', args(0)); }
+    catch { await soap(svc, 'AddPortMapping', args(604800)); }
+  }
+  const check = await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: protos[0] });
+  const mapped = check.match(/<NewInternalClient>([^<]+)</)?.[1];
+  if (mapped && mapped !== client) throw new Error(`Der Port ist schon an ein anderes Gerät (${mapped}) vergeben`);
+  let external = '';
+  try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {}
+  return { client, external, cgnat: PRIVATE.test(external) };
+}
+
+module.exports = { openPort, PRIVATE };

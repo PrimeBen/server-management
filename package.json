@@ -1,0 +1,19 @@
+{
+  "name": "mxb-server-panel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web-Panel für einen MX Bikes Dedicated Server unter Linux (Wine)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "set-password": "node server/index.js --set-password",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "megajs": "^1.3.7"
+  }
+}
