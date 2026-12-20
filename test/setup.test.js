@@ -136,11 +136,11 @@ test('downloads: a host that stops sending is cut after the idle time, an HTML p
   const base = `http://127.0.0.1:${port}`;
   try {
     const t = Date.now();
-    await assert.rejects(download({ url: `${base}/stall/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300 }), /hängt/);
+    await assert.rejects(download({ url: `${base}/stall/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300, allowPrivate: true }), /hängt/);
     assert.ok(Date.now() - t < 3000);
-    await assert.rejects(download({ url: `${base}/noheaders/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300 }), /hängt/);
-    await assert.rejects(download({ url: `${base}/page/x.zip`, host: 'direct' }, dir), /Webseite statt einer Datei/);
-    await assert.rejects(installGame(path.join(dir, 'game'), () => {}, `${base}/stall/`, () => {}, { idleMs: 300 }), /hängt/);
+    await assert.rejects(download({ url: `${base}/noheaders/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300, allowPrivate: true }), /hängt/);
+    await assert.rejects(download({ url: `${base}/page/x.zip`, host: 'direct' }, dir, () => {}, { allowPrivate: true }), /Webseite statt einer Datei/);
+    await assert.rejects(installGame(path.join(dir, 'game'), () => {}, `${base}/stall/`, () => {}, { idleMs: 300, allowPrivate: true }), /hängt/);
     assert.deepEqual(fs.readdirSync(dir), [], 'no temp folders left');
   } finally {
     server.closeAllConnections(); server.close();
@@ -152,7 +152,7 @@ test('downloads: unreachable host and broken archive give German messages (B38)'
   const { download } = require('../server/download');
   const { extract } = require('../server/files');
   const dir = tmp();
-  await assert.rejects(download({ url: 'http://127.0.0.1:1/x.zip', host: 'direct' }, dir), /nicht erreichbar/);
+  await assert.rejects(download({ url: 'http://127.0.0.1:1/x.zip', host: 'direct' }, dir, () => {}, { allowPrivate: true }), /nicht erreichbar/);
   fs.writeFileSync(path.join(dir, 'bad.zip'), '<html>not a zip</html>');
   await assert.rejects(extract(path.join(dir, 'bad.zip'), path.join(dir, 'out')), /^Error: Entpacken fehlgeschlagen[^]*(beschädigt)/);
   fs.rmSync(dir, { recursive: true, force: true });

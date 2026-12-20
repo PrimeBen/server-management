@@ -2,7 +2,10 @@
 const fs = require('fs');
 const path = require('path');
 const { pipeline } = require('stream/promises');
-const { idleFetch, germanError, hangError, IDLE_MS } = require('./net');
+const { germanError, hangError, IDLE_MS } = require('./net');
+const { safeGet, limit, text } = require('./safeget');
+
+const MAX_DOWNLOAD = 4e9; // mods are some hundred MB at most; this only stops a link that never ends
 
 function safeName(name) {
   let decoded = String(name || '');
@@ -11,8 +14,9 @@ function safeName(name) {
   return n && !n.startsWith('.') ? n : 'download.zip';
 }
 
-async function mediafireDirect(url, idleMs) {
-  const html = await (await idleFetch(url, { idleMs })).text();
+async function mediafireDirect(url, idleMs, guard) {
+  const r = await safeGet(url, { idleMs, error: hangError, ...guard });
+  const html = await text(r.res);
   const href = html.match(/href="(https:\/\/download\d+\.mediafire\.com\/[^"]+)"/);
   if (href) return href[1];
   const scrambled = html.match(/data-scrambled-url="([^"]+)"/);
@@ -25,19 +29,19 @@ async function mediafireDirect(url, idleMs) {
 
 const HTML_PAGE = 'Der Link liefert eine Webseite statt einer Datei (Datei gelöscht, oder der Hoster will einen Klick im Browser). Lade die Datei selbst herunter und unter „Auf dem Server“ hoch.';
 
-async function fetchToFile(url, dir, onProgress, idleMs) {
-  const r = await idleFetch(url, { idleMs });
+async function fetchToFile(url, dir, onProgress, idleMs, guard) {
+  const r = await safeGet(url, { idleMs, error: hangError, ...guard });
   const { res } = r;
-  if (!res.ok || !res.body) { r.stop(); throw new Error(`Download fehlgeschlagen (${res.status})`); }
-  if (/text\/html/i.test(res.headers.get('content-type') || '')) { r.stop(); res.body.cancel().catch(() => {}); throw new Error(HTML_PAGE); }
-  const cd = res.headers.get('content-disposition') || '';
-  const name = safeName((cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i) || [])[1] || new URL(res.url).pathname);
-  const total = Number(res.headers.get('content-length')) || 0;
+  if (r.status < 200 || r.status >= 300) { res.destroy(); throw new Error(`Download fehlgeschlagen (${r.status})`); }
+  if (/text\/html/i.test(r.headers['content-type'] || '')) { res.destroy(); throw new Error(HTML_PAGE); }
+  const cd = r.headers['content-disposition'] || '';
+  const name = safeName((cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i) || [])[1] || new URL(r.url).pathname);
+  const total = Number(r.headers['content-length']) || 0;
+  if (total > MAX_DOWNLOAD) { res.destroy(); throw new Error('Die Datei ist größer als 4 GB. Das lädt das Panel nicht.'); }
   const file = path.join(dir, name);
   let done = 0;
-  const body = r.stream();
-  body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
-  await pipeline(body, fs.createWriteStream(file));
+  res.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
+  await pipeline(res, limit(MAX_DOWNLOAD, 'Die Datei ist größer als 4 GB. Das lädt das Panel nicht.'), fs.createWriteStream(file, { mode: 0o600 }));
   return file;
 }
 
@@ -61,12 +65,14 @@ async function megaToFile(url, dir, onProgress, idleMs) {
   return file;
 }
 
-async function download({ url, host }, tmpDir, onProgress = () => {}, { idleMs = IDLE_MS } = {}) {
+// allowPrivate: only for tests against a server on this machine.
+async function download({ url, host }, tmpDir, onProgress = () => {}, { idleMs = IDLE_MS, allowPrivate = false } = {}) {
+  const guard = { allowPrivate };
   const dir = fs.mkdtempSync(path.join(tmpDir, 'dl-'));
   try {
     if (host === 'mega') return await megaToFile(url, dir, onProgress, idleMs);
-    if (host === 'mediafire') return await fetchToFile(await mediafireDirect(url, idleMs), dir, onProgress, idleMs);
-    if (host === 'direct') return await fetchToFile(url, dir, onProgress, idleMs);
+    if (host === 'mediafire') return await fetchToFile(await mediafireDirect(url, idleMs, guard), dir, onProgress, idleMs, guard);
+    if (host === 'direct') return await fetchToFile(url, dir, onProgress, idleMs, guard);
     throw new Error('Von diesem Hoster kann das Panel nicht laden. Lade die Datei selbst herunter und unter „Auf dem Server“ hoch.');
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true }); // no leftover temp folder after a failed download
