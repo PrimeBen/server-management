@@ -90,8 +90,9 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     // two servers on one port would fail in confusing ways
     const clash = g.routerPorts().find(a => otherPorts(g.id).some(b => a.port === b.port && a.proto === b.proto));
     if (clash) throw new Error(`Port ${clash.port} wird schon von einem anderen laufenden Server benutzt`);
-    if (playit.gameInfo(g.id).on) await playit.startAgent();
     g.start();
+    // not awaited: a slow first download of the agent must not hold up or fail the start (or outlive a Stop)
+    if (playit.gameInfo(g.id).on) playit.startAgent().catch(e => g.proc.push(`[Panel] playit: ${e.message}`));
   }
   app.post('/api/g/:id/start', wrap(req => startGame(req.params.id)));
   app.post('/api/g/:id/stop', wrap(req => server(req.params.id).stop()));
@@ -337,5 +338,5 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   playit.onLinked(id => reach(id, 'playit')); // right after the claim: tunnels for the game the user linked from
   if (playit.status().linked) playit.startAgent().catch(e => console.error('playit:', e.message));
   if (process.platform !== 'win32') playit.resumeClaim();
-  return { GAMES };
+  return { GAMES, startGame };
 };

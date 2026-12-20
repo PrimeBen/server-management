@@ -32,3 +32,20 @@ test('mxbikes: router gets UDP+TCP on the game port, playit moves the game to th
   assert.strictEqual(mx.routerPorts()[0].port, 41234);
   assert.strictEqual(mx.password(), ''); // no game folder yet: no crash
 });
+
+test('wiring: the MX Bikes start route gets startGame from the shared routes and reaches the game', async () => {
+  const routes = {};
+  const app = {};
+  for (const m of ['get', 'post', 'put', 'delete']) app[m] = (p, h) => { routes[`${m} ${p}`] = h; };
+  const wrap = fn => async (req, res) => {
+    try { res.json((await fn(req, res)) ?? { ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  };
+  const deps = { wrap, broadcast: () => {}, job: () => {}, jobs: new Map(), receive: () => {}, sendJson: () => {} };
+  const shared = require('../server/games-routes')(app, deps);
+  assert.strictEqual(typeof shared.startGame, 'function');
+  require('../server/mxbikes-routes')(app, { ...deps, startGame: shared.startGame });
+  let out;
+  const res = { status: () => res, json: b => { out = b; } };
+  await routes['post /api/server/start']({ body: {} }, res);
+  assert.match(out.error, /mxbikes\.exe/); // the game's own check, not "startGame is not a function"
+});

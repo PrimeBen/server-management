@@ -46,6 +46,6 @@ function validate(entries, games = ['mxbikes']) {
   });
 }
 
-const run = s => { servers = s; return setInterval(() => tick(), 20000); };
+const run = s => { servers = s; return setInterval(() => tick(), 20000).unref(); };
 
 module.exports = { due, validate, run, tick };
