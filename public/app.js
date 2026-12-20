@@ -1406,9 +1406,9 @@ async function loadLineup(fresh) {
 function fillLayouts(current) {
   const t = lineup?.tracks.find(x => x.id === $('#luTrack').value);
   const layouts = t?.layouts || [];
-  $('#luLayout').innerHTML = layouts.length
-    ? layouts.map(x => `<option value="${esc(x.id)}" ${x.id === current ? 'selected' : ''}>${esc(x.name)}</option>`).join('')
-    : '<option value="">Standard</option>';
+  // a track whose own folder is also a layout gets "Standard" (CONFIG_TRACK empty) next to its layouts
+  $('#luLayout').innerHTML = (t?.hasDefault || !layouts.length ? `<option value="" ${current ? '' : 'selected'}>Standard</option>` : '')
+    + layouts.map(x => `<option value="${esc(x.id)}" ${x.id === current ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
   $('#luLayout').disabled = !layouts.length;
 }
 function sumSlots() {

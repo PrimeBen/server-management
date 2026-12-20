@@ -521,9 +521,13 @@ const trackName = id => {
   return first ? first.replace(/\s+(GP|Sprint|Nordschleife|Layout.*|Full|Short|Long)$/i, '') : id;
 };
 
+// Content Manager packs for CSP write TRACK=csp/<version>/../<track>: the folder is the part after the last "../".
+const trackId = t => String(t || '').split('../').pop();
+const activeTrack = () => trackId(cfgGet(parsedCfg() || [], 'SERVER', 'TRACK'));
+
 function list() {
   const used = new Set(entryCars().map(m => m.toLowerCase()));
-  const track = (cfgGet(parsedCfg() || [], 'SERVER', 'TRACK') || '').toLowerCase();
+  const track = activeTrack().toLowerCase();
   return [
     ...ls('tracks').map(n => ({ id: `track:${n}`, name: trackName(n), detail: n.toLowerCase() === track ? 'Strecke · aktiv' : 'Strecke' })),
     ...ls('cars').map(n => ({ id: `car:${n}`, name: carName(n), detail: used.has(n.toLowerCase()) ? 'Auto · in der Startliste' : 'Auto' })),
@@ -533,6 +537,9 @@ function list() {
 function remove(id) {
   const m = String(id).match(/^(car|track):(.+)$/);
   if (!m) throw new Error('Ungültiger Name');
+  if (m[1] === 'track' && m[2].toLowerCase() === activeTrack().toLowerCase()) {
+    throw new Error('Auf dieser Strecke fährt gerade das Rennen. Wähl unter „Rennen“ erst eine andere Strecke, dann kannst du sie löschen.');
+  }
   fs.rmSync(path.join(dir(), 'content', m[1] === 'car' ? 'cars' : 'tracks', safeId(m[2])), { recursive: true, force: true });
 }
 
@@ -618,9 +625,10 @@ function lineup() {
   const models = entryCars();
   const count = id => models.filter(m => m.toLowerCase() === id.toLowerCase()).length;
   return {
-    track: cfgGet(c, 'SERVER', 'TRACK') || '',
+    track: trackId(cfgGet(c, 'SERVER', 'TRACK')),
     layout: cfgGet(c, 'SERVER', 'CONFIG_TRACK') || '',
-    tracks: ls('tracks').map(id => ({ id, name: trackName(id), layouts: layoutsOf(id) })),
+    // hasDefault: the track folder itself is a layout too ("Standard")
+    tracks: ls('tracks').map(id => ({ id, name: trackName(id), layouts: layoutsOf(id), hasDefault: hasSurfaces(contentDir('tracks', id)) })),
     cars: ls('cars').map(id => ({ id, name: carName(id), skins: skinsOf(id), slots: count(id) })),
     slots: models.length,
   };
@@ -677,7 +685,9 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   fs.mkdirSync(cfgPath(''), { recursive: true });
   fs.writeFileSync(cfgPath('entry_list.ini'), crlf(entries));
 
-  const values = { CARS: pick.map(([id]) => id).join(';'), TRACK: track, CONFIG_TRACK: layout, MAX_CLIENTS: total };
+  const cur = String(cfgGet(parsedCfg() || [], 'SERVER', 'TRACK') || '');
+  const prefix = cur.slice(0, cur.length - trackId(cur).length); // keep a CSP prefix ("csp/2144/../")
+  const values = { CARS: pick.map(([id]) => id).join(';'), TRACK: prefix + track, CONFIG_TRACK: layout, MAX_CLIENTS: total };
   if (readCfg() == null) {
     const lines = [];
     for (const [sec, body] of Object.entries(DEFAULT_CFG)) {
@@ -713,7 +723,7 @@ async function upload(filePath, origName = '') {
 
     const c = parsedCfg();
     const cars = [...new Set(entryCars())];
-    return [`Strecke: ${cfgGet(c, 'SERVER', 'TRACK') || '?'}`, ...cars.map(m => `Auto: ${m}`)];
+    return [`Strecke: ${trackId(cfgGet(c, 'SERVER', 'TRACK')) || '?'}`, ...cars.map(m => `Auto: ${m}`)];
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(filePath, { force: true });

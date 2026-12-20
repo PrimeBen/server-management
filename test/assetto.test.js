@@ -406,6 +406,32 @@ test('rcon client: an empty type-0 packet before the auth reply is skipped (Sour
   } finally { server.close(); }
 });
 
+test('CSP track prefix: recognised everywhere, kept when saving; active track not deletable; Standard layout', () => {
+  // state from the PC script test: ks_nurburgring (layouts gp, sprint) and ks_bmw_m3, lineup chosen
+  const text = fs.readFileSync(cfgFile(), 'latin1');
+  fs.writeFileSync(cfgFile(), text.replace(/^TRACK=.*$/m, 'TRACK=csp/2144/../ks_nurburgring\r'), 'latin1');
+  assert.strictEqual(ac.lineup().track, 'ks_nurburgring');
+  assert.strictEqual(ac.autoLineup(), '', 'race counts as chosen');
+  assert.strictEqual(ac.content.list().find(x => x.id === 'track:ks_nurburgring').detail, 'Strecke · aktiv');
+  assert.throws(() => ac.content.remove('track:ks_nurburgring'), /fährt gerade das Rennen/);
+  assert.ok(fs.existsSync(content('tracks', 'ks_nurburgring')));
+  ac.setLineup({ track: 'ks_nurburgring', layout: 'sprint', cars: { ks_bmw_m3: 4 } });
+  assert.match(fs.readFileSync(cfgFile(), 'latin1'), /^TRACK=csp\/2144\/\.\.\/ks_nurburgring\r$/m);
+  assert.strictEqual(ac.lineup().tracks.find(t => t.id === 'ks_nurburgring').hasDefault, false);
+  // a track folder that is a layout itself, plus extra layouts: "Standard" is selectable
+  for (const d of ['data', 'reverse/data']) fs.mkdirSync(content('tracks', 'std_track', d), { recursive: true });
+  fs.writeFileSync(content('tracks', 'std_track', 'data', 'surfaces.ini'), '[SURFACE_0]');
+  fs.writeFileSync(content('tracks', 'std_track', 'reverse', 'data', 'surfaces.ini'), '[SURFACE_0]');
+  const t = ac.lineup().tracks.find(x => x.id === 'std_track');
+  assert.strictEqual(t.hasDefault, true);
+  assert.deepStrictEqual(t.layouts.map(l => l.id), ['reverse']);
+  ac.setLineup({ track: 'std_track', layout: '', cars: { ks_bmw_m3: 2 } });
+  assert.strictEqual(ac.lineup().layout, '');
+  ac.setLineup({ track: 'ks_nurburgring', layout: 'gp', cars: { ks_bmw_m3: 10 } });
+  ac.content.remove('track:std_track'); // no longer active
+  assert.ok(!fs.existsSync(content('tracks', 'std_track')));
+});
+
 test('rcon client: a packet with a size below the header fails instead of hanging', async () => {
   const server = net.createServer(sock => sock.on('data', () => { const b = Buffer.alloc(12); b.writeInt32LE(-4, 0); sock.write(b); }));
   const port = await listen(server);
