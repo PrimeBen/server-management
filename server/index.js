@@ -43,7 +43,7 @@ function askHidden(prompt) {
 // Password: from the environment (PANEL_PASSWORD), asked for on a terminal, or as an argument (which every user of
 // the machine sees in the process list while it runs: only for scripts that cannot do better).
 if (process.argv.includes('--set-password')) {
-  let pw = process.env.PANEL_PASSWORD || process.argv[process.argv.indexOf('--set-password') + 1];
+  let pw = process.argv[process.argv.indexOf('--set-password') + 1] || process.env.PANEL_PASSWORD;
   if (!pw && process.stdin.isTTY) {
     pw = askHidden('Neues Passwort (mindestens 8 Zeichen): ');
     if (pw !== askHidden('Noch einmal: ')) { console.error('Die Passwörter sind nicht gleich.'); process.exit(1); }

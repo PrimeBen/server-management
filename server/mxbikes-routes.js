@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
+const { publicMessage } = require('./security');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
@@ -274,7 +275,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   // The list is the same object until the cache file changes, so it is stringified and gzipped once (~550 KB -> ~70 KB).
   app.get('/api/mxb/:kind', async (req, res) => {
     try { await sendJson(req, res, await mxb.list(req.params.kind === 'bike' ? 'bike' : 'track', store.paths.cache), true); }
-    catch (e) { res.status(400).json({ error: e.message }); }
+    catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
   app.get('/api/mxb-details', wrap(req => mxb.details(String(req.query.url || ''))));
 
@@ -305,7 +306,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     job(id, { id, title: String(title || ''), state: 'lädt', progress: 0, bytes: 0, error: '', placed: null });
     installMod({ postUrl, link, offered: links.map(l => l.url), kind, title, image, types }, patch => job(id, patch))
       .then(placed => job(id, { state: 'fertig', placed }))
-      .catch(e => job(id, { state: 'fehler', error: e.message }));
+      .catch(e => job(id, { state: 'fehler', error: publicMessage(e) }));
     return { id };
   }));
 
@@ -431,7 +432,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
           ini.setRotation(c, [t.name]);
           writeConfig(c);
           step('track', 'ok', `„${t.title}“, weitere unter „Mods finden“`);
-        } catch (e) { step('track', 'fail', e.message); } // not fatal: the rest still works
+        } catch (e) { step('track', 'fail', publicMessage(e)); } // not fatal: the rest still works
       }
 
       step('port', 'run');
@@ -452,14 +453,14 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
           await startGame('mxbikes');
           step('start', 'run', 'wartet auf den Server …');
           step('start', 'ok', (await game.waitReady()) ? '' : 'gestartet, das Live-Timing antwortet noch nicht');
-        } catch (e) { step('start', 'fail', e.message); }
+        } catch (e) { step('start', 'fail', publicMessage(e)); }
       }
       update({ state: 'fertig', progress: 1, result });
     })().catch(e => {
       const s = steps.find(x => x.key === e.step) || steps.find(x => x.state === 'run');
-      if (s) { s.state = 'fail'; s.note = e.message; }
+      if (s) { s.state = 'fail'; s.note = publicMessage(e); }
       game.proc.push(`[Panel] Einrichtung abgebrochen${s ? `, ${s.name}` : ''}: ${e.message}`);
-      update({ state: 'fehler', error: e.message });
+      update({ state: 'fehler', error: publicMessage(e) });
     });
     return { id: 'setup' };
   }));

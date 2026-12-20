@@ -1,6 +1,6 @@
 # Sicherheit
 
-Stand dieser Prüfung: Zweig `sicher`. Alle Funde unten wurden mit einem Angriff nachgestellt (Test, der vor der Korrektur rot war), bevor sie behoben wurden. Die Tests liegen in `test/security.test.js`, `test/extract.test.js`, `test/ssrf.test.js`, `test/hardening.test.js` und einzelnen Ergänzungen in `test/assetto.test.js` und `test/update.test.js`. Die Tests starten das Panel als eigenen Prozess auf einem Zufallsport mit leerem Datenordner (`test/panel-harness.js`).
+Stand dieser Prüfung: Zweig `sicher`. Die Tests wurden gegen den Stand vor dieser Prüfung (Commit 52c5d47, als Kopie in einem Temp-Ordner) laufen gelassen; was dort rot war, steht in der Spalte „Angriff nachgestellt“ als „ja“. Wo „nur Einheitentest“ steht, prüft der Test ein neues Modul und sagt über den alten Stand nichts. Wo „nein“ steht, wurde nichts nachgestellt. Die Tests liegen in `test/security.test.js`, `test/extract.test.js`, `test/ssrf.test.js`, `test/hardening.test.js` und einzelnen Ergänzungen in `test/assetto.test.js` und `test/update.test.js`. Die Tests starten das Panel als eigenen Prozess auf einem Zufallsport mit leerem Datenordner (`test/panel-harness.js`).
 
 ## Wer kann was
 
@@ -17,27 +17,29 @@ Stand dieser Prüfung: Zweig `sicher`. Alle Funde unten wurden mit einem Angriff
 | 3 | hoch | `server/download.js`: Download-Links aus fremdem HTML (`direct`) und Weiterleitungen gingen auch an `127.0.0.1`, `192.168.x`, `169.254.169.254` | ja | ja, `server/safeget.js` |
 | 4 | hoch | `server/files.js` `extract`: Symlinks, Hardlinks, Pfade mit `..`, Archivbomben wurden entpackt | ja: Symlink im Archiv lag danach im Zielordner | ja |
 | 5 | hoch | Uploads ohne Größengrenze, ohne Platzprüfung; `requestTimeout = 0` | ja: Upload mit `Content-Length: 3e9` wurde angenommen und blockierte | ja, Grenzen je Route, 413 |
-| 6 | mittel | Fehlerseite von Express (Pfade, Stack) bei kaputtem JSON und bei Systemfehlern in Routen (`ENOENT … C:\…`) | ja | ja, allgemeine Meldung mit Kurz-ID, Details im Log |
-| 7 | mittel | langsamer Anfragekörper ohne Frist (Slowloris, `requestTimeout = 0`) | ja | ja, 30 s außer bei Uploads |
+| 6 | mittel | Fehlerseite von Express (Pfade, Stack) bei kaputtem JSON und bei Systemfehlern in Routen (`ENOENT` mit vollem Pfad, z. B. `POST /api/rotation` mit fehlendem Spielordner) | ja (beide Tests rot) | ja, allgemeine Meldung mit Kurz-ID, Details im Log |
+| 7 | mittel | langsamer Anfragekörper ohne Frist (Slowloris, `requestTimeout = 0`) | nur Einheitentest (die Frist gab es nicht); am alten Panel als Ganzem nicht gemessen | ja, 30 s außer bei Uploads |
 | 8 | mittel | beliebig viele SSE-Verbindungen | ja | ja, 20 |
-| 9 | mittel | Minecraft-Mods: Download-Adresse und Prüfsumme kamen aus der Antwort, fehlte die Prüfsumme, wurde nichts geprüft | ja | ja: nur Modrinth, Prüfsumme Pflicht (sha512 oder sha1) |
-| 10 | mittel | Update: `git pull` von beliebigem `origin` | ja: umgebogener Remote (auch per `url.<…>.insteadOf`) wurde akzeptiert | ja, nur von der erwarteten Quelle |
-| 11 | mittel | playit-Programm ohne Prüfsumme | ja (Stub von `fetch`) | ja: SHA-256 von GitHub, sonst wird die Prüfsumme geloggt |
+| 9 | mittel | Minecraft-Mods: Download-Adresse und Prüfsumme kamen aus der Antwort, fehlte die Prüfsumme, wurde nichts geprüft | ja (auch: Download ohne Ende lief ohne Grenze weiter) | ja: nur Modrinth, Prüfsumme Pflicht (sha512 oder sha1) |
+| 10 | mittel | Update: `git pull` von beliebigem `origin` | ja: umgebogener Remote (auch per `url.<…>.insteadOf`) wurde akzeptiert (der Vergleich der Schreibweisen ist ein Einheitentest) | ja, nur von der erwarteten Quelle |
+| 11 | mittel | playit-Programm ohne Prüfsumme | ja (Stub von `fetch`, auf dem alten Stand rot) | ja: SHA-256 von GitHub, sonst wird die Prüfsumme geloggt |
 | 12 | mittel | AssettoServer-Download: keine Host-Prüfung, keine Prüfsumme | ja | ja (Prüfsumme nur, wenn GitHub eine nennt) |
-| 13 | mittel | Passwortwechsel ließ den Cookie des Browsers gleich | ja | ja, neues Cookie |
+| 13 | mittel | Passwortwechsel ließ den Cookie des Browsers gleich | ja (eigener Test, rot: kein neues Cookie) | ja, neues Cookie |
 | 14 | mittel | Dateien in `data/` mit Standardrechten (Passwort-Hash, Webhook, `sources.json`) | nein auf Windows, auf dem Server zu prüfen | ja: Ordner 0700, Dateien 0600 |
-| 15 | niedrig | Links aus fremden Daten (`javascript:`) als `href` | ja (Funktion `safeUrl`) | ja, im Browser und beim Einlesen der Download-Links |
+| 15 | niedrig | Links aus fremden Daten (`javascript:`) als `href` | nur Einheitentest (Funktion `safeUrl`, den Fund selbst zeigt die Quelltext-Prüfung: vorher kein Schutz) | ja, im Browser und beim Einlesen der Download-Links |
 | 16 | niedrig | `set-password -- <passwort>` steht in der Prozessliste | – | ja: fragt nach, oder `PANEL_PASSWORD`; Argument bleibt möglich |
 | 17 | niedrig | Passwort mindestens 6 Zeichen | – | jetzt 8 (neue Passwörter) |
-| 18 | niedrig | Game-Port konnte der Panel-Port sein | ja | ja |
+| 18 | niedrig | Game-Port konnte der Panel-Port sein | ja (rot auf altem Stand) | ja |
 | 19 | niedrig | GET-Anfragen von anderen Seiten (Update-Prüfung, Mod-Suche gehen nach draußen) | ja | ja, `Sec-Fetch-Site` auch bei GET unter `/api` |
-| 20 | niedrig | Zeilenumbruch in Befehlen an Konsole und Remote-Admin | die Routen filterten schon; tiefer nicht | ja, zusätzlich in `proc.write` und im UDP-Paket |
+| 20 | niedrig | Zeilenumbruch in Befehlen an Konsole und Remote-Admin | die Routen filterten schon, nur tiefer fehlte es (Test rot, aber über die Routen nicht erreichbar) | ja, zusätzlich in `proc.write` und im UDP-Paket |
 | 21 | niedrig | Minecraft-Backup: Weltname mit `-` am Anfang als `tar`-Option | nein (nur lesend gefunden) | ja, `./` davor |
 | 22 | niedrig | `npm install` beim Update führte Install-Skripte aus | – (keine Abhängigkeit hat welche) | ja, `--ignore-scripts` |
 
 ### Sicherheitsköpfe
 
 Auf jeder Antwort: `Content-Security-Policy` (`default-src 'self'`, Skripte nur von `'self'` und dem Hash des Theme-Skripts in `index.html`, `style-src 'self' 'unsafe-inline'` weil Oberfläche und `app.js` `style="…"` verwenden, `img-src 'self' data: https:` weil die Mod-Bilder von mxb-mods.com und dem Modrinth-CDN kommen, `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy`. Unter `/api/` zusätzlich `Cache-Control: no-store`. Die Ergebnisseiten (`/api/results/file`) bekommen `sandbox; frame-ancestors 'self'` und `SAMEORIGIN`, damit das Iframe im Panel weiter geht. Der Hash der Inline-Skripte wird beim Start aus `public/index.html` berechnet; ein zweites Inline-Skript muss in den Test (`headers:`) passen, sonst schlägt er fehl.
+
+Weitere Änderungen ohne Fund im engeren Sinn: Das Anmelden nimmt nur Zeichenketten bis 1000 Zeichen an (ein JSON-Objekt oder eine Liste als Passwort ist kein Passwort), Fehlermeldungen in Jobs und Einrichtungsschritten gehen durch dieselbe Bereinigung wie die Routen, `install.sh` bricht ab, wenn es als root laufen würde (`ALLOW_ROOT=1` zum Übergehen).
 
 ## Geprüft, kein Fund
 
@@ -86,3 +88,6 @@ Diese Punkte konnten hier (Windows, ohne Wine, Java, systemd) nicht ausprobiert 
 7. **Download-Sperre:** Ein Mod-Download von einem Host, der im Heimnetz auf eine private Adresse zeigt (z. B. Split-DNS), wird abgelehnt.
 8. **Update:** Zeigt `git remote get-url origin` im Panel-Ordner nicht auf `https://github.com/PrimeBen/server-management.git`, meldet das Panel das und zeigt den Befehl zum Umstellen. Für einen Fork: `MXB_UPDATE_REPO`.
 9. **Passwort:** `npm run set-password` im Terminal fragt nach; über SSH-Skripte `PANEL_PASSWORD=… npm run set-password`.
+10. **Reverse-Proxy mit HTTPS** (falls benutzt): `MXB_TRUST_PROXY=1` und `MXB_ALLOWED_HOSTS=<öffentlicher Name>` per `sudo systemctl edit mxb-panel`, im Proxy `proxy_set_header Host $host;` und `X-Forwarded-Proto`. Anmelden, Seite neu laden, Einstellung speichern: das Cookie muss `Secure` tragen, kein 403.
+11. **Tailscale:** Panel über den MagicDNS-Namen (`….ts.net`) und über die 100.x-Adresse öffnen.
+12. **root:** `install.sh` als reiner root-Benutzer bricht jetzt ab; mit `ALLOW_ROOT=1` geht es weiter.

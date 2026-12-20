@@ -50,10 +50,23 @@ test('errors: a broken body gives a short German answer, no stack trace and no p
   assert.ok(!/\bat |node_modules|\.js|SyntaxError/.test(r.text), r.text);
   const big = await p.request('POST', '/api/login', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'x'.repeat(5000) }) });
   assert.equal(big.status, 413);
-  // a server-side file error must not show its path
+});
+
+test('errors: a file error inside a route shows no path of the server', async t => {
+  // gameDir points to a folder that does not exist: saving the rotation fails with ENOENT and the full path
+  const p = await startPanel({ setup: data => {
+    const f = path.join(data, 'panel.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), gameDir: path.join(data, 'gibt', 'es', 'nicht') }));
+  } });
+  t.after(p.stop);
   const cookie = await p.login();
-  const r2 = await p.json('POST', '/api/profiles/load', { name: 'gibtesnicht' }, { cookie });
-  assert.ok(!/[\\/]mxbp-sec-/.test(r2.text), r2.text);
+  const r = await p.json('POST', '/api/rotation', { tracks: ['x'] }, { cookie });
+  assert.equal(r.status, 400);
+  assert.ok(!/mxbp-sec|ENOENT|gibt/.test(r.text), r.text);
+  assert.match(r.json().error, /Fehler aufgetreten \([0-9a-f]{6}\)/);
+  // a German message of the panel itself passes unchanged
+  const x = await p.json('POST', '/api/settings/password', { current: 'falsch', next: 'neues-passwort' }, { cookie });
+  assert.equal(x.json().error, 'Das aktuelle Passwort stimmt nicht');
 });
 
 test('headers: CSP and friends on pages and API, no-store on the API, results frame allowed', async t => {
@@ -144,7 +157,12 @@ test('cookie: HttpOnly, SameSite=Strict, Path, Max-Age; Secure only behind a tru
   assert.equal((await plain.json('POST', '/api/login', { password: ['a'] })).status, 401);
   assert.equal((await plain.json('POST', '/api/login', { password: { $ne: 1 } })).status, 401);
 
-  // password change: this browser gets a new token, the old token (and everyone else's) is void
+});
+
+test('password change: this browser gets a new token, the old one and everyone else\'s are void', async t => {
+  const plain = await startPanel();
+  t.after(plain.stop);
+  const c = (await plain.json('POST', '/api/login', { password: PASSWORD })).headers['set-cookie'][0];
   const old = c.split(';')[0], other = await plain.login();
   const ch = await plain.json('POST', '/api/settings/password', { current: PASSWORD, next: 'neues-passwort-1' }, { cookie: old });
   assert.equal(ch.status, 200, ch.text);
@@ -240,4 +258,30 @@ test('config: the game port cannot be the panel port; logged-in but odd input gi
     const x = await p.json('POST', '/api/config', { gamePort: bad, raw: RAW }, { cookie });
     assert.ok(x.status === 400 || (bad === '1e3' || bad === 1e3), `${bad} -> ${x.status}`);
   }
+});
+
+test('proxy: behind a trusted HTTPS proxy the public name in Origin passes, other origins and other names do not; Tailscale names pass the host check', async t => {
+  const p = await startPanel({ env: { MXB_TRUST_PROXY: '1', MXB_ALLOWED_HOSTS: 'panel.example.org' } });
+  t.after(p.stop);
+  // nginx with a plain proxy_pass: Host is the proxy's own address, Origin the public name
+  const login = origin => p.request('POST', '/api/login', { headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Forwarded-Proto': 'https' }, body: JSON.stringify({ password: PASSWORD }) });
+  const ok = await login('https://panel.example.org');
+  assert.equal(ok.status, 200, ok.text);
+  assert.match(ok.headers['set-cookie'][0], /; Secure/);
+  assert.equal((await login('https://evil.example')).status, 403);
+  assert.equal((await login('https://panel.example.org.evil.example')).status, 403);
+  assert.equal((await p.request('GET', '/api/me', { headers: { Host: 'server.tailnet-1234.ts.net' } })).status, 200);
+  // without MXB_TRUST_PROXY the same Origin is refused (the default install has no proxy)
+  const plain = await startPanel({ env: { MXB_ALLOWED_HOSTS: 'panel.example.org' } });
+  t.after(plain.stop);
+  assert.equal((await plain.request('POST', '/api/login', { headers: { 'Content-Type': 'application/json', Origin: 'https://panel.example.org' }, body: JSON.stringify({ password: PASSWORD }) })).status, 403);
+});
+
+test('csrf: an empty POST with a form content type is refused too', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const cookie = await p.login();
+  assert.equal((await p.request('POST', '/api/settings/logout-others', { cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 415);
+  assert.equal((await p.request('POST', '/api/settings/logout-others', { cookie, headers: { 'Content-Type': 'multipart/form-data; boundary=x' } })).status, 415);
+  assert.equal((await p.request('POST', '/api/settings/logout-others', { cookie })).status, 200, 'no content type, no body: fetch() without a body');
 });

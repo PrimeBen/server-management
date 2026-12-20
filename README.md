@@ -149,8 +149,10 @@ Minecraft nimmt automatisch die passende Java-Version aus `/usr/lib/jvm`. Fehlt 
 
 Das Panel schützt ein gemeinsames Passwort, und es läuft über http ohne Verschlüsselung. Im Heimnetz reicht das, übers Internet nicht ohne Verschlüsselung davor (Tailscale oder ein Reverse-Proxy mit HTTPS). Die Einzelheiten stehen in `docs/sicherheit.md`.
 
-- **Namen des Panels:** Das Panel antwortet nur auf IP-Adressen, `localhost`, den Namen des Rechners und Namen auf `.local`, `.lan`, `.fritz.box`. Rufst du es über einen eigenen Namen auf (z. B. `panel.example.org` hinter einem Reverse-Proxy), trag ihn ein: in der Umgebung des Dienstes `MXB_ALLOWED_HOSTS=panel.example.org` (mehrere mit Komma) oder in `data/panel.json` als `"allowedHosts": ["panel.example.org"]`.
-- **HTTPS-Proxy:** Steht ein Proxy mit HTTPS davor, setz `MXB_TRUST_PROXY=1`, dann bekommt das Login-Cookie das Merkmal `Secure`. Der Proxy muss `X-Forwarded-Proto` setzen.
+Einstellungen für den Dienst (`MXB_…`) trägst du mit `sudo systemctl edit mxb-panel` ein (öffnet eine Zusatzdatei mit `[Service]` und `Environment=MXB_ALLOWED_HOSTS=panel.example.org`). Die überlebt ein erneutes `sudo bash install.sh`, eine von Hand geänderte Dienstdatei nicht. Nach jeder Änderung (auch an `allowedHosts` in `data/panel.json`): `sudo systemctl restart mxb-panel`.
+
+- **Namen des Panels:** Das Panel antwortet nur auf IP-Adressen, `localhost`, den Namen des Rechners und Namen auf `.local`, `.lan`, `.fritz.box` und Tailscale-Namen (`….ts.net`). Rufst du es über einen eigenen Namen auf (z. B. `panel.example.org` hinter einem Reverse-Proxy), trag ihn ein: in der Umgebung des Dienstes `MXB_ALLOWED_HOSTS=panel.example.org` (mehrere mit Komma) oder in `data/panel.json` als `"allowedHosts": ["panel.example.org"]`.
+- **HTTPS-Proxy:** Steht ein Proxy mit HTTPS davor, setz `MXB_TRUST_PROXY=1`, dann bekommt das Login-Cookie das Merkmal `Secure`. Der Proxy muss `X-Forwarded-Proto` setzen. Mit nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;`, und der öffentliche Name muss in `MXB_ALLOWED_HOSTS` stehen.
 - **Update-Quelle:** Das Panel aktualisiert sich nur von `https://github.com/PrimeBen/server-management.git`. Ein Fork: `MXB_UPDATE_REPO=<adresse>`.
 
 ## Bekannte offene Punkte

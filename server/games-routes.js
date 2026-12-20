@@ -6,6 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const store = require('./store');
+const { publicMessage } = require('./security');
 const playit = require('./playit');
 const upnp = require('./upnp');
 const supervisor = require('./supervisor');
@@ -82,7 +83,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     job(id, { id, title: `${g.name} installieren`, state: 'lädt', progress: 0, error: '' });
     g.install((p, bytes) => job(id, { progress: p, bytes }), step => job(id, { step }))
       .then(version => job(id, { state: 'fertig', progress: 1, version, step: '' }))
-      .catch(e => job(id, { state: 'fehler', error: e.message }));
+      .catch(e => job(id, { state: 'fehler', error: publicMessage(e) }));
     return { id };
   }));
 
@@ -117,7 +118,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     job(jid, { id: jid, title: String(req.body?.title || itemId).slice(0, 80), state: 'lädt', progress: 0, error: '' });
     g.content.install(itemId, p => job(jid, { progress: p }))
       .then(names => job(jid, { state: 'fertig', progress: 1, placed: names }))
-      .catch(e => job(jid, { state: 'fehler', error: e.message }));
+      .catch(e => job(jid, { state: 'fehler', error: publicMessage(e) }));
     return { id: jid };
   }));
   app.delete('/api/g/:id/content/:item', wrap(req => get(req.params.id).content.remove(req.params.item)));
@@ -144,7 +145,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.delete('/api/g/:id/backups/:name', wrap(req => feature(req.params.id, 'backups').remove(req.params.name)));
   app.get('/api/g/:id/backups/:name', (req, res) => {
     try { res.download(feature(req.params.id, 'backups').file(req.params.name)); }
-    catch (e) { res.status(400).json({ error: e.message }); }
+    catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
   app.get('/api/g/:id/lineup', wrap(req => feature(req.params.id, 'lineup')()));
   app.post('/api/g/:id/lineup', wrap(req => {
@@ -326,8 +327,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       update({ state: 'fertig', progress: 1, address });
     })().catch(e => {
       const st = steps.find(x => x.key === e.step) || steps.find(x => x.state === 'run');
-      if (st) { st.state = 'fail'; st.note = e.message; }
-      update({ state: 'fehler', error: e.message });
+      if (st) { st.state = 'fail'; st.note = publicMessage(e); }
+      update({ state: 'fehler', error: publicMessage(e) });
     });
     return { id };
   }));

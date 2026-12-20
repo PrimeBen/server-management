@@ -7,8 +7,11 @@ if [ "$(id -u)" -ne 0 ]; then echo "Bitte mit sudo starten: sudo bash install.sh
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 RUN_USER="${SUDO_USER:-root}"
-if [ "$RUN_USER" = "root" ]; then
-  echo "Hinweis: Das Panel und Wine laufen dann als root. Besser als normaler Benutzer mit sudo starten."
+if [ "$RUN_USER" = "root" ] && [ "${ALLOW_ROOT:-}" != "1" ]; then
+  echo "Das Panel und Wine würden als root laufen: jeder Fehler im Panel oder in einem Mod wäre dann ein Fehler im ganzen Server."
+  echo "Lege einen normalen Benutzer an (adduser server), melde dich damit an und starte: sudo bash install.sh"
+  echo "Wenn du es trotzdem als root willst: sudo ALLOW_ROOT=1 bash install.sh"
+  exit 1
 fi
 PANEL_PORT="${PANEL_PORT:-8095}"
 

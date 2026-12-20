@@ -39,7 +39,7 @@ function csp() {
 // (the machine's own name, "server") and the usual home-network endings; the rest from MXB_ALLOWED_HOSTS
 // (comma separated) or "allowedHosts" in data/panel.json. Anything else is answered with 421: a web page
 // on another domain that points its name at this machine (DNS rebinding) must not reach the panel.
-const HOME_SUFFIX = /\.(local|lan|home|home\.arpa|fritz\.box|internal)$/i;
+const HOME_SUFFIX = /\.(local|lan|home|home\.arpa|fritz\.box|internal|ts\.net)$/i; // ts.net: Tailscale MagicDNS names
 function hostAllowed(hostHeader, extra = []) {
   let h = String(hostHeader || '').toLowerCase();
   if (!h) return false;
@@ -77,7 +77,7 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
       const name = String(req.headers.host || '').replace(/[^\w.:\[\]-]/g, '').slice(0, 100);
       res.status(421).type('text/plain; charset=utf-8').send(
         `Der Name „${name}“ ist für dieses Panel nicht freigegeben. Öffne es über die IP-Adresse des Servers oder trag den Namen auf dem Server ein: `
-        + `in der Umgebungsvariable MXB_ALLOWED_HOSTS (z. B. MXB_ALLOWED_HOSTS=${name.replace(/:\d+$/, '')}) oder als "allowedHosts" in data/panel.json.`);
+        + `in der Umgebungsvariable MXB_ALLOWED_HOSTS (z. B. MXB_ALLOWED_HOSTS=${name.replace(/:\d+$/, '')}) oder als "allowedHosts" in data/panel.json. Danach das Panel neu starten (sudo systemctl restart mxb-panel).`);
     },
     // Cross-site requests with the login cookie: the browser tells where a request comes from.
     csrf(req, res, next) {
@@ -92,11 +92,13 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
       if (origin) {
         let host = '';
         try { host = new URL(origin).host; } catch {}
-        if (host !== req.headers.host) return API_JSON(res, 403, 'Anfrage von einer anderen Seite abgelehnt');
+        // behind a reverse proxy the Host header is the proxy's own and the Origin is the public name: with a trusted proxy that name must be one we allow
+        const viaProxy = process.env.MXB_TRUST_PROXY === '1' && hostAllowed(host, extraHosts(settings()));
+        if (host !== req.headers.host && !viaProxy) return API_JSON(res, 403, 'Anfrage von einer anderen Seite abgelehnt');
       }
       // A form can send text/plain without a preflight; JSON (or an upload) it cannot.
       const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'];
-      if (hasBody && !isUpload(req) && !req.is('application/json')) return API_JSON(res, 415, 'Nur JSON erlaubt');
+      if ((hasBody || req.headers['content-type']) && !isUpload(req) && !/^application\/json\b/i.test(req.headers['content-type'] || '')) return API_JSON(res, 415, 'Nur JSON erlaubt');
       next();
     },
     // A body that trickles in (the panel has no global request timeout, uploads can take hours) is cut after 30 s.
