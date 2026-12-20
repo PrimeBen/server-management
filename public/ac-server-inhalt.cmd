@@ -49,7 +49,7 @@ Write-Host "Packe $cars Autos und $tracks Strecken (ohne Grafik und Sound) ..."
 $dirs = @('content/cars')
 if (Test-Path (Join-Path $ac 'content\tracks')) { $dirs += 'content/tracks' }
 & "$env:SystemRoot\System32\tar.exe" -a -cf $out -C $ac @ex @dirs
-if ($LASTEXITCODE -eq 1 -and (Test-Path $out)) { Write-Host "tar hat Warnungen gemeldet (Code 1), die ZIP ist trotzdem fertig." -ForegroundColor Yellow }
+if ($LASTEXITCODE -eq 1 -and (Test-Path $out)) { Write-Host "tar hat Warnungen gemeldet (Code 1). Die ZIP ist erstellt, einzelne Dateien fehlen eventuell." -ForegroundColor Yellow }
 elseif ($LASTEXITCODE -ne 0) { throw "tar ist fehlgeschlagen (Code $LASTEXITCODE)" }
 
 $mb = [math]::Round((Get-Item $out).Length / 1MB, 1)

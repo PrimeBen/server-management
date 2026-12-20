@@ -56,7 +56,10 @@ async function fakeApis() {
     if (u.pathname.startsWith('/fabric/versions/loader/')) return res.end('launcher:' + u.pathname);
     if (u.pathname === '/mojang/manifest.json') return json({ versions: [{ id: '26.1', url: `${base}/mojang/26.1.json` }] });
     if (u.pathname === '/mojang/26.1.json') return json({ javaVersion: { majorVersion: 25 } });
-    if (u.pathname.startsWith('/dl/')) return res.end(jars[path.basename(u.pathname, '.jar')]);
+    if (u.pathname.startsWith('/dl/')) {
+      if (fake.brokenC && u.pathname === '/dl/c.jar') { res.statusCode = 500; return res.end(); }
+      return res.end(jars[path.basename(u.pathname, '.jar')]);
+    }
     let m;
     if ((m = u.pathname.match(/^\/modrinth\/project\/(\w+)\/version$/))) {
       assert.deepEqual(JSON.parse(u.searchParams.get('loaders')), ['fabric']);
@@ -475,7 +478,16 @@ test('minecraft: "Aktualisieren" keeps the version; a version change backs up th
     assert.match(mc.checks().note, /Mod A/);
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))).sort(), ['C', 'P7dR8mSH']);
 
+    // a download error is not reported as "no version"
+    mc.saveSettings({ mcVersion: '26.1' });
+    fake.brokenC = true;
+    const err = await mc.install();
+    fake.brokenC = false;
+    assert.match(err, /Konnte nicht geladen werden: Mod C \(Download fehlgeschlagen \(500\)/);
+    assert.doesNotMatch(err, /keine passende Version von: .*Mod C/);
+
     // Fabric API missing: clear error, server counts as installed, note stays
+    mc.saveSettings({ mcVersion: '1.21.11' });
     fake.apiGone = true;
     await assert.rejects(mc.install(), /Server installiert, aber Fabric API fehlt/);
     assert.equal(mc.checks().installed, true);

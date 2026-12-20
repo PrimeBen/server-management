@@ -268,12 +268,16 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
   ensureServerFiles();
 
   if (reload.length) onStep(`Lade die Mods für Minecraft ${mc} …`);
-  const lost = [];
+  const lost = [], failed = [];
   for (const [id, title] of reload) {
     if (readJson(modsFile(), {})[id]) continue; // came along as a dependency of another one
-    try { await installModNow(id); } catch { lost.push(title); }
+    try { await installModNow(id); } catch (e) {
+      // "no build for this version" (resolve) vs. Modrinth unreachable, broken download …
+      if (/keine (Fabric-)?Version/.test(e.message)) lost.push(title); else failed.push(`${title} (${e.message})`);
+    }
   }
   if (lost.length) notes.push(`Für Minecraft ${mc} gibt es keine passende Version von: ${lost.join(', ')}. Diese Mods sind entfernt.`);
+  if (failed.length) notes.push(`Konnte nicht geladen werden: ${failed.join(', ')}. Bitte unter „Mods“ neu installieren.`);
 
   onStep('Installiere Fabric API …');
   let apiError = null;
