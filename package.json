@@ -1,6 +1,6 @@
 {
   "name": "mxb-server-panel",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Web-Panel für einen MX Bikes Dedicated Server unter Linux (Wine)",
   "main": "server/index.js",
