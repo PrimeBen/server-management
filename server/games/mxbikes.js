@@ -5,12 +5,12 @@ const path = require('path');
 const { spawn } = require('child_process');
 const EventEmitter = require('events');
 const crypto = require('crypto');
-const store = require('./store');
-const ini = require('./ini');
-const resources = require('./resources');
-const { LiveTiming, RemoteAdmin } = require('./live');
-const upnp = require('./upnp');
-const { readLines, killOrphan } = require('./proc');
+const store = require('../store');
+const ini = require('../ini');
+const resources = require('../resources');
+const { LiveTiming, RemoteAdmin } = require('../live');
+const upnp = require('../upnp');
+const { readLines, killOrphan } = require('../proc');
 
 const events = new EventEmitter();
 const log = [];
@@ -80,10 +80,10 @@ function configureGame() {
 }
 
 // Forwards the game port on the router if that worked during setup. Leases can expire, so renew on every start.
+// (With playit the agent is started by the shared start in games-routes.js.)
 function renewPortForward() {
   const s = store.get();
-  if (require('./playit').gameInfo('mxbikes').on) return void require('./playit').startAgent().catch(e => push(`[Panel] playit: ${e.message}`));
-  if (!s.upnp) return;
+  if (require('../playit').gameInfo('mxbikes').on || !s.upnp) return;
   upnp.openPort(s.gamePort).then(
     r => push(`[Panel] Port ${s.gamePort} im Router freigegeben (UPnP, ${r.client}).`),
     e => push(`[Panel] Portfreigabe per UPnP fehlgeschlagen: ${e.message}`));
@@ -237,4 +237,22 @@ function checks() {
   };
 }
 
-module.exports = { wasStopped: () => stopRequested, events, log, start, stop, command, status, checks, prepareWine, linkDocumentsMods, configureGame, push, liveState, setBusy, RESULTS_DIR };
+// --- networking: same shape as the other game modules (see games-routes.js) ---
+// One UDP port; the router gets UDP and TCP on it, as UPnP did from the start.
+const tunnels = () => [{ key: 'game', label: 'MX Bikes', portType: 'udp', tunnelType: null, localPort: null }];
+const routerPorts = () => [{ proto: 'udp', port: store.get().gamePort }, { proto: 'tcp', port: store.get().gamePort }];
+// playit hands out its own public port; the game then listens on that one.
+const applyPublicPorts = (p = {}) => { if (p.game != null) store.save({ gamePort: Number(p.game) }); };
+const usePlayit = () => {};
+const password = () => { try { return ini.get(ini.readFile(store.paths.configPath()), 'connection', 'password') || ''; } catch { return ''; } };
+const connectHint = () => 'MX Bikes → Multiplayer → Direkt verbinden (oder im Serverbrowser nach dem Namen suchen).';
+
+module.exports = {
+  id: 'mxbikes',
+  name: 'MX Bikes',
+  proc: { events, log, push, status, wasStopped: () => stopRequested },
+  start, stop, command, checks,
+  tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint,
+  // MX-only, used by mxbikes-routes.js and the connection check
+  password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR,
+};

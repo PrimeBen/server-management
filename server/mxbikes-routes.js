@@ -1,0 +1,428 @@
+// MX Bikes pages: one-click setup, game files, server config, admin, profiles, results, mods (mxb-mods.com).
+// Start/stop/reach/check/autostart are shared with the other games (games-routes.js).
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const store = require('./store');
+const ini = require('./ini');
+const files = require('./files');
+const mxb = require('./mxbmods');
+const playit = require('./playit');
+const upnp = require('./upnp');
+const { download } = require('./download');
+const { installGame } = require('./gameinstall');
+const game = require('./games/mxbikes');
+
+module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame }) {
+  game.proc.events.on('log', l => broadcast('log', l));
+  game.proc.events.on('status', s => broadcast('status', s));
+  // Live timing can send many packets per second; the browser gets at most one update per second.
+  let liveTimer = null;
+  game.proc.events.on('live', () => {
+    liveTimer ??= setTimeout(() => { liveTimer = null; broadcast('live', game.liveState()); }, 1000);
+  });
+
+  // ---------- Setup ----------
+  app.get('/api/setup', wrap(() => game.checks()));
+  app.post('/api/setup/wine', wrap(() => game.prepareWine()));
+
+  function findExe(dir, depth = 0) {
+    if (fs.existsSync(path.join(dir, 'mxbikes.exe'))) return dir;
+    if (depth > 3) return '';
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) { const f = findExe(path.join(dir, e.name), depth + 1); if (f) return f; }
+    }
+    return '';
+  }
+
+  let gameBusy = false;
+  async function withGameLock(fn) {
+    if (game.proc.status().running) throw new Error('Erst den Server stoppen');
+    if (gameBusy) throw new Error('Die Spieldateien werden gerade schon geladen');
+    gameBusy = true;
+    game.setBusy('Die Spieldateien werden gerade ersetzt');
+    try { return await fn(); }
+    finally { gameBusy = false; game.setBusy(''); }
+  }
+
+  app.put('/api/upload/game', wrap(req => withGameLock(async () => {
+    const zip = await receive(req, req.query.name || 'game.zip');
+    try { return await installGameFolder(dest => files.extract(zip, dest)); }
+    finally { fs.rmSync(path.dirname(zip), { recursive: true, force: true }); }
+  })));
+
+  // fill(dest) puts the game into a fresh folder; it only replaces the current one if mxbikes.exe is in it.
+  async function installGameFolder(fill) {
+    const fresh = store.paths.defaultGameDir + '-neu';
+    fs.rmSync(fresh, { recursive: true, force: true });
+    try { await fill(fresh); } catch (e) { fs.rmSync(fresh, { recursive: true, force: true }); throw e; }
+    const exeDir = findExe(fresh);
+    if (!exeDir) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Bitte den ganzen MX-Bikes-Ordner zippen.'); }
+    // Keep mods and server config from an earlier upload.
+    const old = store.get().gameDir;
+    if (old && fs.existsSync(old)) {
+      for (const keep of ['mods', store.get().configFile]) {
+        const src = path.join(old, keep);
+        if (fs.existsSync(src)) files.move(src, path.join(exeDir, keep));
+      }
+    }
+    const rel = path.relative(fresh, exeDir);
+    fs.rmSync(store.paths.defaultGameDir, { recursive: true, force: true });
+    fs.renameSync(fresh, store.paths.defaultGameDir);
+    store.save({ gameDir: path.join(store.paths.defaultGameDir, rel) });
+    fs.mkdirSync(store.paths.modsDir(), { recursive: true });
+    game.linkDocumentsMods();
+    game.configureGame();
+    return { gameDir: store.get().gameDir };
+  }
+
+  // ---------- Server config ----------
+  function readConfig() {
+    const p = store.paths.configPath();
+    if (!p) throw new Error('Erst die Spieldateien hochladen');
+    return fs.existsSync(p) ? ini.readFile(p) : ini.defaultConfig();
+  }
+  const writeConfig = cfg => ini.writeFile(store.paths.configPath(), cfg);
+
+  app.get('/api/config', wrap(() => {
+    const cfg = readConfig();
+    return { sections: cfg, raw: ini.serialize(cfg), gamePort: store.get().gamePort };
+  }));
+
+  // body: { values: { "section.key": value }, gamePort? } or { raw: "..." }
+  app.post('/api/config', wrap(req => {
+    const { values, raw, gamePort } = req.body || {};
+    let cfg;
+    if (typeof raw === 'string') cfg = ini.parse(raw);
+    else {
+      cfg = readConfig();
+      for (const [k, v] of Object.entries(values || {})) {
+        const [section, key] = k.split('.');
+        if (section && key) ini.set(cfg, section, key, String(v).replace(/[\r\n]/g, ' '));
+      }
+    }
+    if (gamePort !== undefined) {
+      const port = Number(gamePort);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Port muss zwischen 1024 und 65535 liegen');
+      store.save({ gamePort: port });
+    }
+    writeConfig(cfg);
+  }));
+
+  // ---------- Server control ----------
+  app.post('/api/server/start', wrap(() => startGame('mxbikes')));
+  app.post('/api/server/stop', wrap(() => game.stop()));
+  app.post('/api/server/command', wrap(req => game.command(String(req.body?.text || '').replace(/[\r\n]/g, ' ').slice(0, 200))));
+
+  // Admin buttons, mapped to the documented chat commands.
+  const SESSIONS = ['practice', 'pre-qualify', 'qualifypractice', 'qualify', 'warmup', 'race1', 'race2'];
+  app.post('/api/admin', wrap(async req => {
+    const { action, rider, session, text } = req.body || {};
+    const target = /^\d{1,4}$/.test(String(rider)) ? `#${rider}` : null;
+    const cmd = {
+      restart: '!restart',
+      trackreset: '!track reset',
+      kick: target && `!kick ${target}`,
+      ban: target && `!eject ${target}`,
+      session: SESSIONS.includes(session) && `!start ${session}`,
+      message: typeof text === 'string' && text.trim() && text.replace(/[\r\n]/g, ' ').slice(0, 120),
+    }[action];
+    if (action === 'message' && cmd && cmd.trim().startsWith('!')) throw new Error('Befehle mit „!“ bitte in der Konsole unter „Server“ eingeben');
+    if (!cmd) throw new Error(action === 'message' ? 'Bitte eine Nachricht eingeben' : 'Unbekannte Aktion');
+    return { via: await game.command(cmd) };
+  }));
+
+
+  // ---------- Profiles (saved copies of the server config) ----------
+  const profilesDir = path.join(store.paths.data, 'profiles');
+  fs.mkdirSync(profilesDir, { recursive: true });
+  const profilePath = name => {
+    const n = String(name || '').trim();
+    if (!/^[\w äöüÄÖÜß.-]{1,40}$/.test(n) || n.startsWith('.')) throw new Error('Name: 1–40 Zeichen, nur Buchstaben, Zahlen, Leerzeichen, Punkt und Bindestrich');
+    return path.join(profilesDir, n + '.ini');
+  };
+  app.get('/api/profiles', wrap(() => fs.readdirSync(profilesDir).filter(f => f.endsWith('.ini')).map(f => f.slice(0, -4)).sort()));
+  app.post('/api/profiles', wrap(req => ini.writeFile(profilePath(req.body?.name), readConfig())));
+  app.post('/api/profiles/load', wrap(req => {
+    const p = profilePath(req.body?.name);
+    if (!fs.existsSync(p)) throw new Error('Profil nicht gefunden');
+    writeConfig(ini.readFile(p));
+  }));
+  app.delete('/api/profiles', wrap(req => fs.rmSync(profilePath(req.query.name), { force: true })));
+
+
+  // ---------- Results (HTML files the server exports after a race) ----------
+  const resultsDir = () => store.get().gameDir && path.join(store.get().gameDir, game.RESULTS_DIR);
+  app.get('/api/results', wrap(() => {
+    const dir = resultsDir();
+    if (!dir || !fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).filter(f => /\.html?$/i.test(f))
+      .map(f => ({ name: f, time: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.time - a.time).slice(0, 200);
+  }));
+  app.get('/api/results/file', (req, res) => {
+    const name = String(req.query.name || '');
+    const dir = resultsDir();
+    if (!dir || name !== path.basename(name) || !/\.html?$/i.test(name) || !fs.existsSync(path.join(dir, name))) return res.status(404).end();
+    res.setHeader('Content-Security-Policy', 'sandbox'); // the file comes from the game server, so no scripts
+    res.sendFile(path.join(dir, name));
+  });
+
+  // ---------- Installed mods, rotation, allowed bikes ----------
+  const modsDir = () => {
+    const d = store.paths.modsDir();
+    if (!d) throw new Error('Erst die Spieldateien hochladen');
+    return d;
+  };
+
+  // Which mxb-mods page each installed file came from, so players can get the same mod.
+  const sourcesFile = path.join(store.paths.data, 'sources.json');
+  const readSources = () => { try { return JSON.parse(fs.readFileSync(sourcesFile, 'utf8')); } catch { return {}; } };
+
+  app.get('/api/installed', wrap(() => {
+    const cfg = readConfig();
+    const allowed = (ini.get(cfg, 'event', 'allowed_bikes') || '').split('/').filter(Boolean);
+    const src = readSources();
+    const { tracks, bikes } = files.listInstalled(modsDir());
+    // Update check against the cached mxb-mods list; refresh it in the background when stale.
+    const posts = {};
+    for (const kind of ['track', 'bike']) {
+      for (const p of mxb.cached(kind, store.paths.cache)) posts[p.link] = p;
+      mxb.list(kind, store.paths.cache).catch(() => {});
+    }
+    for (const m of [...tracks, ...bikes]) {
+      const s = src[m.file] || {};
+      const post = posts[s.link];
+      Object.assign(m, {
+        link: s.link || '',
+        title: s.title || '',
+        image: s.image || post?.image || '',
+        update: !!(post?.modified && s.installedAt && new Date(post.modified + 'Z') > new Date(s.installedAt)),
+        post: post || null,
+      });
+    }
+    return { tracks, bikes, rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '' };
+  }));
+
+  app.post('/api/rotation', wrap(req => {
+    const tracks = (req.body?.tracks || []).map(String);
+    const cfg = readConfig();
+    ini.setRotation(cfg, tracks);
+    writeConfig(cfg);
+  }));
+
+  app.post('/api/bikes/allowed', wrap(req => {
+    const cfg = readConfig();
+    ini.set(cfg, 'event', 'allowed_bikes', (req.body?.bikes || []).map(String).join('/'));
+    if (req.body?.category !== undefined) ini.set(cfg, 'event', 'category', String(req.body.category));
+    writeConfig(cfg);
+  }));
+
+  app.delete('/api/mods/:kind', wrap(req => {
+    files.removeMod(modsDir(), req.params.kind, req.query.category, req.query.file);
+    if (req.params.kind === 'track') dropFromRotation(String(req.query.file || '').replace(/\.pkz$/i, ''));
+  }));
+
+  // A deleted or replaced track must not stay in the rotation (the server would fail to load it).
+  function dropFromRotation(name, replacement) {
+    const cfg = readConfig();
+    const rot = ini.getRotation(cfg);
+    if (!rot.includes(name)) return;
+    ini.setRotation(cfg, replacement ? rot.map(t => (t === name ? replacement : t)) : rot.filter(t => t !== name));
+    writeConfig(cfg);
+  }
+
+  app.put('/api/upload/mod', wrap(async req => {
+    const kind = req.query.kind === 'bike' ? 'bike' : 'track';
+    const file = await receive(req, req.query.name);
+    try { return { placed: (await files.installFile(file, kind, req.query.category, modsDir(), store.paths.tmp)).map(p => path.basename(p)) }; }
+    finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+  }));
+
+  // ---------- mxb-mods browser ----------
+  // The list is the same object until the cache file changes, so it is stringified and gzipped once (~550 KB -> ~70 KB).
+  app.get('/api/mxb/:kind', async (req, res) => {
+    try { await sendJson(req, res, await mxb.list(req.params.kind === 'bike' ? 'bike' : 'track', store.paths.cache), true); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.get('/api/mxb-details', wrap(req => mxb.details(String(req.query.url || ''))));
+
+  // After an update with a new file name: delete the old file of the same mod and keep its rotation slot.
+  function replaceOldVersions(src, postUrl, placed, kind) {
+    const installed = files.listInstalled(modsDir());
+    const pool = kind === 'track' ? installed.tracks : installed.bikes;
+    for (const [file, s] of Object.entries(src)) {
+      if (s.link !== postUrl || placed.includes(file)) continue;
+      const old = pool.find(m => m.file === file);
+      delete src[file];
+      if (!old) continue;
+      files.removeMod(modsDir(), kind, old.category, file);
+      if (kind === 'track') dropFromRotation(old.name, placed[0]?.replace(/\.pkz$/i, ''));
+    }
+  }
+
+
+  app.post('/api/mxb-install', wrap(async req => {
+    const { postUrl, url, kind: k, title, image } = req.body || {};
+    const types = Array.isArray(req.body?.types) ? req.body.types.map(String) : [];
+    const kind = k === 'bike' ? 'bike' : 'track';
+    const { links } = await mxb.details(String(postUrl || ''));
+    const link = links.find(l => l.url === url);
+    if (!link) throw new Error('Link gehört nicht zu dieser Mod-Seite');
+    const id = crypto.randomUUID();
+    job(id, { id, title: String(title || ''), state: 'lädt', progress: 0 });
+    installMod({ postUrl, link, kind, title, image, types }, patch => job(id, patch))
+      .then(placed => job(id, { state: 'fertig', placed }))
+      .catch(e => job(id, { state: 'fehler', error: e.message }));
+    return { id };
+  }));
+
+  // Downloads one mod link, sorts it into mods/ and remembers where it came from. Returns the placed file names.
+  async function installMod({ postUrl, link, kind, title, image, types }, report = () => {}) {
+    let file;
+    try {
+      let last = 0;
+      let lastBytes = 0;
+      file = await download(link, store.paths.tmp, (p, bytes = 0) => {
+        // Without a known size (no Content-Length) only the byte count moves.
+        if (p - last >= 0.02 || p === 1 || bytes - lastBytes >= 2 ** 21) { last = p; lastBytes = bytes; report({ progress: p, bytes }); }
+      });
+      report({ state: 'entpackt', progress: 1 });
+      const placed = (await files.installFile(file, kind, mxb.trackCategory(types), modsDir(), store.paths.tmp)).map(p => path.basename(p));
+      const src = readSources();
+      replaceOldVersions(src, postUrl, placed, kind);
+      for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, image: String(image || ''), installedAt: new Date().toISOString() };
+      fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+      return placed;
+    } finally {
+      if (file) fs.rmSync(path.dirname(file), { recursive: true, force: true });
+    }
+  }
+
+  // For the one-click setup: the newest motocross track whose server version the panel can download itself.
+  async function installStarterTrack(onNote) {
+    const list = (await mxb.list('track', store.paths.cache)).filter(t => t.types.includes('motocross'));
+    for (const t of list.slice(0, 25)) {
+      let links;
+      try { ({ links } = await mxb.details(t.link)); } catch { continue; }
+      const auto = links.filter(l => l.host !== 'other');
+      const link = auto.find(l => l.server) || auto[0];
+      if (!link) continue;
+      onNote(`lädt „${t.title}“ …`);
+      try {
+        const placed = await installMod({ postUrl: t.link, link, kind: 'track', title: t.title, image: t.image, types: t.types });
+        const pkz = placed.find(p => /\.pkz$/i.test(p)) || placed[0];
+        if (pkz) return { title: t.title, name: pkz.replace(/\.pkz$/i, '') };
+      } catch {} // dead link: try the next track
+    }
+    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Bitte unter „Mods finden“ eine aussuchen.');
+  }
+
+  const NEEDED_BYTES = 6e9; // unpacked game ~2.4 GB, next to an old copy, plus headroom
+  app.post('/api/setup/auto', wrap(req => {
+    if (jobs.get('setup')?.state === 'lädt') throw new Error('Die Einrichtung läuft schon');
+    const name = String(req.body?.name || '').replace(/[\r\n]/g, ' ').trim().slice(0, 40);
+    const password = String(req.body?.password ?? '').replace(/[\r\n]/g, ' ').slice(0, 40);
+    if (!name) throw new Error('Bitte einen Servernamen eingeben');
+    const steps = [
+      { key: 'system', name: 'Programme prüfen' },
+      { key: 'game', name: 'MX Bikes laden und entpacken' },
+      { key: 'wine', name: 'Wine einrichten' },
+      { key: 'config', name: 'Einstellungen und Mod-Ordner' },
+      { key: 'track', name: 'Erste Strecke installieren' },
+      { key: 'port', name: 'Port freigeben' },
+      { key: 'start', name: 'Server starten' },
+    ];
+    const update = patch => job('setup', { id: 'setup', title: 'Einrichtung', steps, ...patch });
+    const step = (key, state, note = '') => { Object.assign(steps.find(x => x.key === key), { state, note }); update({}); };
+    update({ state: 'lädt', progress: 0, error: '', result: null });
+
+    (async () => {
+      const linux = process.platform !== 'win32';
+      step('system', 'run');
+      const c = game.checks();
+      const missing = [['Wine', c.wine], ['Xvfb', c.xvfb], ['bsdtar', c.bsdtar]].filter(([, ok]) => !ok).map(([n]) => n);
+      if (missing.length) throw Object.assign(new Error(`Es fehlt: ${missing.join(', ')}. Auf dem Server im Panel-Ordner ausführen: sudo bash install.sh`), { step: 'system' });
+      step('system', 'ok');
+
+      step('game', 'run');
+      if (c.game) step('game', 'skip', 'schon vorhanden');
+      else {
+        // leftovers of an install that was cut off (panel restart) would eat the free space checked below
+        fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
+        fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
+        let free = Infinity;
+        try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
+        if (free < NEEDED_BYTES) throw Object.assign(new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`), { step: 'game' });
+        let last = 0;
+        const version = await withGameLock(async () => {
+          let v;
+          await installGameFolder(async dest => {
+            v = await installGame(dest, (p, bytes) => {
+              if (p - last >= 0.01 || p === 1) { last = p; job('setup', { progress: p, bytes }); }
+            }, undefined, () => step('game', 'run', 'wird entpackt …'));
+          });
+          return v;
+        }).catch(e => { throw Object.assign(e, { step: 'game' }); });
+        store.save({ gameVersion: version });
+        step('game', 'ok', version.replace(/^mxbikes-|\.exe$/g, ''));
+      }
+
+      step('wine', 'run');
+      if (!linux) step('wine', 'skip', 'unter Windows nicht nötig');
+      else if (game.checks().winePrefix) step('wine', 'skip', 'schon eingerichtet');
+      else { await game.prepareWine().catch(e => { throw Object.assign(e, { step: 'wine' }); }); step('wine', 'ok'); }
+
+      step('config', 'run');
+      const cfg = readConfig();
+      ini.set(cfg, 'connection', 'name', name);
+      ini.set(cfg, 'connection', 'password', password);
+      writeConfig(cfg);
+      game.configureGame();
+      step('config', 'ok');
+
+      step('track', 'run');
+      if (ini.getRotation(readConfig()).length) step('track', 'skip', 'schon eine Strecke ausgewählt');
+      else {
+        try {
+          const t = await installStarterTrack(note => step('track', 'run', note));
+          const c = readConfig();
+          ini.setRotation(c, [t.name]);
+          writeConfig(c);
+          step('track', 'ok', `„${t.title}“, weitere unter „Mods finden“`);
+        } catch (e) { step('track', 'fail', e.message); } // not fatal: the rest still works
+      }
+
+      step('port', 'run');
+      const port = store.get().gamePort;
+      let result = { port, ips: game.checks().ips };
+      // The panel targets the Linux server; a Windows PC is only a preview and must not open ports on its router.
+      const viaPlayit = playit.gameInfo('mxbikes');
+      if (viaPlayit.on) { result = { ...result, upnp: true, external: viaPlayit.ports?.game?.address }; step('port', 'skip', 'läuft über playit.gg'); }
+      else if (!linux) step('port', 'skip', 'nur auf dem Linux-Server');
+      else try {
+        const r = await upnp.openPort(port);
+        store.save({ upnp: true });
+        result = { ...result, upnp: true, external: r.external, cgnat: r.cgnat };
+        step('port', r.cgnat ? 'fail' : 'ok', r.cgnat
+          ? `Freigegeben, aber der Anschluss hat keine eigene öffentliche IPv4-Adresse (${r.external}). Von außen kommt so niemand drauf.`
+          : `Port ${port} ist freigegeben`);
+      } catch (e) {
+        step('port', 'fail', e.message);
+        result.upnp = false;
+      }
+
+      step('start', 'run');
+      if (!linux) step('start', 'skip', 'nur auf dem Linux-Server');
+      else if (game.proc.status().running) step('start', 'skip', 'läuft schon');
+      else if (!ini.getRotation(readConfig()).length) step('start', 'skip', 'erst eine Strecke auswählen');
+      else { try { await startGame('mxbikes'); step('start', 'ok'); } catch (e) { step('start', 'fail', e.message); } }
+      update({ state: 'fertig', progress: 1, result });
+    })().catch(e => {
+      const s = steps.find(x => x.key === e.step) || steps.find(x => x.state === 'run');
+      if (s) { s.state = 'fail'; s.note = e.message; }
+      update({ state: 'fehler', error: e.message });
+    });
+    return { id: 'setup' };
+  }));
+};
