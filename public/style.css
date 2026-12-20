@@ -198,6 +198,8 @@ details.more[open] > summary { margin-bottom: 8px; }
 .sched-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .sched-row .days { display: flex; gap: 2px; }
 .sched-row .days label { display: block; }
+.sched-row > p, .sched-row > [data-overnight] { flex-basis: 100%; margin: 0; }
+.sched-row > [data-overnight]:empty { display: none; }
 .sched-row .days input { position: absolute; opacity: 0; width: 1px; }
 .sched-row .days span { display: block; padding: 4px 8px; font-size: 13px; border-radius: 6px; color: var(--muted); cursor: pointer; }
 .sched-row .days input:checked + span { background: var(--plate); color: var(--plate-ink); }

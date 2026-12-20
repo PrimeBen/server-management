@@ -118,9 +118,11 @@ function renderPower() {
   const s = gameStatus[currentGame] || { running: false };
   $('#statusDot').classList.toggle('on', !!s.running);
   $('#statusText').textContent = sseDown ? 'Verbindung zum Panel unterbrochen …'
+    : s.stopping ? 'Wird gestoppt …'
     : s.running ? `Läuft seit ${new Date(s.since).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : 'Aus';
   running = !!s.running;
-  $('#btnPower').textContent = s.running ? 'Stoppen' : 'Starten';
+  $('#btnPower').textContent = s.stopping ? 'Wird gestoppt …' : s.running ? 'Stoppen' : 'Starten';
+  $('#btnPower').disabled = !!s.stopping;
   $('#btnPower').classList.toggle('primary', !s.running);
   $('#plateNum').textContent = currentGame === 'mxbikes' ? mxPort : GAME_PLATE[currentGame] || '';
 }
@@ -196,7 +198,7 @@ $('#btnPower').addEventListener('click', async () => {
     if (running) await post('/api/server/stop');
     else { await post('/api/server/start'); location.hash = '#server'; }
   } catch (e) { setState($('#powerState'), e.message, 'bad'); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = !!gameStatus[currentGame]?.stopping; }
 });
 $('#cmdForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -884,29 +886,45 @@ $('#profileList').addEventListener('click', async e => {
 // ---------- Schedule ----------
 const DAYS = [[1, 'Mo'], [2, 'Di'], [3, 'Mi'], [4, 'Do'], [5, 'Fr'], [6, 'Sa'], [0, 'So']];
 let schedRowId = 0;
-function schedRow(e = { game: 'mxbikes', days: [5, 6], start: '19:00', stop: '23:00' }) {
+function schedRow(e = { game: 'mxbikes', days: [5, 6], start: '19:00', stop: '23:00' }, problem = '') {
   const id = schedRowId++;
   const div = document.createElement('div');
   div.className = 'sched-row';
+  // the stored game is always an option, even if the game list is not loaded: saving must not move the row
+  const game = e.game || 'mxbikes';
+  const opts = [{ id: 'mxbikes', name: 'MX Bikes' }, ...games];
+  if (!opts.some(g => g.id === game)) opts.push({ id: game, name: game });
   div.innerHTML = `
-    <select data-f="game" aria-label="Spiel Zeile ${id + 1}">${[{ id: 'mxbikes', name: 'MX Bikes' }, ...games].map(g =>
-      `<option value="${g.id}" ${g.id === (e.game || 'mxbikes') ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+    <select data-f="game" aria-label="Spiel Zeile ${id + 1}">${opts.map(g =>
+      `<option value="${esc(g.id)}" ${g.id === game ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
     <div class="days" role="group" aria-label="Tage">${DAYS.map(([d, n]) =>
       `<label><input type="checkbox" value="${d}" ${e.days.includes(d) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
     <label class="check">Start <input type="time" data-f="start" value="${esc(e.start)}" aria-label="Startzeit Zeile ${id + 1}"></label>
     <label class="check">Stopp <input type="time" data-f="stop" value="${esc(e.stop)}" aria-label="Stoppzeit Zeile ${id + 1}"></label>
-    <button class="btn small danger" type="button" data-delrow>Entfernen</button>`;
+    <button class="btn small danger" type="button" data-delrow>Entfernen</button>
+    <small class="muted" data-overnight></small>
+    ${problem ? `<p class="err">Diese Zeile ist ungültig: ${esc(problem)}</p>` : ''}`;
   $('#schedRows').append(div);
+  markOvernight(div);
+}
+// A stop earlier than the start runs over midnight (19:00 to 18:00 is 23 hours): say so on the row.
+function markOvernight(row) {
+  const a = row.querySelector('[data-f="start"]').value, b = row.querySelector('[data-f="stop"]').value;
+  row.querySelector('[data-overnight]').textContent = a && b && b < a ? `über Mitternacht: endet am nächsten Tag um ${b}` : '';
 }
 async function loadSchedule() {
+  $('#btnSchedSave').disabled = true; // an empty list after a failed load would overwrite the schedule
   try {
     const s = await api('/api/schedule');
     $('#serverTime').textContent = s.serverTime;
     $('#schedRows').innerHTML = '';
-    s.entries.forEach(schedRow);
+    s.entries.forEach((e, i) => schedRow(e, s.problems?.[i]));
     if (!s.entries.length) $('#schedRows').innerHTML = '<p class="muted">Kein Zeitplan. Der Server läuft nur, wenn du ihn von Hand startest.</p>';
-  } catch {}
+    $('#btnSchedSave').disabled = false;
+    setState($('#schedState'), '');
+  } catch (e) { setState($('#schedState'), `Zeitplan konnte nicht geladen werden: ${e.message} Lad die Seite neu, bevor du speicherst.`, 'bad'); }
 }
+$('#schedRows').addEventListener('input', e => { const r = e.target.closest('.sched-row'); if (r && e.target.type === 'time') markOvernight(r); });
 $('#btnSchedAdd').addEventListener('click', () => { $('#schedRows').querySelector('p')?.remove(); schedRow(); });
 $('#schedRows').addEventListener('click', e => { if (e.target.dataset.delrow !== undefined) e.target.closest('.sched-row').remove(); });
 $('#btnSchedSave').addEventListener('click', async () => {
@@ -916,7 +934,7 @@ $('#btnSchedSave').addEventListener('click', async () => {
     start: r.querySelector('[data-f="start"]').value,
     stop: r.querySelector('[data-f="stop"]').value,
   }));
-  try { await post('/api/schedule', { entries }); setState($('#schedState'), 'Zeitplan gespeichert', 'ok'); }
+  try { await post('/api/schedule', { entries }); setState($('#schedState'), 'Zeitplan gespeichert', 'ok'); loadSchedule(); renderAutostart(); }
   catch (e) { setState($('#schedState'), e.message, 'bad'); }
 });
 
@@ -1359,6 +1377,7 @@ async function renderAutostart() {
     el.innerHTML = `<h2>Automatik</h2>
       <label class="check"><input type="checkbox" data-as="restart" ${a.restart ? 'checked' : ''}> Nach einem Absturz neu starten</label>
       <label class="check"><input type="checkbox" data-as="boot" ${a.boot ? 'checked' : ''}> Starten, wenn der Server-Rechner hochfährt</label>
+      ${a.scheduled ? '<p class="muted">Zeitplan hat Vorrang: Nach dem Hochfahren startet der Server nur, wenn laut Zeitplan gerade seine Zeit ist.</p>' : ''}
       <p class="state" data-as-state role="status"></p>`;
     el.onchange = async () => {
       const v = k => el.querySelector(`[data-as="${k}"]`).checked;

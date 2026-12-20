@@ -251,13 +251,17 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   // One table of all servers, for crash restarts, autostart and the schedule.
   const servers = {};
   for (const g of Object.values(GAMES)) servers[g.id] = { ...g.proc, name: g.name, start: () => startGame(g.id), stop: g.stop };
-  supervisor.watch(servers);
-  schedule.run(servers);
+  const { orphansGone } = require('./proc');
+  supervisor.watch(servers, { scheduled: schedule.scheduled, ready: orphansGone });
+  schedule.run(servers, { ready: orphansGone });
   const known = id => server(id).id;
 
   // ---------- Schedule ----------
-  app.get('/api/schedule', wrap(() => ({ entries: store.get().schedule || [], serverTime: new Date().toTimeString().slice(0, 5) })));
-  app.post('/api/schedule', wrap(req => { store.save({ schedule: schedule.validate(req.body?.entries, Object.keys(GAMES)) }); }));
+  app.get('/api/schedule', wrap(() => {
+    const entries = Array.isArray(store.get().schedule) ? store.get().schedule : [];
+    return { entries, problems: schedule.problems(entries), serverTime: new Date().toTimeString().slice(0, 5) };
+  }));
+  app.post('/api/schedule', wrap(req => { store.save({ schedule: schedule.validate(req.body?.entries) }); }));
 
   // ---------- Resources (gear, bottom right) ----------
   app.get('/api/settings', wrap(() => ({
@@ -266,7 +270,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   })));
   app.post('/api/settings/resources', wrap(req => resources.set(known(String(req.body?.id || '')), req.body || {})));
 
-  app.get('/api/g/:id/autostart', wrap(req => supervisor.get(known(req.params.id))));
+  // scheduled: the page says "Zeitplan hat Vorrang" next to "start with the machine"
+  app.get('/api/g/:id/autostart', wrap(req => ({ ...supervisor.get(known(req.params.id)), scheduled: schedule.scheduled(known(req.params.id)) })));
   app.post('/api/g/:id/autostart', wrap(req => supervisor.set(known(req.params.id), req.body || {})));
 
   // ---------- One button per game: install, make reachable, start ----------

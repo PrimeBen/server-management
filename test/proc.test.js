@@ -58,3 +58,25 @@ test('proc: stop kills after killAfter ms and then runs onKill, a quick restart 
   assert.equal(p.status().running, true, 'new process survives the old pending kill');
   await second;
 });
+
+test('proc: "stopping" while the stop runs, a second stop sends nothing again', async () => {
+  const p = createProc('Langsam');
+  const seen = [];
+  p.events.on('status', s => seen.push(s));
+  p.start(process.execPath, ['-e', "process.stdin.on('data', d => { if (String(d).includes('stop')) setTimeout(() => process.exit(0), 100); })"]);
+  const ended = new Promise(r => p.events.on('status', s => { if (!s.running) r(); }));
+  p.stop({ stopCommand: 'stop', grace: 5000 });
+  assert.equal(p.status().stopping, true);
+  assert.equal(seen.at(-1).stopping, true, 'the page hears it at once');
+  p.stop({ stopCommand: 'stop', grace: 5000 });
+  assert.equal(p.log.filter(l => /wird gestoppt/.test(l)).length, 1);
+  await ended;
+  assert.deepEqual(p.status(), { running: false, since: 0 });
+});
+
+test('proc: orphansGone resolves at once without orphans', async () => {
+  const { orphansGone } = require('../server/proc');
+  const t = Date.now();
+  await orphansGone(1000);
+  assert.ok(Date.now() - t < 100);
+});
