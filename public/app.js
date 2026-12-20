@@ -84,14 +84,15 @@ $('#btnLogout').addEventListener('click', async () => { await post('/api/logout'
 let es;
 const consoleEl = $('#console');
 const appendLog = line => appendTo(consoleEl, line);
-// Log lines are queued and written once per frame: reading scrollHeight after every line forced a layout per line.
+// Log lines are queued and written every 100 ms: reading scrollHeight after every line forced a layout per line, and a
+// relayout of the 1200-line console on every frame cost ~30 % of the main thread under a busy log.
 const LOG_MAX = 1200;
 const logQueue = new Map();
 function appendTo(el, line) {
   let q = logQueue.get(el);
-  if (!q) { logQueue.set(el, q = []); requestAnimationFrame(() => flushLog(el)); }
+  if (!q) { logQueue.set(el, q = []); setTimeout(() => flushLog(el), 100); } // at most 10 relayouts a second; also runs in background tabs
   q.push(line + '\n');
-  if (q.length > LOG_MAX) q.shift(); // background tabs get no frames
+  if (q.length > LOG_MAX) q.shift();
 }
 function flushLog(el) {
   const q = logQueue.get(el);
