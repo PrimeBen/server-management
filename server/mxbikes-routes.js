@@ -46,7 +46,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     finally { gameBusy = false; game.setBusy(''); }
   }
 
+  // An upload that stops sending (browser closed, Wi-Fi gone) is cut after 2 minutes, so the lock is freed.
+  const idleUpload = req => req.setTimeout(120e3, () => req.destroy());
+
   app.put('/api/upload/game', wrap(req => withGameLock(async () => {
+    idleUpload(req);
     const zip = await receive(req, req.query.name || 'game.zip');
     try { return await installGameFolder(dest => files.extract(zip, dest)); }
     finally { fs.rmSync(path.dirname(zip), { recursive: true, force: true }); }
@@ -268,6 +272,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
 
   app.put('/api/upload/mod', wrap(async req => {
     const kind = req.query.kind === 'bike' ? 'bike' : 'track';
+    idleUpload(req);
     const file = await receive(req, req.query.name);
     try { return { placed: (await files.installFile(file, kind, req.query.category, modsDir(), store.paths.tmp)).map(p => path.basename(p)) }; }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
@@ -387,12 +392,13 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         let free = Infinity;
         try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
         if (free < NEEDED_BYTES) throw Object.assign(new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`), { step: 'game' });
-        let last = 0;
+        let last = 0, lastBytes = 0;
         const version = await withGameLock(async () => {
           let v;
           await installGameFolder(async dest => {
             v = await installGame(dest, (p, bytes) => {
-              if (p - last >= 0.01 || p === 1) { last = p; job('setup', { progress: p, bytes }); }
+              // without a size from the server p stays 0: then report every 50 MB
+              if (p - last >= 0.01 || p === 1 || bytes - lastBytes >= 50e6) { last = p; lastBytes = bytes; job('setup', { progress: p, bytes }); }
             }, undefined, () => step('game', 'run', 'wird entpackt …'));
           });
           return v;

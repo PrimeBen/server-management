@@ -2,15 +2,15 @@
 // exe followed by a plain ZIP of the game, which is cut out while downloading and then unpacked.
 const fs = require('fs');
 const path = require('path');
-const { Readable, Transform } = require('stream');
+const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { extract } = require('./files');
-const { UA } = require('./mxbmods');
+const { idleFetch, germanError } = require('./net');
 
 const PAGE = 'https://mx-bikes.com/?page=downloads';
 
 async function installerUrl(page = PAGE) {
-  const html = await (await fetch(page, { headers: { 'User-Agent': UA } })).text();
+  const html = await (await idleFetch(page, { idleMs: 60e3 }).catch(e => { throw germanError(e); })).text().catch(e => { throw germanError(e); });
   const m = html.match(/href="([^"]*mxbikes-[\w.-]+\.exe)"/i);
   if (!m) throw new Error('Auf mx-bikes.com wurde kein Download gefunden. Lade die Spieldateien als ZIP hoch: „Von Hand einrichten“ → „Spieldateien hochladen“.');
   const url = new URL(m[1], page);
@@ -45,13 +45,14 @@ function skipToZip(limit = 16 << 20) {
 }
 
 // Downloads and unpacks into dest (needs room for the ZIP next to it while unpacking). Returns the installer's file name (it carries the version, e.g. mxbikes-beta21g.exe).
-async function installGame(dest, onProgress = () => {}, page = PAGE, onUnpack = () => {}) {
+async function installGame(dest, onProgress = () => {}, page = PAGE, onUnpack = () => {}, { idleMs } = {}) {
   const url = await installerUrl(page);
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status})`);
+  const r = await idleFetch(url, { idleMs }).catch(e => { throw germanError(e); });
+  const { res } = r;
+  if (!res.ok || !res.body) { r.stop(); throw new Error(`Download fehlgeschlagen (${res.status})`); }
   const total = Number(res.headers.get('content-length')) || 0;
   let done = 0;
-  const body = Readable.fromWeb(res.body);
+  const body = r.stream();
   body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
 
   // Saved to a file first: bsdtar reading a ZIP from a pipe produced corrupt files in testing; from a file it is reliable.
@@ -60,6 +61,8 @@ async function installGame(dest, onProgress = () => {}, page = PAGE, onUnpack = 
     await pipeline(body, skipToZip(), fs.createWriteStream(zip));
     onUnpack();
     await extract(zip, dest);
+  } catch (e) {
+    throw germanError(e);
   } finally {
     fs.rmSync(zip, { force: true });
   }

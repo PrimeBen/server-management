@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SITE = 'https://mxb-mods.com';
-const UA = 'Mozilla/5.0 (compatible; mxb-server-panel)';
+const { UA, idleFetch, germanError } = require('./net');
 const SOURCES = { track: 22, bike: 45 }; // WordPress category ids: "Tracks", "New Bikes"
 const CACHE_HOURS = 12;
 
@@ -12,10 +12,12 @@ const decode = s => s
   .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
   .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#039;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
+const siteDown = () => Object.assign(new Error('mxb-mods.com antwortet nicht. Versuch es später noch mal.'), { code: 'IDLE' });
+
 async function getJson(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  if (!res.ok) throw new Error(`mxb-mods antwortet mit ${res.status}`);
-  return { data: await res.json(), pages: Number(res.headers.get('x-wp-totalpages') || 1) };
+  const r = await idleFetch(url, { idleMs: 60e3, error: siteDown }).catch(e => { throw germanError(e); });
+  if (!r.res.ok) { r.stop(); throw new Error(`mxb-mods antwortet mit ${r.res.status}`); }
+  return { data: await r.json(), pages: Number(r.res.headers.get('x-wp-totalpages') || 1) };
 }
 
 function slim(p) {
@@ -102,9 +104,9 @@ function hostOf(url) {
 
 async function details(postUrl) {
   if (!postUrl.startsWith(SITE + '/')) throw new Error('Nur Links von mxb-mods.com erlaubt');
-  const res = await fetch(postUrl, { headers: { 'User-Agent': UA } });
-  if (!res.ok) throw new Error(`Seite nicht erreichbar (${res.status})`);
-  return parseDownloads(await res.text());
+  const r = await idleFetch(postUrl, { idleMs: 60e3, error: siteDown }).catch(e => { throw germanError(e); });
+  if (!r.res.ok) { r.stop(); throw new Error(`Seite nicht erreichbar (${r.res.status})`); }
+  return parseDownloads(await r.text().catch(e => { throw germanError(e); }));
 }
 
 // Last downloaded list without waiting for the network (may be stale or missing).

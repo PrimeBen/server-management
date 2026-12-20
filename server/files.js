@@ -13,8 +13,19 @@ const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || '
 function extract(archive, dest) {
   fs.mkdirSync(dest, { recursive: true });
   return new Promise((resolve, reject) =>
-    execFile(TAR, ['-xf', archive, '-C', dest], { maxBuffer: 1 << 24 }, err =>
-      err ? reject(new Error(`Entpacken fehlgeschlagen: ${err.message}`)) : resolve(dest)));
+    execFile(TAR, ['-xf', archive, '-C', dest], { maxBuffer: 1 << 24 }, (err, _out, stderr) =>
+      err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve(dest)));
+}
+
+// bsdtar's English output, in short German
+function extractError(text) {
+  if (/ENOENT/.test(text) && !/bsdtar:|tar(\.exe)?:/.test(text)) return new Error('Entpacken fehlgeschlagen: bsdtar fehlt. Auf dem Server im Panel-Ordner ausführen: sudo bash install.sh');
+  if (/No space left|ENOSPC/i.test(text)) return new Error('Entpacken fehlgeschlagen: kein Speicherplatz mehr frei');
+  if (/Unrecognized archive format|not an archive|damaged|truncated|Unexpected EOF|Invalid central directory/i.test(text)) {
+    return new Error('Entpacken fehlgeschlagen: Die Datei ist beschädigt oder kein ZIP, RAR oder 7z. Lade sie noch mal herunter.');
+  }
+  if (/encrypt|passphrase/i.test(text)) return new Error('Entpacken fehlgeschlagen: Das Archiv hat ein Passwort. Entpack es selbst und lade die Dateien einzeln hoch.');
+  return new Error('Entpacken fehlgeschlagen. Die Datei ist vermutlich beschädigt, lade sie noch mal herunter.');
 }
 
 function move(src, dest) {
