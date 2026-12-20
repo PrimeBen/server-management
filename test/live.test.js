@@ -121,20 +121,25 @@ test('live timing: a resent MSG with the same id is acknowledged but not counted
   assert.equal(laps, 1);
 });
 
-test('live timing: packets from anyone but the game server are ignored, rider "__proto__" pollutes nothing', async () => {
+test('live timing: packets from other hosts are ignored, a local answer from another port counts, rider "__proto__" pollutes nothing', async () => {
   const srv = await fakeServer(54923, (lines, reply) => {
     if (lines[0] === 'CONNECT') reply('OK');
     if (lines[0] === 'START') reply('DATA', 'ENTRY', '__proto__', 'x', 'polluted', '', '');
   });
   const live = new LiveTiming(54923, 'pw');
   await new Promise(r => live.on('update', r));
-  // another program on the machine (or a spoofed sender) writing to the panel's socket
+  // a sender that is not 127.0.0.1 (another loopback address stands in for a remote host)
   const other = dgram.createSocket('udp4');
+  await new Promise(r => other.bind(0, '127.0.0.2', r));
   await new Promise(r => other.send(pkt('DATA', 'ENTRY', '5', 'Fake', 'Bike', ''), live.sock.address().port, '127.0.0.1', r));
+  // Wine may answer from another local port than the one we send to (C5)
+  const wine = dgram.createSocket('udp4');
+  await new Promise(r => wine.send(pkt('DATA', 'ENTRY', '7', 'Wine', 'Bike', ''), live.sock.address().port, '127.0.0.1', r));
   await new Promise(r => setTimeout(r, 100));
-  live.close(); srv.close(); other.close();
+  live.close(); srv.close(); other.close(); wine.close();
   assert.equal(({}).bike, undefined);
   assert.equal(live.state.riders['5'], undefined);
+  assert.equal(live.state.riders['7']?.name, 'Wine');
 });
 
 test('schedule: overlapping entries; a stop does not end a time another entry still covers', () => {

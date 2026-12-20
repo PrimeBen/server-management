@@ -122,3 +122,38 @@ test('upnp: no router answers within the timeout (VPS) -> clear error', async ()
     await assert.rejects(upnp.openPort(54210, { host: '127.0.0.1', port: silent.address().port }), /Kein Router/);
   } finally { silent.close(); }
 });
+
+test('downloads: a host that stops sending is cut after the idle time, an HTML page is not saved as a mod (B9, B38)', async () => {
+  const { download } = require('../server/download');
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/page')) return res.writeHead(200, { 'content-type': 'text/html' }).end('<html>Datei nicht gefunden</html>');
+    if (req.url.startsWith('/noheaders')) return; // never answers
+    res.writeHead(200, { 'content-type': 'application/zip' });
+    res.write('PK partial'); // then nothing more
+  });
+  const port = await listen(server);
+  const dir = tmp();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const t = Date.now();
+    await assert.rejects(download({ url: `${base}/stall/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300 }), /hängt/);
+    assert.ok(Date.now() - t < 3000);
+    await assert.rejects(download({ url: `${base}/noheaders/x.zip`, host: 'direct' }, dir, () => {}, { idleMs: 300 }), /hängt/);
+    await assert.rejects(download({ url: `${base}/page/x.zip`, host: 'direct' }, dir), /Webseite statt einer Datei/);
+    await assert.rejects(installGame(path.join(dir, 'game'), () => {}, `${base}/stall/`, () => {}, { idleMs: 300 }), /hängt/);
+    assert.deepEqual(fs.readdirSync(dir), [], 'no temp folders left');
+  } finally {
+    server.closeAllConnections(); server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('downloads: unreachable host and broken archive give German messages (B38)', async () => {
+  const { download } = require('../server/download');
+  const { extract } = require('../server/files');
+  const dir = tmp();
+  await assert.rejects(download({ url: 'http://127.0.0.1:1/x.zip', host: 'direct' }, dir), /nicht erreichbar/);
+  fs.writeFileSync(path.join(dir, 'bad.zip'), '<html>not a zip</html>');
+  await assert.rejects(extract(path.join(dir, 'bad.zip'), path.join(dir, 'out')), /^Error: Entpacken fehlgeschlagen[^]*(beschädigt)/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

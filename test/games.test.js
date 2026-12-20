@@ -31,6 +31,14 @@ test('mxbikes: router gets UDP+TCP on the game port, playit moves the game to th
   assert.strictEqual(store.get().gamePort, 41234);
   assert.strictEqual(mx.routerPorts()[0].port, 41234);
   assert.strictEqual(mx.password(), ''); // no game folder yet: no crash
+  // B10: a second playit port does not overwrite the remembered own port; router mode / reset brings it back
+  mx.usePlayit(true);
+  mx.applyPublicPorts({ game: 41999 });
+  assert.strictEqual(store.get().gamePort, 41999);
+  mx.usePlayit(false);
+  assert.strictEqual(store.get().gamePort, 54210);
+  mx.usePlayit(false);
+  assert.strictEqual(store.get().gamePort, 54210, 'nothing remembered: stays');
 });
 
 test('wiring: the MX Bikes start route gets startGame from the shared routes and reaches the game', async () => {
@@ -73,4 +81,11 @@ test('mxbikes: start and exit through the shared process code (Windows: node.exe
   assert.match(mx.proc.log.at(-1), /^\[Panel\] Server beendet \(Code \d+\)\.$/);
   assert.equal(mx.proc.wasStopped(), false, 'an exit on its own counts as a crash');
   await assert.rejects(mx.command('hallo'), /läuft nicht/);
+});
+
+test('mxbikes: prepareWine called twice at once runs one setup (C18)', { skip: process.platform !== 'win32' && 'would run wineboot' }, async () => {
+  const a = mx.prepareWine(), b = mx.prepareWine();
+  assert.strictEqual(a, b);
+  await Promise.allSettled([a]);
+  assert.notStrictEqual(mx.prepareWine().catch(() => {}), a, 'a new call after the end starts again');
 });

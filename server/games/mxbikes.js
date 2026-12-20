@@ -79,7 +79,13 @@ function renewPortForward() {
     e => push(`[Panel] Portfreigabe per UPnP fehlgeschlagen: ${e.message}`));
 }
 
+// One wineboot at a time: a second call (button and one-click setup) waits for the running one.
+let wineRun = null;
 function prepareWine() {
+  wineRun ??= runWineboot().finally(() => { wineRun = null; });
+  return wineRun;
+}
+function runWineboot() {
   return new Promise((resolve, reject) => {
     if (process.platform === 'win32') return resolve('Windows: Wine nicht nötig');
     const wine = wineBin();
@@ -124,6 +130,21 @@ function start() {
   proc.start(...cmd, { cwd: s.gameDir, env }); // own process group on Linux: stop() ends wine and its children too
   openClients();
 }
+// After start(): true once live timing answers, false if it is still quiet after `ms`, an error if the
+// server ends before (e.g. Wine crashes a second after the start).
+function waitReady(ms = 20000) {
+  const gone = () => new Error('Der Server hat sich gleich nach dem Start wieder beendet. Den Grund siehst du in der Konsole unter „Server“.');
+  return new Promise((resolve, reject) => {
+    if (!proc.status().running) return reject(gone());
+    if (live?.connected) return resolve(true);
+    const done = (fn, v) => { clearTimeout(timer); events.off('live', onLive); events.off('status', onStatus); fn(v); };
+    const onLive = () => { if (live?.connected) done(resolve, true); };
+    const onStatus = st => { if (!st.running) done(reject, gone()); };
+    const timer = setTimeout(() => done(resolve, false), ms);
+    events.on('live', onLive);
+    events.on('status', onStatus);
+  });
+}
 // live timing and remote admin only while the server runs
 events.on('status', st => { if (!st.running) closeClients(); });
 
@@ -167,6 +188,7 @@ const liveState = () => (live ? { connected: live.connected, ...live.state } : n
 function stop() {
   proc.stop({
     killAfter: 5000,
+    killAlways: true,
     onKill: () => {
       const ws = process.platform !== 'win32' && wineserverBin();
       if (ws) spawn(ws, ['-k'], { env: wineEnv(), stdio: 'ignore' }).on('error', () => {});
@@ -179,8 +201,12 @@ async function command(text) {
   if (!proc.status().running) throw new Error('Server läuft nicht');
   push(`> ${text}`);
   if (admin?.connected) {
+    // No console fallback after a timeout: the ACK may only be late, and the text would show up twice.
     try { await admin.say(text); return 'admin'; }
-    catch (e) { push(`[Panel] ${e.message}, versuche es über die Konsole.`); }
+    catch {
+      push('[Panel] Remote-Admin hat den Befehl nicht bestätigt.');
+      throw new Error('Der Server hat den Befehl nicht bestätigt. Vielleicht ist er trotzdem angekommen, prüf das im Spiel, bevor du ihn noch mal schickst.');
+    }
   }
   proc.write(text + '\r', { quiet: true }); // fallback (CRLF); under Wine it may not reach the game
   return 'console';
@@ -207,9 +233,18 @@ function checks() {
 // One UDP port; the router gets UDP and TCP on it, as UPnP did from the start.
 const tunnels = () => [{ key: 'game', label: 'MX Bikes', portType: 'udp', tunnelType: null, localPort: null }];
 const routerPorts = () => [{ proto: 'udp', port: store.get().gamePort }, { proto: 'tcp', port: store.get().gamePort }];
-// playit hands out its own public port; the game then listens on that one.
-const applyPublicPorts = (p = {}) => { if (p.game != null) store.save({ gamePort: Number(p.game) }); };
-const usePlayit = () => {};
+// playit hands out its own public port; the game then listens on that one. The own port from before
+// (router forward, firewall) is kept in routerPort and comes back when playit is switched off or reset.
+function applyPublicPorts(p = {}) {
+  if (p.game == null) return;
+  const s = store.get();
+  if (s.routerPort == null) store.save({ routerPort: s.gamePort });
+  store.save({ gamePort: Number(p.game) });
+}
+function usePlayit(on) {
+  const s = store.get();
+  if (!on && s.routerPort != null) store.save({ gamePort: s.routerPort, routerPort: null });
+}
 const password = () => { try { return ini.get(ini.readFile(store.paths.configPath()), 'connection', 'password') || ''; } catch { return ''; } };
 const connectHint = () => 'MX Bikes → Multiplayer → Direkt verbinden (oder im Serverbrowser nach dem Namen suchen).';
 
@@ -217,8 +252,8 @@ module.exports = {
   id: 'mxbikes',
   name: 'MX Bikes',
   proc,
-  start, stop, command, checks,
+  start, stop, command, checks, waitReady,
   tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint,
   // MX-only, used by mxbikes-routes.js and the connection check
-  password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR,
+  password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR, LIVE_PORT, ADMIN_PORT,
 };

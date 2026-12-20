@@ -5,7 +5,9 @@ function parse(text) {
   const sections = [{ name: '', entries: [] }];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line || line.startsWith(';') || line.startsWith('#')) continue;
+    if (!line) continue;
+    // comment lines stay as entries without value, so a save writes them back
+    if (line.startsWith(';') || line.startsWith('#')) { sections.at(-1).entries.push([line, null]); continue; }
     const sec = line.match(/^\[(.+)\]$/);
     if (sec) { sections.push({ name: sec[1].trim(), entries: [] }); continue; }
     const eq = line.indexOf('=');
@@ -17,14 +19,14 @@ function parse(text) {
 
 function serialize(sections) {
   return sections
-    .map(s => (s.name ? `[${s.name}]\n` : '') + s.entries.map(([k, v]) => `${k} = ${v}`).join('\n'))
+    .map(s => (s.name ? `[${s.name}]\n` : '') + s.entries.map(([k, v]) => (v === null ? k : `${k} = ${v}`)).join('\n'))
     .join('\n\n') + '\n';
 }
 
 const findSection = (ini, name) => ini.find(s => s.name.toLowerCase() === name.toLowerCase());
 
 function get(ini, section, key) {
-  const e = findSection(ini, section)?.entries.find(([k]) => k.toLowerCase() === key.toLowerCase());
+  const e = findSection(ini, section)?.entries.find(([k, v]) => v !== null && k.toLowerCase() === key.toLowerCase());
   return e ? e[1] : undefined;
 }
 
@@ -37,13 +39,13 @@ function set(ini, section, key, value) {
   if (!key) return;
   let s = findSection(ini, section);
   if (!s) { s = { name: section, entries: [] }; ini.push(s); }
-  const e = s.entries.find(([k]) => k.toLowerCase() === key.toLowerCase());
+  const e = s.entries.find(([k, v]) => v !== null && k.toLowerCase() === key.toLowerCase());
   if (e) e[1] = String(value); else s.entries.push([key, String(value)]);
 }
 
 function remove(ini, section, keyRegex) {
   const s = findSection(ini, section);
-  if (s) s.entries = s.entries.filter(([k]) => !keyRegex.test(k));
+  if (s) s.entries = s.entries.filter(([k, v]) => v === null || !keyRegex.test(k));
 }
 
 const MAX_TRACKS = 10; // [event] track + [events] track2..track10
@@ -59,14 +61,25 @@ function getRotation(ini) {
   return out;
 }
 
+// Layout and paint of a track that stays in the rotation move with it to its new slot.
 function setRotation(ini, tracks) {
   if (tracks.length > MAX_TRACKS) throw new Error(`Maximal ${MAX_TRACKS} Strecken möglich`);
+  const keep = {};
+  const first = get(ini, 'event', 'track');
+  if (first) keep[first] = { layout: get(ini, 'event', 'track_layout'), paint: get(ini, 'event', 'track_paint') };
+  for (let i = 2; i <= MAX_TRACKS; i++) {
+    const t = get(ini, 'events', `track${i}`);
+    if (t && !keep[t]) keep[t] = { layout: get(ini, 'events', `track${i}_layout`), paint: get(ini, 'events', `track${i}_paint`) };
+  }
+  const old = t => (Object.hasOwn(keep, t) ? keep[t] : {});
   set(ini, 'event', 'track', tracks[0] ?? '');
-  set(ini, 'event', 'track_layout', '');
+  set(ini, 'event', 'track_layout', old(tracks[0]).layout ?? '');
+  if (old(tracks[0]).paint || get(ini, 'event', 'track_paint') !== undefined) set(ini, 'event', 'track_paint', old(tracks[0]).paint ?? '');
   remove(ini, 'events', /^track\d+(_layout|_paint)?$/i);
   tracks.slice(1).forEach((t, i) => {
     set(ini, 'events', `track${i + 2}`, t);
-    set(ini, 'events', `track${i + 2}_layout`, '');
+    set(ini, 'events', `track${i + 2}_layout`, old(t).layout ?? '');
+    if (old(t).paint) set(ini, 'events', `track${i + 2}_paint`, old(t).paint);
   });
   const ev = findSection(ini, 'events');
   if (ev && !ev.entries.length) ini.splice(ini.indexOf(ev), 1);

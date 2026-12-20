@@ -86,3 +86,116 @@ test('ini: line breaks in values, keys or sections cannot add lines (rotation, a
   assert.equal(back.filter(s => s.name.toLowerCase() === 'connection').length, 1);
   assert.equal(ini.serialize(cfg).split('\n').filter(l => l.startsWith('[')).length, 3);
 });
+
+test('packs: bikes from one download are grouped, single mods and unknown files are not', () => {
+  const { groupPacks } = require('../server/modsources');
+  const page = 'https://mxb-mods.com/oem-pack/';
+  const src = {
+    KTM_450: { title: 'MX OEM Bike Pack – v0.19.1', link: page, url: 'https://mega.nz/a', image: 'i.jpg' },
+    Honda_450: { title: 'MX OEM Bike Pack – v0.19.1', link: page, url: 'https://mega.nz/a', image: 'i.jpg' },
+    Yamaha_250: { title: 'MX OEM Bike Pack – v0.19.1', link: page, url: 'https://mega.nz/b' },
+    Solo: { title: 'Solo Bike', link: 'https://mxb-mods.com/solo/', url: 'https://x/solo.pkz' },
+  };
+  const bikes = ['KTM_450', 'Honda_450', 'Yamaha_250', 'Solo', 'Handmade'].map(file => ({ name: file, file }));
+  const packs = groupPacks(bikes, src);
+  assert.equal(packs.length, 1, 'the second link of the page has only one bike: no pack');
+  assert.deepEqual(packs[0].files, ['KTM_450', 'Honda_450']);
+  assert.equal(packs[0].title, 'MX OEM Bike Pack – v0.19.1');
+  assert.equal(packs[0].image, 'i.jpg');
+  assert.deepEqual(bikes.map(b => b.pack || ''), [packs[0].key, packs[0].key, '', '', '']);
+  // old entries without url: one pack per page
+  const old = { A: { link: page, title: 'P' }, B: { link: page, title: 'P' } };
+  assert.equal(groupPacks([{ file: 'A' }, { file: 'B' }], old).length, 1);
+});
+
+test('packs: a second download from the same page does not delete the first (B3), a new version does', () => {
+  const { superseded } = require('../server/modsources');
+  const page = 'https://mxb-mods.com/two-packs/';
+  const src = {
+    'KTM.pkz': { link: page, url: 'https://mega.nz/ktm' },
+    'Honda.pkz': { link: page, url: 'https://mega.nz/honda-v1' },
+    'Other.pkz': { link: 'https://mxb-mods.com/other/', url: 'https://mega.nz/o' },
+    'Legacy.pkz': { link: page },
+  };
+  const offered = ['https://mega.nz/ktm', 'https://mega.nz/honda-v2'];
+  // Honda installed after KTM from the same page: KTM stays
+  assert.deepEqual(superseded(src, { postUrl: page, url: 'https://mega.nz/honda-v1', offered: ['https://mega.nz/ktm', 'https://mega.nz/honda-v1'], placed: ['Honda.pkz'] }), []);
+  // Honda v2 under a new link: Honda v1 is no longer offered and goes; KTM stays; legacy entry kept (two links)
+  assert.deepEqual(superseded(src, { postUrl: page, url: 'https://mega.nz/honda-v2', offered, placed: ['Honda2.pkz'] }), ['Honda.pkz']);
+  // page with a single link: the legacy entry without url is the old version
+  assert.deepEqual(superseded({ 'Legacy.pkz': { link: page } }, { postUrl: page, url: 'u', offered: ['u'], placed: ['New.pkz'] }), ['Legacy.pkz']);
+});
+
+test('stock tracks: read from <gameDir>/tracks (folders, .pkz, category folders), nothing if missing', () => {
+  const { stockTracks } = require('../server/files');
+  const game = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbg-'));
+  assert.deepEqual(stockTracks(game), []);
+  assert.deepEqual(stockTracks(''), []);
+  const mk = p => { fs.mkdirSync(path.dirname(path.join(game, p)), { recursive: true }); fs.writeFileSync(path.join(game, p), 'x'); };
+  mk('tracks/Practice/terrain.hmp');
+  mk('tracks/MXB Club.pkz');
+  mk('tracks/supercross/Straight Rhythm.pkz');
+  mk('tracks/readme.txt');
+  mk('mods/tracks/motocross/ModTrack.pkz');
+  assert.deepEqual(stockTracks(game).map(t => t.name), ['MXB Club', 'Practice', 'Straight Rhythm']);
+  fs.rmSync(game, { recursive: true, force: true });
+});
+
+test('ini: saving the rotation keeps layout and paint of tracks that stay (B11)', () => {
+  const cfg = ini.parse('[event]\ntrack = A\ntrack_layout = short\n\n[events]\ntrack2 = B\ntrack2_layout = long\ntrack2_paint = night\ntrack3 = C\ntrack3_layout = x\n');
+  ini.setRotation(cfg, ['B', 'A', 'D']);
+  assert.deepEqual(ini.getRotation(cfg), ['B', 'A', 'D']);
+  assert.equal(ini.get(cfg, 'event', 'track_layout'), 'long');
+  assert.equal(ini.get(cfg, 'event', 'track_paint'), 'night');
+  assert.equal(ini.get(cfg, 'events', 'track2_layout'), 'short');
+  assert.equal(ini.get(cfg, 'events', 'track2_paint'), undefined);
+  assert.equal(ini.get(cfg, 'events', 'track3_layout'), '');
+  ini.setRotation(cfg, ['A']);
+  assert.equal(ini.get(cfg, 'event', 'track_layout'), 'short');
+  assert.equal(ini.get(cfg, 'event', 'track_paint'), '');
+});
+
+test('ini: comment lines survive parse/serialize and do not count as keys (B35)', () => {
+  const text = '; made by hand\n[event]\n; my rotation\ntrack = A\n# old: track = B\n';
+  const cfg = ini.parse(text);
+  assert.equal(ini.get(cfg, 'event', 'track'), 'A');
+  ini.set(cfg, 'event', 'track', 'C');
+  ini.setRotation(cfg, ['C', 'D']);
+  const out = ini.serialize(cfg);
+  assert.match(out, /^; made by hand\n/);
+  assert.match(out, /; my rotation\ntrack = C/);
+  assert.match(out, /# old: track = B/);
+  assert.deepEqual(ini.getRotation(ini.parse(out)), ['C', 'D']);
+});
+
+test('game swap: mods, config and results move over; a cut-off swap is finished next time (B16)', () => {
+  const { swapGameFolder, recoverGameSwap } = require('../server/files');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+  const base = path.join(root, 'game'), fresh = base + '-neu';
+  const put = (p, c = 'x') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); };
+  const keep = ['mods', 'dedicated.ini', 'results'];
+  put(path.join(base, 'MX Bikes/mxbikes.exe'), 'old');
+  put(path.join(base, 'MX Bikes/mods/tracks/motocross/A.pkz'));
+  put(path.join(base, 'MX Bikes/dedicated.ini'), 'cfg');
+  put(path.join(base, 'MX Bikes/results/race.html'));
+  put(path.join(fresh, 'mxbikes.exe'), 'new');
+  const now = swapGameFolder(base, fresh, path.join(base, 'MX Bikes'), keep);
+  assert.equal(now, base);
+  assert.equal(fs.readFileSync(path.join(base, 'mxbikes.exe'), 'utf8'), 'new');
+  for (const f of ['mods/tracks/motocross/A.pkz', 'dedicated.ini', 'results/race.html']) assert.ok(fs.existsSync(path.join(base, f)), f);
+  assert.ok(!fs.existsSync(base + '-alt') && !fs.existsSync(fresh));
+
+  // cut after "game -> game-alt": the old game comes back
+  fs.renameSync(base, base + '-alt');
+  assert.equal(recoverGameSwap(base, keep), base);
+  assert.ok(fs.existsSync(path.join(base, 'mods/tracks/motocross/A.pkz')));
+  // cut after the new folder was in place, before the mods moved: they are moved now
+  fs.renameSync(base, base + '-alt');
+  put(path.join(base, 'mxbikes.exe'), 'newer');
+  assert.equal(recoverGameSwap(base, keep), base);
+  assert.equal(fs.readFileSync(path.join(base, 'mxbikes.exe'), 'utf8'), 'newer');
+  assert.ok(fs.existsSync(path.join(base, 'results/race.html')));
+  assert.ok(!fs.existsSync(base + '-alt'));
+  assert.equal(recoverGameSwap(base, keep), '', 'nothing to do');
+  fs.rmSync(root, { recursive: true, force: true });
+});

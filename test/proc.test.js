@@ -96,3 +96,25 @@ test('proc: orphansGone resolves at once without orphans', async () => {
   await orphansGone(1000);
   assert.ok(Date.now() - t < 100);
 });
+
+test('proc: killAlways runs SIGKILL and onKill even when the started wrapper already ended, not after a restart (C3)', async () => {
+  const p = createProc('Wrapper');
+  const ended = () => new Promise(r => p.events.on('status', function f(s) { if (!s.running) { p.events.off('status', f); r(); } }));
+  let kills = 0;
+  p.start(process.execPath, ['-e', 'setTimeout(() => {}, 5000)']);
+  let done = ended();
+  p.stop({ killAfter: 150, killAlways: true, onKill: () => { kills++; } });
+  await done; // SIGTERM ended it (like xvfb-run exiting at once)
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(kills, 1, 'wineserver -k still runs');
+  p.start(process.execPath, ['-e', 'setTimeout(() => {}, 5000)']);
+  done = ended();
+  p.stop({ killAfter: 150, killAlways: true, onKill: () => { kills++; } });
+  await done;
+  p.start(process.execPath, ['-e', 'setTimeout(() => {}, 600)']);
+  const next = ended();
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(kills, 1, 'no wineserver -k while a new server runs');
+  assert.equal(p.status().running, true);
+  await next;
+});

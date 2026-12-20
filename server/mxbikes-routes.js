@@ -7,6 +7,7 @@ const store = require('./store');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
+const modsources = require('./modsources');
 const playit = require('./playit');
 const upnp = require('./upnp');
 const { download } = require('./download');
@@ -26,15 +27,6 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.get('/api/setup', wrap(() => game.checks()));
   app.post('/api/setup/wine', wrap(() => game.prepareWine()));
 
-  function findExe(dir, depth = 0) {
-    if (fs.existsSync(path.join(dir, 'mxbikes.exe'))) return dir;
-    if (depth > 3) return '';
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory()) { const f = findExe(path.join(dir, e.name), depth + 1); if (f) return f; }
-    }
-    return '';
-  }
-
   let gameBusy = false;
   async function withGameLock(fn) {
     if (game.proc.status().running) throw new Error('Erst den Server stoppen');
@@ -45,31 +37,28 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     finally { gameBusy = false; game.setBusy(''); }
   }
 
+  // An upload that stops sending (browser closed, Wi-Fi gone) is cut after 2 minutes, so the lock is freed.
+  const idleUpload = req => req.setTimeout(120e3, () => req.destroy());
+
   app.put('/api/upload/game', wrap(req => withGameLock(async () => {
+    idleUpload(req);
     const zip = await receive(req, req.query.name || 'game.zip');
+    req.setTimeout(0); // unpacking sends nothing for minutes: the answer must still arrive
     try { return await installGameFolder(dest => files.extract(zip, dest)); }
     finally { fs.rmSync(path.dirname(zip), { recursive: true, force: true }); }
   })));
 
   // fill(dest) puts the game into a fresh folder; it only replaces the current one if mxbikes.exe is in it.
+  // Mods, server config and race results move over from the old folder. Runs inside withGameLock.
   async function installGameFolder(fill) {
-    const fresh = store.paths.defaultGameDir + '-neu';
+    const base = store.paths.defaultGameDir, fresh = base + '-neu';
+    const keep = () => ['mods', store.get().configFile, game.RESULTS_DIR];
+    const recovered = files.recoverGameSwap(base, keep());
+    if (recovered) store.save({ gameDir: recovered });
     fs.rmSync(fresh, { recursive: true, force: true });
     try { await fill(fresh); } catch (e) { fs.rmSync(fresh, { recursive: true, force: true }); throw e; }
-    const exeDir = findExe(fresh);
-    if (!exeDir) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Pack den ganzen MX-Bikes-Ordner als ZIP.'); }
-    // Keep mods and server config from an earlier upload.
-    const old = store.get().gameDir;
-    if (old && fs.existsSync(old)) {
-      for (const keep of ['mods', store.get().configFile]) {
-        const src = path.join(old, keep);
-        if (fs.existsSync(src)) files.move(src, path.join(exeDir, keep));
-      }
-    }
-    const rel = path.relative(fresh, exeDir);
-    fs.rmSync(store.paths.defaultGameDir, { recursive: true, force: true });
-    fs.renameSync(fresh, store.paths.defaultGameDir);
-    store.save({ gameDir: path.join(store.paths.defaultGameDir, rel) });
+    if (!files.findExe(fresh)) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Pack den ganzen MX-Bikes-Ordner als ZIP.'); }
+    store.save({ gameDir: files.swapGameFolder(base, fresh, store.get().gameDir, keep()) });
     fs.mkdirSync(store.paths.modsDir(), { recursive: true });
     game.linkDocumentsMods();
     game.configureGame();
@@ -93,8 +82,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.post('/api/config', wrap(req => {
     const { values, raw, gamePort } = req.body || {};
     let cfg;
-    if (typeof raw === 'string') cfg = ini.parse(raw);
-    else {
+    if (typeof raw === 'string') {
+      cfg = ini.parse(raw);
+      // an empty or cut-off text would replace the whole config
+      if (!['event', 'connection'].every(n => cfg.some(sec => sec.name.toLowerCase() === n))) throw new Error('Im Text fehlt [event] oder [connection]. Nichts gespeichert.');
+    } else {
       cfg = readConfig();
       for (const [k, v] of Object.entries(values || {})) {
         const [section, key] = k.split('.');
@@ -104,7 +96,12 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     if (gamePort !== undefined) {
       const port = Number(gamePort);
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Port muss zwischen 1024 und 65535 liegen');
-      store.save({ gamePort: port });
+      if (port === game.LIVE_PORT || port === game.ADMIN_PORT) throw new Error(`Port ${port} nutzt das Panel selbst (Live-Timing und Remote-Admin). Nimm einen anderen, zum Beispiel 54210.`);
+      if (port !== store.get().gamePort) {
+        store.save({ gamePort: port });
+        writeConfig(cfg);
+        return { restart: game.proc.status().running }; // the running server keeps its old port until a restart
+      }
     }
     writeConfig(cfg);
   }));
@@ -184,6 +181,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const allowed = (ini.get(cfg, 'event', 'allowed_bikes') || '').split('/').filter(Boolean);
     const src = readSources();
     const { tracks, bikes } = files.listInstalled(modsDir());
+    // The game's own tracks (no delete); a mod track with the same name wins.
+    const stockTracks = files.stockTracks(store.get().gameDir).filter(s => !tracks.some(t => t.name === s.name));
     // Update check against the cached mxb-mods list; refresh it in the background when stale.
     const posts = {};
     for (const kind of ['track', 'bike']) {
@@ -201,7 +200,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         post: post || null,
       });
     }
-    return { tracks, bikes, rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '' };
+    return {
+      tracks, bikes, stockTracks,
+      trackPacks: modsources.groupPacks(tracks, src), bikePacks: modsources.groupPacks(bikes, src),
+      rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '',
+    };
   }));
 
   app.post('/api/rotation', wrap(req => {
@@ -221,7 +224,31 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.delete('/api/mods/:kind', wrap(req => {
     files.removeMod(modsDir(), req.params.kind, req.query.category, req.query.file);
     if (req.params.kind === 'track') dropFromRotation(String(req.query.file || '').replace(/\.pkz$/i, ''));
+    forgetSources([String(req.query.file)]);
   }));
+
+  // A whole pack (all files from one download), key from /api/installed.
+  app.delete('/api/packs/:kind', wrap(req => {
+    const kind = req.params.kind === 'bike' ? 'bike' : 'track';
+    const key = String(req.query.key || '');
+    const src = readSources();
+    const installed = files.listInstalled(modsDir());
+    const pool = kind === 'track' ? installed.tracks : installed.bikes;
+    const gone = pool.filter(m => key && modsources.packKey(src[m.file]) === key);
+    if (!gone.length) throw new Error('Paket nicht gefunden. Lade die Seite neu.');
+    for (const m of gone) {
+      files.removeMod(modsDir(), kind, m.category, m.file);
+      if (kind === 'track') dropFromRotation(m.name);
+    }
+    forgetSources(gone.map(m => m.file));
+  }));
+
+  function forgetSources(list) {
+    const src = readSources();
+    if (!list.some(f => Object.hasOwn(src, f))) return;
+    for (const f of list) delete src[f];
+    fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+  }
 
   // A deleted or replaced track must not stay in the rotation (the server would fail to load it).
   function dropFromRotation(name, replacement) {
@@ -234,7 +261,9 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
 
   app.put('/api/upload/mod', wrap(async req => {
     const kind = req.query.kind === 'bike' ? 'bike' : 'track';
+    idleUpload(req);
     const file = await receive(req, req.query.name);
+    req.setTimeout(0);
     try { return { placed: (await files.installFile(file, kind, req.query.category, modsDir(), store.paths.tmp)).map(p => path.basename(p)) }; }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
   }));
@@ -247,12 +276,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   });
   app.get('/api/mxb-details', wrap(req => mxb.details(String(req.query.url || ''))));
 
-  // After an update with a new file name: delete the old file of the same mod and keep its rotation slot.
-  function replaceOldVersions(src, postUrl, placed, kind) {
+  // After an update with a new file name: delete the old file of the same download and keep its rotation slot.
+  function replaceOldVersions(src, postUrl, url, offered, placed, kind) {
     const installed = files.listInstalled(modsDir());
     const pool = kind === 'track' ? installed.tracks : installed.bikes;
-    for (const [file, s] of Object.entries(src)) {
-      if (s.link !== postUrl || placed.includes(file)) continue;
+    for (const file of modsources.superseded(src, { postUrl, url, offered, placed })) {
       const old = pool.find(m => m.file === file);
       delete src[file];
       if (!old) continue;
@@ -269,16 +297,18 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const { links } = await mxb.details(String(postUrl || ''));
     const link = links.find(l => l.url === url);
     if (!link) throw new Error('Link gehört nicht zu dieser Mod-Seite');
-    const id = crypto.randomUUID();
-    job(id, { id, title: String(title || ''), state: 'lädt', progress: 0 });
-    installMod({ postUrl, link, kind, title, image, types }, patch => job(id, patch))
+    // one job per download link: a double click must not load the same mod twice into the same files
+    const id = 'mxb-' + crypto.createHash('sha1').update(link.url).digest('hex').slice(0, 16);
+    if (['lädt', 'entpackt'].includes(jobs.get(id)?.state)) throw new Error('Läuft schon');
+    job(id, { id, title: String(title || ''), state: 'lädt', progress: 0, bytes: 0, error: '', placed: null });
+    installMod({ postUrl, link, offered: links.map(l => l.url), kind, title, image, types }, patch => job(id, patch))
       .then(placed => job(id, { state: 'fertig', placed }))
       .catch(e => job(id, { state: 'fehler', error: e.message }));
     return { id };
   }));
 
   // Downloads one mod link, sorts it into mods/ and remembers where it came from. Returns the placed file names.
-  async function installMod({ postUrl, link, kind, title, image, types }, report = () => {}) {
+  async function installMod({ postUrl, link, offered, kind, title, image, types }, report = () => {}) {
     let file;
     try {
       let last = 0;
@@ -290,8 +320,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       report({ state: 'entpackt', progress: 1 });
       const placed = (await files.installFile(file, kind, mxb.trackCategory(types), modsDir(), store.paths.tmp)).map(p => path.basename(p));
       const src = readSources();
-      replaceOldVersions(src, postUrl, placed, kind);
-      for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, image: String(image || ''), installedAt: new Date().toISOString() };
+      replaceOldVersions(src, postUrl, link.url, offered, placed, kind);
+      for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, url: link.url, image: String(image || ''), installedAt: new Date().toISOString() };
       fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
       return placed;
     } finally {
@@ -302,20 +332,22 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   // For the one-click setup: the newest motocross track whose server version the panel can download itself.
   async function installStarterTrack(onNote) {
     const list = (await mxb.list('track', store.paths.cache)).filter(t => t.types.includes('motocross'));
+    const errors = [];
     for (const t of list.slice(0, 25)) {
       let links;
-      try { ({ links } = await mxb.details(t.link)); } catch { continue; }
+      try { ({ links } = await mxb.details(t.link)); } catch (e) { errors.push(`„${t.title}“: ${e.message}`); continue; }
       const auto = links.filter(l => l.host !== 'other');
       const link = auto.find(l => l.server) || auto[0];
       if (!link) continue;
       onNote(`lädt „${t.title}“ …`);
       try {
-        const placed = await installMod({ postUrl: t.link, link, kind: 'track', title: t.title, image: t.image, types: t.types });
+        const placed = await installMod({ postUrl: t.link, link, offered: links.map(l => l.url), kind: 'track', title: t.title, image: t.image, types: t.types });
         const pkz = placed.find(p => /\.pkz$/i.test(p)) || placed[0];
         if (pkz) return { title: t.title, name: pkz.replace(/\.pkz$/i, '') };
-      } catch {} // dead link: try the next track
+      } catch (e) { errors.push(`„${t.title}“: ${e.message}`); onNote(`„${t.title}“ ging nicht, nächste Strecke …`); } // dead link: try the next track
     }
-    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Such dir unter „Mods finden“ eine aus.');
+    throw new Error('Keine Strecke gefunden, die das Panel selbst laden kann. Such dir unter „Mods finden“ eine aus.' +
+      (errors.length ? ` Zuletzt: ${errors.slice(-3).join(' · ')}` : ''));
   }
 
   const NEEDED_BYTES = 6e9; // unpacked game ~2.4 GB, next to an old copy, plus headroom
@@ -334,7 +366,12 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       { key: 'start', name: 'Server starten' },
     ];
     const update = patch => job('setup', { id: 'setup', title: 'Einrichtung', steps, ...patch });
-    const step = (key, state, note = '') => { Object.assign(steps.find(x => x.key === key), { state, note }); update({}); };
+    const step = (key, state, note = '') => {
+      const s = steps.find(x => x.key === key);
+      Object.assign(s, { state, note });
+      if (state === 'fail') game.proc.push(`[Panel] Einrichtung, ${s.name}: ${note}`); // the page points to the console
+      update({});
+    };
     update({ state: 'lädt', progress: 0, error: '', result: null });
 
     (async () => {
@@ -348,18 +385,20 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       step('game', 'run');
       if (c.game) step('game', 'skip', 'schon vorhanden');
       else {
-        // leftovers of an install that was cut off (panel restart) would eat the free space checked below
-        fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
-        fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
-        let free = Infinity;
-        try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
-        if (free < NEEDED_BYTES) throw Object.assign(new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`), { step: 'game' });
-        let last = 0;
+        let last = 0, lastBytes = 0;
         const version = await withGameLock(async () => {
+          // leftovers of an install that was cut off (panel restart) would eat the free space checked below;
+          // inside the lock, so a running upload into the same folder is not hit
+          fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
+          fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
+          let free = Infinity;
+          try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
+          if (free < NEEDED_BYTES) throw new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`);
           let v;
           await installGameFolder(async dest => {
             v = await installGame(dest, (p, bytes) => {
-              if (p - last >= 0.01 || p === 1) { last = p; job('setup', { progress: p, bytes }); }
+              // without a size from the server p stays 0: then report every 50 MB
+              if (p - last >= 0.01 || p === 1 || bytes - lastBytes >= 50e6) { last = p; lastBytes = bytes; job('setup', { progress: p, bytes }); }
             }, undefined, () => step('game', 'run', 'wird entpackt …'));
           });
           return v;
@@ -406,11 +445,18 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       if (!linux) step('start', 'skip', 'nur auf dem Linux-Server');
       else if (game.proc.status().running) step('start', 'skip', 'läuft schon');
       else if (!ini.getRotation(readConfig()).length) step('start', 'skip', 'erst eine Strecke auswählen');
-      else { try { await startGame('mxbikes'); step('start', 'ok'); } catch (e) { step('start', 'fail', e.message); } }
+      else {
+        try {
+          await startGame('mxbikes');
+          step('start', 'run', 'wartet auf den Server …');
+          step('start', 'ok', (await game.waitReady()) ? '' : 'gestartet, das Live-Timing antwortet noch nicht');
+        } catch (e) { step('start', 'fail', e.message); }
+      }
       update({ state: 'fertig', progress: 1, result });
     })().catch(e => {
       const s = steps.find(x => x.key === e.step) || steps.find(x => x.state === 'run');
       if (s) { s.state = 'fail'; s.note = e.message; }
+      game.proc.push(`[Panel] Einrichtung abgebrochen${s ? `, ${s.name}` : ''}: ${e.message}`);
       update({ state: 'fehler', error: e.message });
     });
     return { id: 'setup' };

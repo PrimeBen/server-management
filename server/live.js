@@ -13,9 +13,9 @@ class UdpClient extends EventEmitter {
     this.password = password;
     this.connected = false;
     this.sock = dgram.createSocket('udp4');
-    // only the game server: any local program could write to this socket
+    // only this machine; not the exact port: under Wine the game may answer from another one
     this.sock.on('message', (buf, from) => {
-      if (from.address === '127.0.0.1' && from.port === this.port) this.onPacket(buf.toString('latin1').split('\n'));
+      if (from.address === '127.0.0.1') this.onPacket(buf.toString('latin1').split('\n'));
     });
     this.sock.on('error', () => {});
     this.timer = setInterval(() => this.tick(), 2000);

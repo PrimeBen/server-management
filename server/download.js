@@ -1,9 +1,8 @@
 // Downloads a mod file from a direct link, MediaFire or MEGA into a temp folder.
 const fs = require('fs');
 const path = require('path');
-const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const { UA } = require('./mxbmods');
+const { idleFetch, germanError, hangError, IDLE_MS } = require('./net');
 
 function safeName(name) {
   let decoded = String(name || '');
@@ -12,8 +11,8 @@ function safeName(name) {
   return n && !n.startsWith('.') ? n : 'download.zip';
 }
 
-async function mediafireDirect(url) {
-  const html = await (await fetch(url, { headers: { 'User-Agent': UA } })).text();
+async function mediafireDirect(url, idleMs) {
+  const html = await (await idleFetch(url, { idleMs })).text();
   const href = html.match(/href="(https:\/\/download\d+\.mediafire\.com\/[^"]+)"/);
   if (href) return href[1];
   const scrambled = html.match(/data-scrambled-url="([^"]+)"/);
@@ -24,42 +23,54 @@ async function mediafireDirect(url) {
   throw new Error('MediaFire: Download-Link nicht gefunden (Datei gelöscht?)');
 }
 
-async function fetchToFile(url, dir, onProgress) {
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status})`);
+const HTML_PAGE = 'Der Link liefert eine Webseite statt einer Datei (Datei gelöscht, oder der Hoster will einen Klick im Browser). Lade die Datei selbst herunter und unter „Auf dem Server“ hoch.';
+
+async function fetchToFile(url, dir, onProgress, idleMs) {
+  const r = await idleFetch(url, { idleMs });
+  const { res } = r;
+  if (!res.ok || !res.body) { r.stop(); throw new Error(`Download fehlgeschlagen (${res.status})`); }
+  if (/text\/html/i.test(res.headers.get('content-type') || '')) { r.stop(); res.body.cancel().catch(() => {}); throw new Error(HTML_PAGE); }
   const cd = res.headers.get('content-disposition') || '';
   const name = safeName((cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i) || [])[1] || new URL(res.url).pathname);
   const total = Number(res.headers.get('content-length')) || 0;
   const file = path.join(dir, name);
   let done = 0;
-  const body = Readable.fromWeb(res.body);
+  const body = r.stream();
   body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
   await pipeline(body, fs.createWriteStream(file));
   return file;
 }
 
-async function megaToFile(url, dir, onProgress) {
+// megajs has no timeouts of its own: the attribute request and every pause in the data are limited here.
+const within = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms).unref())]);
+
+async function megaToFile(url, dir, onProgress, idleMs) {
   const { File } = require('megajs');
   const f = File.fromURL(url);
-  await f.loadAttributes();
+  await within(f.loadAttributes(), idleMs, 'MEGA antwortet nicht. Bitte später noch mal versuchen.');
   if (f.directory) throw new Error('MEGA-Ordner kann das Panel nicht laden. Lade die Dateien selbst herunter und unter „Auf dem Server“ hoch.');
   const file = path.join(dir, safeName(f.name));
   const stream = f.download();
+  let timer;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => stream.destroy(hangError()), idleMs); };
+  arm();
+  stream.on('data', arm);
   stream.on('progress', p => onProgress(p.bytesTotal ? p.bytesLoaded / p.bytesTotal : 0, p.bytesLoaded));
-  await pipeline(stream, fs.createWriteStream(file));
+  try { await pipeline(stream, fs.createWriteStream(file)); }
+  finally { clearTimeout(timer); }
   return file;
 }
 
-async function download({ url, host }, tmpDir, onProgress = () => {}) {
+async function download({ url, host }, tmpDir, onProgress = () => {}, { idleMs = IDLE_MS } = {}) {
   const dir = fs.mkdtempSync(path.join(tmpDir, 'dl-'));
   try {
-    if (host === 'mega') return await megaToFile(url, dir, onProgress);
-    if (host === 'mediafire') return await fetchToFile(await mediafireDirect(url), dir, onProgress);
-    if (host === 'direct') return await fetchToFile(url, dir, onProgress);
+    if (host === 'mega') return await megaToFile(url, dir, onProgress, idleMs);
+    if (host === 'mediafire') return await fetchToFile(await mediafireDirect(url, idleMs), dir, onProgress, idleMs);
+    if (host === 'direct') return await fetchToFile(url, dir, onProgress, idleMs);
     throw new Error('Von diesem Hoster kann das Panel nicht laden. Lade die Datei selbst herunter und unter „Auf dem Server“ hoch.');
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true }); // no leftover temp folder after a failed download
-    throw e;
+    throw germanError(e);
   }
 }
 
