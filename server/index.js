@@ -37,7 +37,7 @@ const setCookie = (res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; Ht
 
 // Leftovers of uploads, downloads and unpacking cut off by a crash or restart.
 for (const f of fs.readdirSync(store.paths.tmp)) {
-  if (/^(up|dl|x)-/.test(f)) fs.rmSync(path.join(store.paths.tmp, f), { recursive: true, force: true });
+  if (/^(up|dl|x|ac)-/.test(f)) fs.rmSync(path.join(store.paths.tmp, f), { recursive: true, force: true });
 }
 
 // ---------- Compression ----------
