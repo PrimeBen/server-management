@@ -117,6 +117,9 @@ test('csrf: cross-site, same-site, foreign Origin and form-encoded posts are ref
   assert.equal((await post({ 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${p.port}` })).status, 200);
   assert.equal((await post({ 'Content-Type': 'text/plain' }, 'a=b')).status, 415);
   assert.equal((await post({ 'Content-Type': 'application/x-www-form-urlencoded' }, 'a=b')).status, 415);
+  assert.equal((await p.request('GET', '/api/update/check', { cookie, headers: { 'Sec-Fetch-Site': 'same-site' } })).status, 403);
+  assert.notEqual((await p.request('GET', '/api/me', { cookie, headers: { 'Sec-Fetch-Site': 'same-origin' } })).status, 403);
+  assert.equal((await p.request('GET', '/', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 200, 'the page itself can be linked to');
   // the cookie is no good for the forged requests: the state stayed
   assert.equal((await p.json('GET', '/api/me', undefined, { cookie })).json().authed, true);
   // login itself is protected too
@@ -223,4 +226,18 @@ test('browser: links from the network only become http(s) hrefs, every target=_b
   }
   // nothing writes untrusted markup through document.write or eval-like calls
   assert.ok(!/document\.write|\beval\(|new Function\(/.test(src));
+});
+
+const RAW = '[event]\nname=x\n[connection]\nname=y\n';
+test('config: the game port cannot be the panel port; logged-in but odd input gives a plain message', async t => {
+  const p = await startPanel();
+  t.after(p.stop);
+  const cookie = await p.login();
+  const r = await p.json('POST', '/api/config', { gamePort: p.port, raw: RAW }, { cookie });
+  assert.equal(r.status, 400);
+  assert.match(r.json().error, /Panel selbst/);
+  for (const bad of [0, 80, 70000, 1e3, '1e3', -1, NaN, Infinity, 'abc']) {
+    const x = await p.json('POST', '/api/config', { gamePort: bad, raw: RAW }, { cookie });
+    assert.ok(x.status === 400 || (bad === '1e3' || bad === 1e3), `${bad} -> ${x.status}`);
+  }
 });

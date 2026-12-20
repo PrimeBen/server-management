@@ -40,14 +40,16 @@ fi
 
 echo "== Panel-Abhängigkeiten installieren =="
 chown -R "$RUN_USER": "$APP_DIR"
+# data/ holds the password hash, the Discord webhook and playit's key: only the panel's user may read it
+mkdir -p "$APP_DIR/data" && chown "$RUN_USER": "$APP_DIR/data" && chmod 700 "$APP_DIR/data"
 sudo -u "$RUN_USER" bash -c 'cd "$1" && npm install --omit=dev --no-save --no-fund --no-audit' _ "$APP_DIR"
 
 if ! grep -q '"passwordHash": "[^"]' "$APP_DIR/data/panel.json" 2>/dev/null; then
   echo "== Passwort für das Panel festlegen =="
   while true; do
-    read -rsp "Passwort (mind. 6 Zeichen): " PW; echo
+    read -rsp "Passwort (mind. 8 Zeichen): " PW; echo
     read -rsp "Nochmal: " PW2; echo
-    [ "$PW" = "$PW2" ] && [ ${#PW} -ge 6 ] && break
+    [ "$PW" = "$PW2" ] && [ ${#PW} -ge 8 ] && break
     echo "Passwörter stimmen nicht überein oder sind zu kurz."
   done
   sudo -u "$RUN_USER" env PANEL_PASSWORD="$PW" bash -c 'cd "$1" && node server/index.js --set-password' _ "$APP_DIR"
@@ -83,6 +85,11 @@ Restart=on-failure
 # saves the world), and none are left behind holding their ports. 90 s gives big worlds time to save.
 KillMode=control-group
 TimeoutStopSec=90
+# Hardening that does not touch Wine, Java or AssettoServer: no new privileges (setuid, sudo) for the panel and
+# its children, /usr and /etc read-only. PrivateTmp and ProtectHome are left out on purpose (Wine and Xvfb use /tmp and
+# the panel folder may be under /home).
+NoNewPrivileges=true
+ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target

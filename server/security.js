@@ -81,8 +81,12 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
     },
     // Cross-site requests with the login cookie: the browser tells where a request comes from.
     csrf(req, res, next) {
-      if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
       const site = req.headers['sec-fetch-site'];
+      if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+        // reading is not state-changing, but some GETs reach out (update check, mod search): not on behalf of another site either
+        if (site && site !== 'same-origin' && site !== 'none' && req.path.startsWith('/api/')) return API_JSON(res, 403, 'Anfrage von einer anderen Seite abgelehnt');
+        return next();
+      }
       if (site && site !== 'same-origin' && site !== 'none') return API_JSON(res, 403, 'Anfrage von einer anderen Seite abgelehnt');
       const origin = req.headers.origin;
       if (origin) {

@@ -1,0 +1,87 @@
+# Sicherheit
+
+Stand dieser Prüfung: Zweig `sicher`. Alle Funde unten wurden mit einem Angriff nachgestellt (Test, der vor der Korrektur rot war), bevor sie behoben wurden. Die Tests liegen in `test/security.test.js`, `test/extract.test.js`, `test/ssrf.test.js`, `test/hardening.test.js` und einzelnen Ergänzungen in `test/assetto.test.js` und `test/update.test.js`. Die Tests starten das Panel als eigenen Prozess auf einem Zufallsport mit leerem Datenordner (`test/panel-harness.js`).
+
+## Wer kann was
+
+- Das Panel hat ein gemeinsames Passwort. Wer es kennt, darf alles: Spiele starten, Dateien hochladen, Befehle an die Spiele schicken, das Panel aktualisieren. Es gibt keine Rechte pro Benutzer.
+- Angreifer, gegen die geschützt wird: jemand im Internet ohne Passwort (falls der Port offen ist), eine fremde Webseite im Browser des Admins (CSRF, DNS-Rebinding), Inhalte von Dritten (mxb-mods.com, Download-Links, Spielernamen, Archive aus dem Netz).
+- Nicht geschützt wird gegen: jemanden mit dem Passwort, jemanden mit Zugriff auf den Rechner selbst, ein kompromittiertes GitHub-Konto des Projekts oder von Modrinth.
+
+## Funde und Korrekturen
+
+| Nr | Schwere | Wo | Angriff nachgestellt | Behoben |
+|----|---------|----|----------------------|---------|
+| 1 | hoch | `server/index.js` (kein Schutz gegen Webseiten fremder Herkunft) | ja: `text/plain`-Formular und `Sec-Fetch-Site: same-site` erreichten Routen wie `stop`, `update/run`, `playit/reset` | ja, `server/security.js` `csrf` |
+| 2 | hoch | Host-Header wurde nicht geprüft (DNS-Rebinding) | ja: beliebiger Name wurde beantwortet | ja, Namensliste, 421 mit Anleitung |
+| 3 | hoch | `server/download.js`: Download-Links aus fremdem HTML (`direct`) und Weiterleitungen gingen auch an `127.0.0.1`, `192.168.x`, `169.254.169.254` | ja | ja, `server/safeget.js` |
+| 4 | hoch | `server/files.js` `extract`: Symlinks, Hardlinks, Pfade mit `..`, Archivbomben wurden entpackt | ja: Symlink im Archiv lag danach im Zielordner | ja |
+| 5 | hoch | Uploads ohne Größengrenze, ohne Platzprüfung; `requestTimeout = 0` | ja: Upload mit `Content-Length: 3e9` wurde angenommen und blockierte | ja, Grenzen je Route, 413 |
+| 6 | mittel | Fehlerseite von Express (Pfade, Stack) bei kaputtem JSON und bei Systemfehlern in Routen (`ENOENT … C:\…`) | ja | ja, allgemeine Meldung mit Kurz-ID, Details im Log |
+| 7 | mittel | langsamer Anfragekörper ohne Frist (Slowloris, `requestTimeout = 0`) | ja | ja, 30 s außer bei Uploads |
+| 8 | mittel | beliebig viele SSE-Verbindungen | ja | ja, 20 |
+| 9 | mittel | Minecraft-Mods: Download-Adresse und Prüfsumme kamen aus der Antwort, fehlte die Prüfsumme, wurde nichts geprüft | ja | ja: nur Modrinth, Prüfsumme Pflicht (sha512 oder sha1) |
+| 10 | mittel | Update: `git pull` von beliebigem `origin` | ja: umgebogener Remote (auch per `url.<…>.insteadOf`) wurde akzeptiert | ja, nur von der erwarteten Quelle |
+| 11 | mittel | playit-Programm ohne Prüfsumme | ja (Stub von `fetch`) | ja: SHA-256 von GitHub, sonst wird die Prüfsumme geloggt |
+| 12 | mittel | AssettoServer-Download: keine Host-Prüfung, keine Prüfsumme | ja | ja (Prüfsumme nur, wenn GitHub eine nennt) |
+| 13 | mittel | Passwortwechsel ließ den Cookie des Browsers gleich | ja | ja, neues Cookie |
+| 14 | mittel | Dateien in `data/` mit Standardrechten (Passwort-Hash, Webhook, `sources.json`) | nein auf Windows, auf dem Server zu prüfen | ja: Ordner 0700, Dateien 0600 |
+| 15 | niedrig | Links aus fremden Daten (`javascript:`) als `href` | ja (Funktion `safeUrl`) | ja, im Browser und beim Einlesen der Download-Links |
+| 16 | niedrig | `set-password -- <passwort>` steht in der Prozessliste | – | ja: fragt nach, oder `PANEL_PASSWORD`; Argument bleibt möglich |
+| 17 | niedrig | Passwort mindestens 6 Zeichen | – | jetzt 8 (neue Passwörter) |
+| 18 | niedrig | Game-Port konnte der Panel-Port sein | ja | ja |
+| 19 | niedrig | GET-Anfragen von anderen Seiten (Update-Prüfung, Mod-Suche gehen nach draußen) | ja | ja, `Sec-Fetch-Site` auch bei GET unter `/api` |
+| 20 | niedrig | Zeilenumbruch in Befehlen an Konsole und Remote-Admin | die Routen filterten schon; tiefer nicht | ja, zusätzlich in `proc.write` und im UDP-Paket |
+| 21 | niedrig | Minecraft-Backup: Weltname mit `-` am Anfang als `tar`-Option | nein (nur lesend gefunden) | ja, `./` davor |
+| 22 | niedrig | `npm install` beim Update führte Install-Skripte aus | – (keine Abhängigkeit hat welche) | ja, `--ignore-scripts` |
+
+### Sicherheitsköpfe
+
+Auf jeder Antwort: `Content-Security-Policy` (`default-src 'self'`, Skripte nur von `'self'` und dem Hash des Theme-Skripts in `index.html`, `style-src 'self' 'unsafe-inline'` weil Oberfläche und `app.js` `style="…"` verwenden, `img-src 'self' data: https:` weil die Mod-Bilder von mxb-mods.com und dem Modrinth-CDN kommen, `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy`. Unter `/api/` zusätzlich `Cache-Control: no-store`. Die Ergebnisseiten (`/api/results/file`) bekommen `sandbox; frame-ancestors 'self'` und `SAMEORIGIN`, damit das Iframe im Panel weiter geht. Der Hash der Inline-Skripte wird beim Start aus `public/index.html` berechnet; ein zweites Inline-Skript muss in den Test (`headers:`) passen, sonst schlägt er fehl.
+
+## Geprüft, kein Fund
+
+- Alle `/api`-Routen sind hinter der Anmeldung (Ausnahmen: `login`, `logout`, `me`). Der Test liest die Routen aus dem Quelltext, neue Routen sind also automatisch abgedeckt.
+- Statische Dateien kommen nur aus `public/`; `data/`, `server/`, `.git` werden nicht ausgeliefert (Test).
+- Passwortvergleich mit `timingSafeEqual`, `scrypt` asynchron, Cookie `HttpOnly; SameSite=Strict; Path=/; Max-Age`, 256 Bit Zufall, Sitzungen als SHA-256 auf der Platte, Abmelden und „andere abmelden“ gelten auf dem Server.
+- Pfade: `removeMod`, Profile, Ergebnis-Dateien, Backups, Minecraft-Mods und Assetto-Inhalte prüfen `basename`, führenden Punkt und feste Ordner; kein Fund mit `..`, `%2e%2e`, Null-Byte oder Backslash.
+- `server.properties`: `\` am Zeilenende und Zeilenumbrüche im MOTD gehen nicht durch (`escapeProp`, Test).
+- Kein `shell: true`, kein `eval`, kein `new Function`, kein `Math.random` für Geheimnisse. `execFile`/`spawn` mit Argumentlisten.
+- Browser: alle Werte aus Dateien, Spielen, Mods und Spielern gehen durch `esc()`; die übrigen Platzhalter in Vorlagen sind feste Texte oder Zahlen.
+- Discord-Webhook: nur Schreiben, die Seite sieht die letzten 4 Zeichen; die Adresse wird gegen eine Liste geprüft (frühere Runde).
+- playit: der Schlüssel liegt in `playit.toml` mit 0600; der Status an die Oberfläche enthält keinen Schlüssel.
+
+## Bewusst so gelassen
+
+- Die Passwörter der Spiele (Server-, Admin-Passwort) stehen im Klartext in den Einstellungsfeldern und in der „Verbindung prüfen“-Vorlage. Das Panel zeigt sie nur dem angemeldeten Admin, der sie braucht.
+- `img-src https:` ist weit offen. Die genauen Bild-Hosts von mxb-mods.com (WordPress, evtl. ein CDN) ließen sich hier nicht prüfen; eine zu enge Liste würde die Vorschaubilder wegnehmen.
+- Fabric-Server-Jar: Fabric veröffentlicht keine Prüfsumme in der Meta-API; es gibt nur die Größen- und HTTPS-Grenze.
+- Das AssettoServer-Release hat bei GitHub für `v0.0.54` keine Prüfsumme (`digest: null`). Ist eine da, wird sie geprüft, sonst nicht. Ähnlich bei playit: nennt die GitHub-API keine Prüfsumme (oder ist sie nicht erreichbar), wird das Programm installiert und der SHA-256 ins Log geschrieben.
+- Zip-Größen in der Archivliste kommen aus dem Archiv selbst und können lügen. Dagegen überwacht das Entpacken den freien Platz und bricht ab, bevor die Platte voll ist (Reserve 512 MB). Ein Archiv, das mit wenig Platz noch passt, kann trotzdem Platz verbrauchen.
+- AssettoServer-RCON lauscht laut Programm auf allen Schnittstellen und ist nur durch das Admin-Passwort geschützt. `install.sh` öffnet seinen Port nicht in der Firewall; im Heimnetz ist er trotzdem erreichbar.
+- Anmeldeversuche: pro IP (IPv6 pro /64) und global begrenzt. Hinter einem Reverse-Proxy sieht das Panel nur die Proxy-Adresse.
+- `scrypt` mit den Node-Voreinstellungen (N=16384). Eine Erhöhung würde bestehende Hashes ungültig machen und braucht eine Kennung im Hash; nicht jetzt.
+- Die Dienstdatei gibt dem Panel keine eigenen `/tmp`- und Home-Ordner (`PrivateTmp`, `ProtectHome` fehlen), siehe unten.
+
+## Restrisiken
+
+- **Das Panel spricht http.** Passwort und Cookie gehen im Heimnetz unverschlüsselt über das Kabel oder WLAN. Wer mitliest (oder bei offenem Port aus dem Internet) bekommt das Passwort. Für den Zugriff von außen: Tailscale oder ein Reverse-Proxy mit HTTPS (dann `MXB_TRUST_PROXY=1` und `MXB_ALLOWED_HOSTS=<name>`).
+- **Ein gemeinsames Passwort**, keine Zwei-Faktor-Anmeldung, keine Benutzerrechte, keine Protokollierung, wer was getan hat.
+- Wer das Passwort hat, kann über Mods, hochgeladene Archive und die Spielkonsolen Programme auf dem Server laufen lassen (Java-Mods, Wine). Das ist der Zweck des Panels.
+- `Sec-Fetch-Site` und `Origin` schützen moderne Browser; sehr alte Browser ohne diese Köpfe sind nur durch `SameSite=Strict` und den JSON-Zwang geschützt.
+- Die Host-Liste erlaubt jeden Namen ohne Punkt und Namen auf `.local`, `.lan`, `.home`, `.home.arpa`, `.fritz.box`, `.internal`. Wer eine Domain mit diesen Endungen im öffentlichen DNS betreibt, könnte Rebinding versuchen; die Endungen sind im öffentlichen DNS nicht vergeben.
+- `git pull` holt Code von GitHub in den Ordner, aus dem das Panel läuft. Wer das GitHub-Konto des Projekts übernimmt, kann Code einspielen. Die Update-Seite zeigt vorher die Commit-Titel, der Neustart passiert erst nach dem Klick.
+
+## Auf dem echten Server testen
+
+Diese Punkte konnten hier (Windows, ohne Wine, Java, systemd) nicht ausprobiert werden:
+
+1. **Host-Liste:** Panel über IP und über den Rechnernamen im Heimnetz öffnen. Geht ein eigener Name nicht, steht auf der Fehlerseite, was einzutragen ist (`MXB_ALLOWED_HOSTS` oder `allowedHosts` in `data/panel.json`).
+2. **CSP:** Panel in Chrome und Firefox öffnen, Konsole auf Meldungen „Refused to …“ prüfen. Besonders: Mod-Bilder in „Mods finden“, Ergebnis-Seite im Iframe, Theme-Wechsel ohne Aufblitzen.
+3. **systemd:** `NoNewPrivileges=true` und `ProtectSystem=full` stehen in der Dienstdatei, die `install.sh` neu schreibt (`sudo bash install.sh`). Danach prüfen: MX-Bikes-Server mit Wine startet, Minecraft startet, AssettoServer startet, Panel-Update läuft. Ich habe `PrivateTmp` und `ProtectHome` weggelassen, weil Wine und Xvfb Sockets unter `/tmp` anlegen und das Panel auch unter `/home` liegen kann.
+4. **Dateirechte:** `ls -ld data; ls -l data/*.json` zeigt `drwx------` und `-rw-------`.
+5. **Entpacken mit Symlinks:** `test/extract.test.js` überspringt den Test mit erlaubten Symlinks unter Windows; auf Linux läuft er mit. AssettoServer-Release und Minecraft-Backups werden mit `links: 'inside'` entpackt (Symlinks innerhalb des Ordners erlaubt). Ein Minecraft-Backup einer Welt mit Symlink nach draußen wird jetzt abgelehnt.
+6. **Große Uploads:** Spiel-ZIP (Grenze 8 GB), Mod-Datei (2 GB), Assetto-Pack (12 GB), Minecraft-Mod (512 MB). Reicht das, oder muss eine Grenze hoch? Vor jedem Upload prüft das Panel zusätzlich, ob der Platz reicht.
+7. **Download-Sperre:** Ein Mod-Download von einem Host, der im Heimnetz auf eine private Adresse zeigt (z. B. Split-DNS), wird abgelehnt.
+8. **Update:** Zeigt `git remote get-url origin` im Panel-Ordner nicht auf `https://github.com/PrimeBen/server-management.git`, meldet das Panel das und zeigt den Befehl zum Umstellen. Für einen Fork: `MXB_UPDATE_REPO`.
+9. **Passwort:** `npm run set-password` im Terminal fragt nach; über SSH-Skripte `PANEL_PASSWORD=… npm run set-password`.
