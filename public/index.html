@@ -9,6 +9,11 @@
 <script>
 try { document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
 </script>
+<!-- PWA: zum Einschalten die Zeilen darunter einkommentieren (die theme-color-Angaben stehen oben schon) -->
+<!--
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+-->
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -390,6 +395,14 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <p class="muted" id="resHint"></p>
       <form id="resForm" class="res"></form>
       <p class="state" id="resState" role="status"></p>
+
+      <h2 class="block">Verlauf</h2>
+      <div class="chips" id="histRange" role="group" aria-label="Zeitraum">
+        <button class="chip" type="button" data-range="6h" aria-pressed="false">6 Stunden</button>
+        <button class="chip" type="button" data-range="24h" aria-pressed="true">24 Stunden</button>
+        <button class="chip" type="button" data-range="7d" aria-pressed="false">7 Tage</button>
+      </div>
+      <div id="histBody" class="hist"></div>
 
       <h2 class="block">Panel-Passwort ändern</h2>
       <form id="pwForm" class="cfg narrow">

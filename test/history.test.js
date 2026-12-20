@@ -1,0 +1,42 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-hist-'));
+const history = require('../server/history');
+const MIN = 60e3, DAY = 24 * 60 * MIN;
+const pt = (t, cpu = 10, ram = 1000, mask = 1, mx = null) => [t, cpu, ram, mask, mx, null, null];
+
+test('history: ring is bounded, old points merge to 5 minutes, >7 days dropped', () => {
+  const end = 10 * DAY;
+  let pts = [];
+  for (let t = 0; t <= end; t += MIN) pts = history.add(pts, pt(t), t);
+  assert.ok(pts[0][0] > end - 7 * DAY);
+  assert.ok(pts.length <= 1441 + 2016 + 2, `zu viele Punkte: ${pts.length}`);
+  const old = pts.filter(r => r[0] < end - DAY);
+  assert.ok(old.length > 1000 && old.every((r, i) => !i || r[0] - old[i - 1][0] >= 5 * MIN - 1));
+});
+
+test('history: merge averages CPU, ORs running flags, keeps highest player count', () => {
+  const m = history.merge([pt(0, 10, 1000, 1, 2), pt(1, 30, 2000, 2, 5), pt(2, 20, 1500, 0, null)]);
+  assert.deepEqual(m, [0, 20, 1500, 3, 5, null, null]);
+});
+
+test('history: range returns shape, filters by time, rejects unknown range; file survives reload', () => {
+  const file = path.join(process.env.MXB_DATA, 'history.json');
+  let t = 100 * DAY;
+  const h = history.create({ file, now: () => t, sample: () => ({ cpu: 12.5, ramMb: 2048, running: 1, players: [3, null, null] }) });
+  for (let i = 0; i < 400; i++) { h.tick(); t += MIN; }
+  h.flush();
+  const r = h.range('6h');
+  assert.deepEqual(r.games, ['mxbikes', 'minecraft', 'assetto']);
+  assert.ok(r.points.length >= 359 && r.points.length <= 361);
+  assert.deepEqual(r.points[0].slice(1), [12.5, 2048, 1, 3, null, null]);
+  assert.throws(() => h.range('1y'), /Zeitraum/);
+  const again = history.create({ file, now: () => t, sample: () => ({}) });
+  assert.equal(again.range('24h').points.length, 400);
+  fs.writeFileSync(file, '{"points": [[1,2],"x"');
+  assert.equal(history.create({ file, now: () => t, sample: () => ({}) }).range('7d').points.length, 0);
+});
