@@ -501,3 +501,15 @@ test('version choice: invalid tags rejected, fixed tag, latest = newest from the
     server.close();
   }
 });
+
+test('setLineup: skin folder names that would break entry_list.ini are left out', () => {
+  const car = path.join(ac._test.dir(), 'content', 'cars', 'skin_test');
+  for (const d of ['skins/blue', 'skins/aa[CAR_9]', 'skins/ab;x']) fs.mkdirSync(path.join(car, d), { recursive: true });
+  fs.writeFileSync(path.join(car, 'data.acd'), 'acd');
+  try {
+    const t = ac.lineup().tracks[0];
+    ac.setLineup({ track: t.id, layout: t.layouts[0]?.id || '', cars: { skin_test: 2 } });
+    const entry = fs.readFileSync(path.join(ac._test.dir(), 'cfg', 'entry_list.ini'), 'latin1');
+    assert.deepEqual([...entry.matchAll(/SKIN=(.*)\r/g)].map(m => m[1]), ['blue', 'blue']);
+  } finally { fs.rmSync(car, { recursive: true }); }
+});

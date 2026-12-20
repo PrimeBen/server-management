@@ -553,7 +553,7 @@ function filtered() {
 
 const PAGE = 48;
 const card = i => `
-    <button class="card" data-id="${i.id}">
+    <button class="card" data-id="${esc(i.id)}">
       ${i.image ? `<img src="${esc(i.image)}" alt="" loading="lazy" decoding="async">` : '<div class="noimg"></div>'}
       <b>${esc(i.title)}</b>
       <span>${esc(i.types.map(t => TYPES[t] || t).join(', ') || new Date(i.date).toLocaleDateString('de-DE'))}</span>

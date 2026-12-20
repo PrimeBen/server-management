@@ -577,7 +577,7 @@ const layoutsOf = id => {
   return subdirs(d).filter(n => hasSurfaces(path.join(d, n)))
     .map(n => ({ id: n, name: uiName(path.join(d, 'ui', n, 'ui_track.json')) || n }));
 };
-const skinsOf = id => subdirs(path.join(contentDir('cars', id), 'skins'));
+const skinsOf = id => subdirs(path.join(contentDir('cars', id), 'skins')).filter(iniSafe); // names go into entry_list.ini
 
 function lineup() {
   const c = parsedCfg() || [];
