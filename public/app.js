@@ -1466,6 +1466,55 @@ $('#btnLogoutOthers').addEventListener('click', async () => {
   catch (err) { setState($('#sessState'), err.message, 'bad'); }
 });
 
+// ---------- Panel update (gear) ----------
+$('#btnUpdCheck').addEventListener('click', async () => {
+  const btn = $('#btnUpdCheck');
+  btn.disabled = true;
+  $('#btnUpdRun').hidden = true;
+  $('#updList').innerHTML = '';
+  setState($('#updState'), 'Suche nach Updates …');
+  try {
+    const r = await api('/api/update/check');
+    $('#updInfo').textContent = `Installiert: Stand ${r.commit} vom ${new Date(r.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}.`;
+    $('#updList').innerHTML = r.subjects.map(s => `<li>${esc(s)}</li>`).join('') + (r.behind > r.subjects.length ? `<li class="muted">und ${r.behind - r.subjects.length} weitere</li>` : '');
+    if (!r.behind) setState($('#updState'), 'Das Panel ist auf dem neuesten Stand.', 'ok');
+    else if (!r.canRun) setState($('#updState'), `${r.behind} neue Änderung(en). Unter Windows aktualisiert sich das Panel nicht selbst.`);
+    else if (r.dirty.length) setState($('#updState'), `${r.behind} neue Änderung(en), aber im Panel-Ordner gibt es lokale Änderungen an: ${r.dirty.join(', ')}. Sichere sie oder verwirf sie mit "git checkout -- <datei>".`, 'bad');
+    else {
+      setState($('#updState'), `${r.behind} neue Änderung(en).` + (r.systemd ? '' : ' Das Panel läuft nicht als Dienst, nach dem Aktualisieren startest du es selbst neu.'));
+      $('#btnUpdRun').hidden = false;
+    }
+  } catch (err) { setState($('#updState'), err.message, 'bad'); }
+  btn.disabled = false;
+});
+$('#btnUpdRun').addEventListener('click', async () => {
+  if (!confirm('Das Panel lädt den neuen Stand und startet neu. Laufende Spielserver werden dabei kurz gestoppt. Jetzt aktualisieren?')) return;
+  $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = true;
+  setState($('#updState'), 'Lade Update …');
+  let r;
+  try { r = await post('/api/update/run'); }
+  catch (err) {
+    setState($('#updState'), err.message, 'bad');
+    $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = false;
+    return;
+  }
+  $('#btnUpdRun').hidden = true;
+  $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = false;
+  if (!r.restarting) return setState($('#updState'), r.message, 'ok');
+  setState($('#updState'), r.message + ' Danach meldest du dich neu an.');
+  // Logins live in memory: the new panel answers "not logged in", or the old one went away in between.
+  const until = Date.now() + 180e3;
+  let wentDown = false;
+  while (Date.now() < until) {
+    await new Promise(ok => setTimeout(ok, 1500));
+    try {
+      const me = await (await fetch('/api/me', { cache: 'no-store' })).json();
+      if (wentDown || !me.authed) return location.reload();
+    } catch { wentDown = true; }
+  }
+  setState($('#updState'), 'Das Panel ist nach 3 Minuten noch nicht wieder da. Sieh auf dem Server mit "systemctl status mxb-panel" nach.', 'bad');
+});
+
 async function boot() {
   $('#login').hidden = true;
   $('#app').hidden = false;
