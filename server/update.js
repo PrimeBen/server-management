@@ -20,11 +20,15 @@ function exec(file, args, opts) {
 // First meaningful line of git's error output, for messages
 const detail = e => (e.stderr || e.message || '').split('\n').map(s => s.trim()).find(Boolean) || '';
 
+// https and ssh spellings of the same repository compare equal
+const sameRepo = u => String(u).trim().replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase();
+
 function createUpdater({
   dir = path.join(__dirname, '..'),
   platform = process.platform,
   isSystemd = !!process.env.INVOCATION_ID, // systemd sets this for every service it starts
   gitBin = 'git',
+  expectedRemote = process.env.MXB_UPDATE_REPO || REPO, // null: no check (tests)
   npm = args => exec(fs.existsSync(path.join(path.dirname(process.execPath), 'npm')) ? path.join(path.dirname(process.execPath), 'npm') : 'npm', args, { cwd: dir, timeout: 5 * 60e3 }),
 } = {}) {
   let busy = false;
@@ -48,7 +52,12 @@ function createUpdater({
     }
     const same = (a, b) => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
     if (!same(fs.realpathSync(top), fs.realpathSync(dir))) throw new Error(notCheckout(dir));
-    try { await git(['remote', 'get-url', 'origin']); } catch (e) { throw e.known ? e : new Error(notCheckout(dir)); }
+    let remote;
+    try { remote = await git(['remote', 'get-url', 'origin']); } catch (e) { throw e.known ? e : new Error(notCheckout(dir)); }
+    // fetch and pull would bring whatever this remote offers into the folder the panel runs from
+    if (expectedRemote && sameRepo(remote) !== sameRepo(expectedRemote)) {
+      throw new Error(`Die Update-Quelle (origin) ist ${remote.slice(0, 120)}, erwartet wird ${expectedRemote}. Das Panel aktualisiert sich nur von dort. Ändere es mit: git remote set-url origin ${expectedRemote}`);
+    }
   }
   async function fetchOrigin() {
     try { await git(['fetch', 'origin'], 30e3); }
@@ -93,7 +102,7 @@ function createUpdater({
     const changed = await git(['diff', '--name-only', old, 'HEAD', '--', 'package.json', 'package-lock.json']);
     if (changed) {
       // --no-save: npm must not rewrite package-lock.json, otherwise the next update sees a local change
-      try { await npm(['install', '--omit=dev', '--no-save', '--no-fund', '--no-audit']); }
+      try { await npm(['install', '--omit=dev', '--no-save', '--no-fund', '--no-audit', '--ignore-scripts']); }
       catch (e) { throw new Error(`Der neue Stand ist geladen, aber npm install hat nicht geklappt: ${detail(e)}. Führe im Panel-Ordner "npm install --omit=dev" aus und starte das Panel neu.`); }
     }
     const commit = await git(['log', '-1', '--format=%h', 'HEAD']);
@@ -114,4 +123,4 @@ function routes(app, wrap, updater, shutdown) {
   }));
 }
 
-module.exports = { createUpdater, routes, CONVERT };
+module.exports = { createUpdater, routes, CONVERT, sameRepo };

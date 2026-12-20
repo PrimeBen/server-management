@@ -30,8 +30,8 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 function writeJson(file, data) {
-  fs.mkdirSync(dir(), { recursive: true });
-  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2));
+  fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 });
   fs.renameSync(file + '.tmp', file);
 }
 const state = () => readJson(stateFile(), { games: {} });
@@ -289,6 +289,18 @@ agent.events.on('status', s => {
   }, cfg.restartMs ?? 10000).unref?.();
 });
 
+// GitHub publishes a SHA-256 for every release file. Only for the real download address (tests use their own server).
+const RELEASES = 'https://github.com/playit-cloud/playit-agent/';
+async function expectedDigest() {
+  if (!cfg.binUrl?.startsWith(RELEASES)) return '';
+  try {
+    const res = await fetch('https://api.github.com/repos/playit-cloud/playit-agent/releases/latest', { headers: { 'User-Agent': 'mxb-panel/2.0', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
+    const asset = (await res.json()).assets?.find(a => a.name === `playit-linux-${ARCH[process.arch]}`);
+    return /^sha256:([0-9a-f]{64})$/.exec(asset?.digest || '')?.[1] || '';
+  } catch { return ''; }
+}
+const MAX_BIN = 100 << 20;
+
 // Three tries, then a German error the UI shows with a retry button.
 async function download() {
   if (!cfg.binUrl) throw new Error(`playit.gg bietet für diesen Prozessor (${process.arch}) kein Programm an. Gib den Port stattdessen im Router frei.`);
@@ -298,8 +310,14 @@ async function download() {
     try {
       const res = await fetch(cfg.binUrl, { headers: { 'User-Agent': 'mxb-panel/2.0' }, signal: AbortSignal.timeout(cfg.downloadMs ?? 120000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (Number(res.headers.get('content-length')) > MAX_BIN) throw new Error('Datei zu groß');
       const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > MAX_BIN) throw new Error('Datei zu groß');
       if (buf.subarray(0, 4).toString('latin1') !== '\x7fELF') throw new Error('keine Linux-Programmdatei');
+      const sum = require('crypto').createHash('sha256').update(buf).digest('hex');
+      const want = await expectedDigest();
+      if (want && want !== sum) throw new Error('Prüfsumme stimmt nicht mit der von GitHub überein');
+      console.log(`[Panel] playit-Agent geladen, SHA-256 ${sum}${want ? ' (von GitHub bestätigt)' : ' (GitHub nennt keine Prüfsumme)'}`);
       fs.mkdirSync(dir(), { recursive: true });
       fs.writeFileSync(binFile() + '.tmp', buf, { mode: 0o755 });
       fs.renameSync(binFile() + '.tmp', binFile());

@@ -191,18 +191,23 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
     const kick = () => { clearTimeout(idle); idle = setTimeout(() => ac.abort(), limits.idle); };
     kick();
     try {
+      if (!downloadAllowed(asset.browser_download_url)) throw new Error('Die Download-Adresse gehört nicht zu GitHub. Das Panel lädt sie nicht.');
       const dl = await fetch(asset.browser_download_url, { headers: { 'User-Agent': UA }, signal: ac.signal });
       if (!dl.ok || !dl.body) throw new Error(`Download fehlgeschlagen (${dl.status})`);
       const total = Number(dl.headers.get('content-length')) || asset.size || 0;
       const body = Readable.fromWeb(dl.body);
-      body.on('data', c => { kick(); done += c.length; onProgress(total ? done / total : 0, done); });
+      const sum = crypto.createHash('sha256');
+      body.on('data', c => { kick(); done += c.length; sum.update(c); onProgress(total ? done / total : 0, done); });
       await pipeline(body, fs.createWriteStream(archive));
+      // GitHub shows a SHA-256 for release files (not for every release): when there is one it must match
+      const want = /^sha256:([0-9a-f]{64})$/.exec(asset.digest || '')?.[1];
+      if (want && want !== sum.digest('hex')) throw new Error('Prüfsumme des Downloads stimmt nicht mit der von GitHub überein. Bitte noch mal versuchen.');
     } catch (e) {
       throw ac.signal.aborted ? new Error('Download hängt, bitte noch mal versuchen') : e;
     } finally { clearTimeout(idle); }
     onStep('Entpacke …');
     fs.rmSync(tmp, { recursive: true, force: true });
-    await extract(archive, tmp);
+    await extract(archive, tmp, { links: 'inside' });
     if (!fs.existsSync(path.join(tmp, BIN))) throw new Error('Im Download fehlt das AssettoServer-Programm');
     // The release has no cfg/ or content/, so the user's pack survives; plugins/ etc. are replaced.
     releaseFiles = fs.readdirSync(tmp).filter(e => !['cfg', 'content'].includes(e.toLowerCase()));
@@ -221,6 +226,15 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
   saveState({ version: rel.tag_name || '', releaseFiles });
   onProgress(1, done);
   return rel.tag_name || '';
+}
+
+// Release files come from github.com (they are served from its own download hosts); tests use a local server.
+function downloadAllowed(url) {
+  try {
+    const u = new URL(url);
+    const ok = h => h === 'github.com' || h.endsWith('.githubusercontent.com');
+    return (u.protocol === 'https:' && ok(u.hostname)) || u.origin === new URL(urls.release).origin;
+  } catch { return false; }
 }
 
 // RconPort lives in cfg/extra_cfg.yml (AssettoServer writes a full default file if it is missing).

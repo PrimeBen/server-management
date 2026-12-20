@@ -76,18 +76,21 @@ function idleWatch() {
   return { signal: ac.signal, kick, stop: () => clearTimeout(timer) };
 }
 
-async function getBuffer(url, onProgress = () => {}) {
+const MAX_JAR = 512 << 20; // a mod or the Fabric launcher is far smaller; this stops a download that never ends
+async function getBuffer(url, onProgress = () => {}, max = MAX_JAR) {
   const w = idleWatch();
   try {
     const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: w.signal });
     if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}): ${url}`);
     const total = Number(res.headers.get('content-length')) || 0;
+    if (total > max) throw new Error('Die Datei ist zu groß für den Download');
     const chunks = [];
     let done = 0;
     for await (const c of res.body) {
       w.kick();
       chunks.push(c);
       done += c.length;
+      if (done > max) throw new Error('Die Datei ist zu groß für den Download');
       onProgress(total ? done / total : 0, done);
     }
     return Buffer.concat(chunks.map(c => Buffer.from(c)));
@@ -493,6 +496,14 @@ async function resolve(projectId, mc) {
   return [...picked.values()];
 }
 
+// Files come from Modrinth's CDN (the API base itself is allowed too, for tests against a local server).
+function downloadAllowed(url) {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' && (u.hostname === 'modrinth.com' || u.hostname.endsWith('.modrinth.com'))) || u.origin === new URL(api.modrinth).origin;
+  } catch { return false; }
+}
+
 const safeFile = n => path.basename(String(n)).replace(/[^\w.\- +()]/g, '_');
 
 // Mod installs, removals and the server install run one after another: two at once would each write
@@ -520,9 +531,12 @@ async function installModNow(projectId, onProgress = () => {}) {
   for (const [i, v] of versions.entries()) {
     const file = (v.files || []).find(f => f.primary) || (v.files || [])[0];
     if (!file) throw new Error(`Mod ${v.name || v.project_id}: keine Datei`);
+    if (!downloadAllowed(file.url)) throw new Error(`Mod ${v.name || v.project_id}: Download-Adresse gehört nicht zu Modrinth`);
+    // Modrinth publishes sha512 and sha1 of every file: without one nothing is installed, with one it must match
+    const [algo, want] = file.hashes?.sha512 ? ['sha512', file.hashes.sha512] : file.hashes?.sha1 ? ['sha1', file.hashes.sha1] : [];
+    if (!want) throw new Error(`Mod ${v.name || v.project_id}: Modrinth nennt keine Prüfsumme, die Datei wird nicht installiert`);
     const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
-    const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
-    if (file.hashes && file.hashes.sha1 && file.hashes.sha1 !== sha1) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
+    if (crypto.createHash(algo).update(buf).digest('hex') !== String(want).toLowerCase()) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
     const old = known[v.project_id];
     const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
     got.push({ v, file, buf, title });
@@ -638,7 +652,7 @@ async function createBackupUnlocked(reason) {
   const running = proc.status().running;
   try {
     if (running) await flushWorld();
-    await tar(['-czf', file + '.tmp', '-C', serverDir(), ...folders]);
+    await tar(['-czf', file + '.tmp', '-C', serverDir(), ...folders.map(f => './' + f)]); // ./: a world name with a leading - is no option
     fs.renameSync(file + '.tmp', file);
   } catch (e) {
     fs.rmSync(file + '.tmp', { force: true });
@@ -672,7 +686,7 @@ const restoreBackup = name => locked(async () => {
     if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) safety = await createBackupUnlocked('vor-wiederherstellung');
     rm(tmp);
     try {
-      await files.extract(file, tmp).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
+      await files.extract(file, tmp, { links: 'inside' }).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
       const entries = fs.readdirSync(tmp);
       if (!entries.length) throw new Error('Das Backup ist leer');
       for (const f of new Set([...worldFolders(), ...entries])) rm(path.join(serverDir(), f));

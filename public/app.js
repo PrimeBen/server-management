@@ -1,5 +1,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Links from the network (mod pages, playit, join links): only http(s) may become an href, never javascript:
+const safeUrl = u => (/^https?:\/\//i.test(String(u)) ? String(u) : '#');
 
 // Concurrent identical GETs (SSE bursts, quick navigation) share one request.
 const inflight = new Map();
@@ -646,7 +648,7 @@ async function openDetail(item, kind) {
   $('#dImg').hidden = !currentItem.image;
   $('#dTitle').textContent = currentItem.title;
   $('#dTypes').textContent = currentItem.types.map(t => TYPES[t] || t).join(', ');
-  $('#dLink').href = currentItem.link;
+  $('#dLink').href = safeUrl(currentItem.link);
   $('#dLinks').innerHTML = '<p class="muted">Download-Links werden gesucht …</p>';
   setState($('#dState'), '');
   $('#detail').showModal();
@@ -661,7 +663,7 @@ async function openDetail(item, kind) {
         <div>${esc(l.label || HOSTS[l.host])}${l.server ? '<span class="tag">Server-Version</span>' : ''}
           <small>${HOSTS[l.host]}</small></div>
         ${l.host === 'other'
-          ? `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">Selbst laden</a>`
+          ? `<a class="btn" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener">Selbst laden</a>`
           : `<button class="btn ${i === 0 ? 'primary' : ''}" data-url="${esc(l.url)}">Auf Server installieren</button>`}
       </div>`).join('');
   } catch (err) { $('#dLinks').innerHTML = `<p class="err">${esc(err.message)}</p>`; }
@@ -696,7 +698,7 @@ async function loadInstalled() {
 const thumb = m => m.image ? `<img class="thumb" src="${esc(m.image)}" alt="" loading="lazy">` : '<span class="thumb"></span>';
 const modExtras = (m, kind) => `
   ${m.update && m.post ? `<button class="upd" data-update="${kind}" data-file="${esc(m.file)}">Update</button>` : ''}
-  ${m.link ? `<a class="cat" href="${esc(m.link)}" target="_blank" rel="noopener">Für Spieler</a>` : ''}`;
+  ${m.link ? `<a class="cat" href="${esc(safeUrl(m.link))}" target="_blank" rel="noopener">Für Spieler</a>` : ''}`;
 const CAT_NAMES = { motocross: 'Motocross', supercross: 'Supercross', enduro: 'Enduro', supermoto: 'Supermoto' };
 
 // Items of one pack (same download) are drawn once, folded under the pack's title, with one link and one delete.
@@ -715,7 +717,7 @@ function withPacks(items, packs, row, kind) {
         <span class="name" title="${esc(p.title)}">${esc(p.title || 'Paket')}</span>
         <span class="cat">${p.files.length} ${kind === 'bike' ? 'Bike' : 'Strecke'}${p.files.length === 1 ? '' : kind === 'bike' ? 's' : 'n'}</span>
         ${upd ? `<button class="upd" data-update="${kind}" data-file="${esc(upd.file)}">Update</button>` : ''}
-        ${p.link ? `<a class="cat" href="${esc(p.link)}" target="_blank" rel="noopener">Für Spieler</a>` : ''}
+        ${p.link ? `<a class="cat" href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener">Für Spieler</a>` : ''}
         <button class="btn small danger" data-delpack="${kind}" data-key="${esc(p.key)}" data-title="${esc(p.title)}" data-count="${p.files.length}">Löschen</button>
       </summary>
       <ul class="mods sub">${members.map(x => row(x, true)).join('')}</ul>
@@ -1279,7 +1281,7 @@ function playitBlock(p, id, info) {
         <li>Das Panel merkt das von selbst und legt den Tunnel an.</li>
       </ol>
       <div class="row">
-        <a class="btn primary" href="${esc(c.url)}" target="_blank" rel="noopener">playit.gg-Link öffnen</a>
+        <a class="btn primary" href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">playit.gg-Link öffnen</a>
         <button class="btn" data-copy-text="${esc(c.url)}">Link kopieren</button>
         <button class="link" data-claim-cancel>Abbrechen</button>
       </div>
@@ -1496,7 +1498,7 @@ async function runCheck(id, el) {
   try {
     const r = await api(`/api/g/${id}/check`);
     el.innerHTML = `<ul class="checks">${r.checks.map(c => `<li class="${c.ok ? 'ok' : ''}">${esc(c.name)}${!c.ok && c.note ? ` <span class="muted">– ${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>
-      ${r.join ? `<p><a class="btn primary" href="${esc(r.join)}" target="_blank" rel="noopener">Im Content Manager beitreten</a></p>` : ''}
+      ${r.join ? `<p><a class="btn primary" href="${esc(safeUrl(r.join))}" target="_blank" rel="noopener">Im Content Manager beitreten</a></p>` : ''}
       <p class="muted">Zum Weiterschicken an deine Freunde:</p>
       <textarea rows="4" readonly>${esc(r.share)}</textarea>
       <button class="btn small" type="button" data-copy>Kopieren</button>`;

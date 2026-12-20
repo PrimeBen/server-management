@@ -126,22 +126,34 @@ Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der S
 systemctl status mxb-panel       # läuft das Panel?
 journalctl -u mxb-panel -f       # Logs des Panels
 sudo systemctl restart mxb-panel # Panel neu starten
-npm run set-password -- <neu>    # Panel-Passwort ändern, wenn du es vergessen hast
+npm run set-password            # Panel-Passwort ändern (fragt nach, mindestens 8 Zeichen)
 ```
 
 `npm run set-password` nur bei gestopptem Panel ausführen. Das laufende Panel kennt sonst weiter das alte Passwort und schreibt es beim nächsten Speichern zurück:
 
 ```bash
 sudo systemctl stop mxb-panel
-npm run set-password -- <neu>
+npm run set-password
 sudo systemctl start mxb-panel
 ```
+
+Das Passwort steht so nicht in der Prozessliste. Für Skripte geht `PANEL_PASSWORD=... npm run set-password`. Ein Passwort direkt als Argument (`npm run set-password -- <passwort>`) sieht jeder Benutzer des Rechners, solange der Befehl läuft.
 
 Alle Daten (Spiel, Mods, Wine, Einstellungen) liegen im Ordner `data/`.
 
 Ein Neustart des Panels (`systemctl restart mxb-panel`) beendet auch alle laufenden Spielserver. Minecraft speichert dabei die Welt. Danach startet „Mit dem Server-Rechner starten“ sie wieder.
 
 Minecraft nimmt automatisch die passende Java-Version aus `/usr/lib/jvm`. Fehlt genau diese, nimmt es die nächst neuere (z. B. Java 21 für Minecraft 1.20.1).
+
+## Sicherheit
+
+Das Panel schützt ein gemeinsames Passwort, und es läuft über http ohne Verschlüsselung. Im Heimnetz reicht das, übers Internet nicht ohne Verschlüsselung davor (Tailscale oder ein Reverse-Proxy mit HTTPS). Die Einzelheiten stehen in `docs/sicherheit.md`.
+
+Einstellungen für den Dienst (`MXB_…`) trägst du mit `sudo systemctl edit mxb-panel` ein (öffnet eine Zusatzdatei mit `[Service]` und `Environment=MXB_ALLOWED_HOSTS=panel.example.org`). Die überlebt ein erneutes `sudo bash install.sh`, eine von Hand geänderte Dienstdatei nicht. Nach jeder Änderung (auch an `allowedHosts` in `data/panel.json`): `sudo systemctl restart mxb-panel`.
+
+- **Namen des Panels:** Das Panel antwortet nur auf IP-Adressen, `localhost`, den Namen des Rechners und Namen auf `.local`, `.lan`, `.fritz.box` und Tailscale-Namen (`….ts.net`). Rufst du es über einen eigenen Namen auf (z. B. `panel.example.org` hinter einem Reverse-Proxy), trag ihn ein: in der Umgebung des Dienstes `MXB_ALLOWED_HOSTS=panel.example.org` (mehrere mit Komma) oder in `data/panel.json` als `"allowedHosts": ["panel.example.org"]`.
+- **HTTPS-Proxy:** Steht ein Proxy mit HTTPS davor, setz `MXB_TRUST_PROXY=1`, dann bekommt das Login-Cookie das Merkmal `Secure`. Der Proxy muss `X-Forwarded-Proto` setzen. Mit nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;`, und der öffentliche Name muss in `MXB_ALLOWED_HOSTS` stehen.
+- **Update-Quelle:** Das Panel aktualisiert sich nur von `https://github.com/PrimeBen/server-management.git`. Ein Fork: `MXB_UPDATE_REPO=<adresse>`.
 
 ## Bekannte offene Punkte
 

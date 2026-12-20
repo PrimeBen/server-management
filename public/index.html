@@ -409,7 +409,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <form id="pwForm" class="cfg narrow">
         <input type="text" name="username" value="admin" autocomplete="username" hidden>
         <label>Aktuelles Passwort <input type="password" name="current" autocomplete="current-password" required></label>
-        <label>Neues Passwort <input type="password" name="next" autocomplete="new-password" minlength="6" required></label>
+        <label>Neues Passwort <input type="password" name="next" autocomplete="new-password" minlength="8" required></label>
         <div><button class="btn primary">Passwort ändern</button></div>
         <p class="state" id="pwState" role="status"></p>
       </form>

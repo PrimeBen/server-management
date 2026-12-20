@@ -624,3 +624,34 @@ test('updateHint: newer release, prerelease with newest stable, up to date, empt
   assert.equal(set('v0.0.54', []).newer, false);
   fs.rmSync(path.join(base, 'assetto.json')); fs.rmSync(path.join(base, 'releases.json'));
 });
+
+test('install: a release file from a foreign host or with a wrong SHA-256 is not installed', async () => {
+  const d = tmp();
+  const src = path.join(d, 'src');
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(src, 'AssettoServer'), 'bin');
+  execFileSync(TAR, ['-czf', path.join(d, 'a.tar.gz'), '-C', src, 'AssettoServer']);
+  const tarball = fs.readFileSync(path.join(d, 'a.tar.gz'));
+  const good = require('crypto').createHash('sha256').update(tarball).digest('hex');
+  let asset, downloads = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/latest') return res.end(JSON.stringify({ tag_name: 'v9.9.7', assets: [asset(server.address().port)] }));
+    downloads++;
+    res.end(tarball);
+  });
+  const port = await listen(server);
+  const old = ac._test.urls.release;
+  ac._test.urls.release = `http://127.0.0.1:${port}/latest`;
+  const mk = extra => p => ({ name: 'assetto-server-linux-x64.tar.gz', browser_download_url: `http://127.0.0.1:${p}/a.tar.gz`, ...extra });
+  try {
+    asset = p => mk({ browser_download_url: 'http://192.168.1.2/a.tar.gz' })(p);
+    await assert.rejects(ac.install(), /gehört nicht zu GitHub/);
+    asset = mk({ digest: 'sha256:' + '0'.repeat(64) });
+    await assert.rejects(ac.install(), /Prüfsumme/);
+    assert.notEqual(ac.checks().version, 'v9.9.7', 'nothing was installed from the bad file');
+    asset = mk({ digest: 'sha256:' + good });
+    assert.equal(await ac.install(), 'v9.9.7');
+    asset = mk({}); // GitHub shows no digest for some releases: installs without
+    assert.equal(downloads, 2);
+  } finally { ac._test.urls.release = old; server.close(); }
+});

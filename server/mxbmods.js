@@ -86,6 +86,7 @@ function parseDownloads(html) {
   while ((m = re.exec(html))) {
     const label = decode((m[2].match(/<div class="filename">([\s\S]*?)<\/div>/) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
     const url = decode(m[3]);
+    if (!/^https?:\/\//i.test(url)) continue; // javascript:, file: ... never reach the page or a download
     links.push({ label, url, server: /serverq/.test(m[1]) || /server/i.test(label), host: hostOf(url) });
   }
   const shop = !links.length && /mxbikes-shop\.com/.test(html);

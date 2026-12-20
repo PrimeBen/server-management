@@ -44,7 +44,7 @@ function create({ file, sample, now = Date.now }) {
   function flush() {
     if (!dirty) return;
     try {
-      fs.writeFileSync(file + '.tmp', JSON.stringify({ v: 1, points }));
+      fs.writeFileSync(file + '.tmp', JSON.stringify({ v: 1, points }), { mode: 0o600 });
       fs.renameSync(file + '.tmp', file);
       dirty = false; lastWrite = now();
     } catch (e) { console.error(`[Panel] Verlauf nicht gespeichert: ${e.message}`); }

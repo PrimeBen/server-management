@@ -3,7 +3,8 @@
 const dgram = require('dgram');
 const EventEmitter = require('events');
 
-const packet = (...lines) => Buffer.from(lines.map(l => l + '\n').join(''));
+// A line break inside a value would start another field of the packet (another command): replaced here for every sender.
+const packet = (...lines) => Buffer.from(lines.map(l => String(l).replace(/[\r\n]+/g, ' ') + '\n').join(''));
 
 // Base: CONNECT <password> until OK, KEEPALIVE every 15 s.
 class UdpClient extends EventEmitter {

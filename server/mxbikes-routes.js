@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
+const { publicMessage } = require('./security');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
@@ -42,7 +43,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
 
   app.put('/api/upload/game', wrap(req => withGameLock(async () => {
     idleUpload(req);
-    const zip = await receive(req, req.query.name || 'game.zip');
+    const zip = await receive(req, req.query.name || 'game.zip', 8e9);
     req.setTimeout(0); // unpacking sends nothing for minutes: the answer must still arrive
     try { return await installGameFolder(dest => files.extract(zip, dest)); }
     finally { fs.rmSync(path.dirname(zip), { recursive: true, force: true }); }
@@ -96,6 +97,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     if (gamePort !== undefined) {
       const port = Number(gamePort);
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Port muss zwischen 1024 und 65535 liegen');
+      if (port === (Number(process.env.PORT) || store.get().panelPort)) throw new Error(`Port ${port} nutzt das Panel selbst für diese Seite. Nimm einen anderen, zum Beispiel 54210.`);
       if (port === game.LIVE_PORT || port === game.ADMIN_PORT) throw new Error(`Port ${port} nutzt das Panel selbst (Live-Timing und Remote-Admin). Nimm einen anderen, zum Beispiel 54210.`);
       if (port !== store.get().gamePort) {
         store.save({ gamePort: port });
@@ -161,7 +163,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const name = String(req.query.name || '');
     const dir = resultsDir();
     if (!dir || name !== path.basename(name) || !/\.html?$/i.test(name) || !fs.existsSync(path.join(dir, name))) return res.status(404).end();
-    res.setHeader('Content-Security-Policy', 'sandbox'); // the file comes from the game server, so no scripts
+    // the file comes from the game server, so no scripts; shown in an iframe of the panel itself
+    res.set({ 'Content-Security-Policy': "sandbox; frame-ancestors 'self'", 'X-Frame-Options': 'SAMEORIGIN' });
     res.sendFile(path.join(dir, name));
   });
 
@@ -270,7 +273,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const src = readSources();
     if (!list.some(f => Object.hasOwn(src, f))) return;
     for (const f of list) delete src[f];
-    fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+    store.writeJson(sourcesFile, src);
   }
 
   // A deleted or replaced track must not stay in the rotation (the server would fail to load it).
@@ -285,7 +288,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.put('/api/upload/mod', wrap(async req => {
     const kind = req.query.kind === 'bike' ? 'bike' : 'track';
     idleUpload(req);
-    const file = await receive(req, req.query.name);
+    const file = await receive(req, req.query.name, 2e9);
     req.setTimeout(0);
     try { return { placed: (await files.installFile(file, kind, req.query.category, modsDir(), store.paths.tmp)).map(p => path.basename(p)) }; }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
@@ -295,7 +298,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   // The list is the same object until the cache file changes, so it is stringified and gzipped once (~550 KB -> ~70 KB).
   app.get('/api/mxb/:kind', async (req, res) => {
     try { await sendJson(req, res, await mxb.list(req.params.kind === 'bike' ? 'bike' : 'track', store.paths.cache), true); }
-    catch (e) { res.status(400).json({ error: e.message }); }
+    catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
   app.get('/api/mxb-details', wrap(req => mxb.details(String(req.query.url || ''))));
 
@@ -326,7 +329,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     job(id, { id, title: String(title || ''), state: 'lädt', progress: 0, bytes: 0, error: '', placed: null });
     installMod({ postUrl, link, offered: links.map(l => l.url), kind, title, image, types }, patch => job(id, patch))
       .then(placed => job(id, { state: 'fertig', placed }))
-      .catch(e => job(id, { state: 'fehler', error: e.message }));
+      .catch(e => job(id, { state: 'fehler', error: publicMessage(e) }));
     return { id };
   }));
 
@@ -345,7 +348,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       const src = readSources();
       replaceOldVersions(src, postUrl, link.url, offered, placed, kind);
       for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, url: link.url, image: String(image || ''), installedAt: new Date().toISOString() };
-      fs.writeFileSync(sourcesFile, JSON.stringify(src, null, 2));
+      store.writeJson(sourcesFile, src);
       return placed;
     } finally {
       if (file) fs.rmSync(path.dirname(file), { recursive: true, force: true });
@@ -452,7 +455,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
           ini.setRotation(c, [t.name]);
           writeConfig(c);
           step('track', 'ok', `„${t.title}“, weitere unter „Mods finden“`);
-        } catch (e) { step('track', 'fail', e.message); } // not fatal: the rest still works
+        } catch (e) { step('track', 'fail', publicMessage(e)); } // not fatal: the rest still works
       }
 
       step('port', 'run');
@@ -473,14 +476,14 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
           await startGame('mxbikes');
           step('start', 'run', 'wartet auf den Server …');
           step('start', 'ok', (await game.waitReady()) ? '' : 'gestartet, das Live-Timing antwortet noch nicht');
-        } catch (e) { step('start', 'fail', e.message); }
+        } catch (e) { step('start', 'fail', publicMessage(e)); }
       }
       update({ state: 'fertig', progress: 1, result });
     })().catch(e => {
       const s = steps.find(x => x.key === e.step) || steps.find(x => x.state === 'run');
-      if (s) { s.state = 'fail'; s.note = e.message; }
+      if (s) { s.state = 'fail'; s.note = publicMessage(e); }
       game.proc.push(`[Panel] Einrichtung abgebrochen${s ? `, ${s.name}` : ''}: ${e.message}`);
-      update({ state: 'fehler', error: e.message });
+      update({ state: 'fehler', error: publicMessage(e) });
     });
     return { id: 'setup' };
   }));

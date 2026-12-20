@@ -10,11 +10,61 @@ const ARCHIVE = /\.(zip|rar|7z)$/i;
 // full path on Windows: Git's GNU tar on PATH reads "C:" as a remote host
 const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'bsdtar';
 
-function extract(archive, dest) {
+const run = (args, opts = {}) => new Promise((resolve, reject) =>
+  execFile(TAR, args, { maxBuffer: 1 << 28, ...opts }, (err, out, stderr) => (err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve(String(out)))));
+const refuse = why => new Error(`Entpacken abgelehnt: ${why}`);
+
+// Unpacking an archive from the internet or an upload. Before anything is written the list is checked (paths that
+// leave the folder, links, number and total size of the files against the free disk space), while unpacking the
+// free space is watched, and afterwards the result is walked: links and special files do not get through.
+// The sizes in the list come from the archive's own header and can lie: the free-space watch is the backstop.
+// links: 'deny' (default), or 'inside' for archives we made or trust: symbolic links may point within dest.
+const EXTRACT_LIMITS = { maxFiles: 300000, maxBytes: 60e9, reserve: 512e6 };
+async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS } = {}) {
   fs.mkdirSync(dest, { recursive: true });
-  return new Promise((resolve, reject) =>
-    execFile(TAR, ['-xf', archive, '-C', dest], { maxBuffer: 1 << 24 }, (err, _out, stderr) =>
-      err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve(dest)));
+  const names = (await run(['-tf', archive])).split(/\r?\n/).filter(Boolean);
+  if (names.length > limits.maxFiles) throw refuse(`mehr als ${limits.maxFiles} Dateien im Archiv`);
+  for (const n of names) {
+    if (/\0/.test(n) || /^[\\/]/.test(n) || /^[a-z]:/i.test(n) || n.split(/[\\/]/).includes('..')) throw refuse(`Pfad „${n.slice(0, 60)}“ führt aus dem Ordner heraus`);
+  }
+  let total = 0;
+  for (const line of (await run(['-tvf', archive])).split(/\r?\n/)) {
+    const m = line.match(/^([-dlhcbpsw])\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s/);
+    if (!m) continue;
+    if (m[1] === 'h' || (m[1] === 'l' && links === 'deny') || 'cbps'.includes(m[1])) throw refuse('Das Archiv enthält Verknüpfungen oder Sonderdateien');
+    total += Number(m[2]);
+  }
+  let free = Infinity;
+  try { const st = fs.statfsSync(dest); free = st.bavail * st.bsize; } catch {}
+  if (total > limits.maxBytes || total > free - limits.reserve) throw refuse(`Entpackt wären es ${(total / 1e9).toFixed(1)} GB, so viel Platz ist nicht frei`);
+
+  await new Promise((resolve, reject) => {
+    const child = execFile(TAR, ['-xf', archive, '-C', dest], { maxBuffer: 1 << 24 }, (err, _out, stderr) => {
+      clearInterval(watch);
+      if (full) reject(refuse('Der Speicherplatz wäre voll geworden (das Archiv ist größer entpackt, als es angibt)'));
+      else err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve();
+    });
+    let full = false;
+    const watch = setInterval(() => {
+      try { const st = fs.statfsSync(dest); if (st.bavail * st.bsize < limits.reserve / 2) { full = true; child.kill(); } } catch {}
+    }, 500);
+  });
+
+  let count = 0;
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (++count > limits.maxFiles) throw refuse('zu viele Dateien');
+      if (e.isSymbolicLink()) {
+        let target = '';
+        try { target = fs.realpathSync(full); } catch {}
+        const rel = path.relative(fs.realpathSync(dest), target);
+        if (links === 'deny' || !target || rel.startsWith('..') || path.isAbsolute(rel)) throw refuse('Das Archiv enthält eine Verknüpfung, die aus dem Ordner zeigt');
+      } else if (e.isDirectory()) walk(full);
+      else if (!e.isFile() || (process.platform !== 'win32' && fs.lstatSync(full).nlink > 1)) throw refuse('Das Archiv enthält Sonderdateien oder Hardlinks');
+    }
+  })(dest);
+  return dest;
 }
 
 // bsdtar's English output, in short German
