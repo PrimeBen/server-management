@@ -11,7 +11,6 @@ if [ "$RUN_USER" = "root" ]; then
   echo "Hinweis: Das Panel und Wine laufen dann als root. Besser als normaler Benutzer mit sudo starten."
 fi
 PANEL_PORT="${PANEL_PORT:-8095}"
-GAME_PORT="${GAME_PORT:-54210}"
 
 # Another program (e.g. AMP on 8080) may already use the port; the panel would then fail to start.
 if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! systemctl is-active --quiet mxb-panel; then
@@ -19,11 +18,11 @@ if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! 
   exit 1
 fi
 
-echo "== Pakete installieren (Wine, Xvfb, Entpacker) =="
+echo "== Pakete installieren (Wine, Xvfb, Entpacker, git) =="
 dpkg --add-architecture i386
 apt-get update
 # "wine" brings /usr/bin/wine and wineserver; wine64 alone only has /usr/lib/wine/wine64. util-linux has taskset.
-DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates xvfb xauth libarchive-tools util-linux wine wine64
+DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates git xvfb xauth libarchive-tools util-linux wine wine64
 # 32-bit Wine is only needed for a 32-bit mxbikes.exe; some Ubuntu versions name it differently.
 DEBIAN_FRONTEND=noninteractive apt-get install -y wine32:i386 || DEBIAN_FRONTEND=noninteractive apt-get install -y wine32 || echo "Hinweis: wine32 nicht installiert (nur für 32-Bit-Programme nötig)."
 
@@ -41,7 +40,7 @@ fi
 
 echo "== Panel-Abhängigkeiten installieren =="
 chown -R "$RUN_USER": "$APP_DIR"
-sudo -u "$RUN_USER" bash -c 'cd "$1" && npm install --omit=dev --no-fund --no-audit' _ "$APP_DIR"
+sudo -u "$RUN_USER" bash -c 'cd "$1" && npm install --omit=dev --no-save --no-fund --no-audit' _ "$APP_DIR"
 
 if ! grep -q '"passwordHash": "[^"]' "$APP_DIR/data/panel.json" 2>/dev/null; then
   echo "== Passwort für das Panel festlegen =="
@@ -56,9 +55,12 @@ fi
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "== Firewall-Ports öffnen =="
-  ufw allow "$PANEL_PORT"/tcp
-  ufw allow "$GAME_PORT"/udp
-  ufw allow "$GAME_PORT"/tcp  # protocol isn't documented; UDP is the usual one, TCP opened to be safe
+  # The panel speaks plain http: open it only for home networks, not for the whole internet.
+  for NET in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    ufw allow from "$NET" to any port "$PANEL_PORT" proto tcp
+  done
+  ufw allow 54210/udp            # MX Bikes default port; for another port the panel shows the ufw command
+  ufw allow 54210/tcp            # protocol isn't documented; UDP is the usual one, TCP opened to be safe
   ufw allow 25565/tcp            # Minecraft
   ufw allow 9600                 # Assetto Corsa (UDP + TCP)
   ufw allow 8081/tcp             # Assetto Corsa HTTP
@@ -93,3 +95,12 @@ IP=$(hostname -I | awk '{print $1}')
 echo
 echo "Fertig. Panel öffnen: http://$IP:$PANEL_PORT und unter Einrichtung auf \"Alles einrichten\" drücken."
 echo "Status ansehen: systemctl status mxb-panel   Logs: journalctl -u mxb-panel -f"
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+  echo
+  echo "Die Firewall lässt das Panel (Port $PANEL_PORT) nur aus dem Heimnetz zu."
+  echo "Über Tailscale freigeben: sudo ufw allow in on tailscale0 to any port $PANEL_PORT proto tcp"
+  echo "Von überall freigeben (Passwort geht dann unverschlüsselt übers Internet): sudo ufw allow $PANEL_PORT/tcp"
+  if ufw status | grep -Eq "^$PANEL_PORT/tcp +ALLOW +Anywhere"; then
+    echo "Hinweis: Eine ältere Regel gibt Port $PANEL_PORT schon für alle frei. Entfernen mit: sudo ufw delete allow $PANEL_PORT/tcp"
+  fi
+fi

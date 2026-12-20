@@ -404,6 +404,15 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <p class="muted">Meldet alle anderen Browser und Geräte ab, z. B. wenn jemand keinen Zugang mehr haben soll.</p>
       <div class="row"><button class="btn" type="button" id="btnLogoutOthers">Alle anderen abmelden</button></div>
       <p class="state" id="sessState" role="status"></p>
+
+      <h2 class="block">Updates</h2>
+      <p class="muted" id="updInfo">Das Panel holt neue Versionen von GitHub. Einstellungen und Spiele in data/ bleiben erhalten.</p>
+      <div class="row">
+        <button class="btn" type="button" id="btnUpdCheck">Nach Updates suchen</button>
+        <button class="btn primary" type="button" id="btnUpdRun" hidden>Jetzt aktualisieren</button>
+      </div>
+      <ul id="updList"></ul>
+      <p class="state" id="updState" role="status" style="white-space: pre-line"></p>
     </section>
   </main>
   <a href="#settings" class="gear" id="gear" aria-label="Einstellungen" title="Einstellungen">
