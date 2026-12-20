@@ -93,3 +93,41 @@ test('files in the data folder are private to the owner', { skip: process.platfo
   assert.equal(mode(process.env.MXB_DATA), 0o700);
   assert.equal(mode(path.join(process.env.MXB_DATA, 'panel.json')), 0o600);
 });
+
+test('console and remote admin: a line break in a command never starts a second command', async () => {
+  const { createProc } = require('../server/proc');
+  const proc = createProc('Test');
+  const seen = [];
+  proc.events.on('log', l => seen.push(l));
+  proc.start(process.execPath, ['-e', "process.stdin.on('data', d => console.log('IN:' + JSON.stringify(String(d))))"]);
+  proc.write('say hi\nop mallory');
+  proc.write('say hallo\r\nban x');
+  proc.write('mxb-style\r', { quiet: true }); // MX Bikes' own trailing CR stays
+  for (let i = 0; i < 100 && !seen.some(l => l.includes('mxb-style')); i++) await new Promise(r => setTimeout(r, 30));
+  proc.stop();
+  const got = seen.filter(l => l.startsWith('IN:')).join('');
+  assert.ok(got.includes('say hi op mallory\\n'), got);
+  assert.ok(!/op mallory\\n.*\\n.*op/.test(got) && !got.includes('hi\\nop'), got);
+  assert.ok(got.includes('say hallo ban x\\n'), got);
+  assert.ok(got.includes('mxb-style\\r'), got);
+
+  // Remote admin (UDP): the text is one field of the packet, so a line break would add fields
+  const dgram = require('dgram');
+  const { RemoteAdmin } = require('../server/live');
+  const got2 = [];
+  const srv = dgram.createSocket('udp4');
+  srv.on('message', (buf, r) => {
+    const lines = buf.toString().split('\n');
+    got2.push(lines);
+    if (lines[0] === 'CONNECT') srv.send('OK\n', r.port, r.address);
+    if (lines[0] === 'CMD') srv.send(`ACK\n${lines[1]}\n`, r.port, r.address);
+  });
+  await new Promise(r => srv.bind(54951, '127.0.0.1', r));
+  const admin = new RemoteAdmin(54951, 'x');
+  await new Promise(r => setTimeout(r, 150));
+  await admin.say('hallo\nCMD\n99\nMSG\n!ban #1', 1000);
+  admin.close(); srv.close();
+  const cmds = got2.filter(l => l[0] === 'CMD');
+  assert.equal(cmds.length, 1);
+  assert.deepEqual(cmds[0].slice(2, 4), ['MSG', 'hallo CMD 99 MSG !ban #1']);
+});

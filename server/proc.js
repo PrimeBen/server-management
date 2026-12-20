@@ -127,6 +127,8 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
   // quiet: not echoed to the console (for the panel's own polling such as "list")
   function write(text, { quiet = false } = {}) {
     if (!proc) throw new Error(`${name} läuft nicht`);
+    // one line per command: a line break would run a second command ("say hi\nop name"); MX Bikes' trailing \r is its own
+    text = String(text).replace(/[\r\n]+(?!$)/g, ' ');
     if (!quiet) push(`> ${text}`);
     if (text.trim() === 'stop') stopRequested = true; // typed in the console: not a crash
     proc.stdin.write(text + '\n');
