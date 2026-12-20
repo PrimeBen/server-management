@@ -257,6 +257,7 @@ function rcon(port, password, cmd, { wait = 2000, host = '127.0.0.1' } = {}) {
         const body = buf.subarray(12, 4 + size).toString('ascii').replace(/\0+$/, '').trim();
         buf = buf.subarray(4 + size);
         if (!authed) {
+          if (type === 0 && !body) continue; // Source RCON sends an empty RESPONSE_VALUE before the auth reply
           if (type !== 2 || id === -1) return finish(new Error('RCON: Admin-Passwort falsch'));
           authed = true;
           sock.write(packet(2, 2, cmd));

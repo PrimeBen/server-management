@@ -146,7 +146,7 @@ test('players: parses the AssettoServer entry list, [] on errors', async () => {
 });
 
 // Fake AssettoServer RCON: framing as in its PacketReader/PacketWriter (rcon = true).
-function fakeRcon(password, { reply = true } = {}) {
+function fakeRcon(password, { reply = true, emptyFirst = false } = {}) {
   const got = [];
   const frame = (id, type, body) => {
     const b = Buffer.from(body + '\0', 'ascii');
@@ -165,6 +165,7 @@ function fakeRcon(password, { reply = true } = {}) {
         buf = buf.subarray(4 + size);
         got.push([type, body]);
         if (type === 3) {
+          if (emptyFirst) sock.write(frame(id, 0, '')); // Source RCON: empty RESPONSE_VALUE before the auth reply
           if (body === password) sock.write(frame(id, 2, ''));
           else { sock.write(frame(-1, 2, '')); sock.end(); }
         } else if (type === 2 && reply) sock.write(frame(id, 0, `ok: ${body}\n`));
@@ -362,6 +363,16 @@ test('PC script zip: whole AC content, odd folder names skipped, autoLineup pick
   assert.strictEqual(l.layout, 'gp');
   assert.strictEqual(l.slots, 10);
   assert.strictEqual(ac.autoLineup(), ''); // already chosen: left alone
+});
+
+test('rcon client: an empty type-0 packet before the auth reply is skipped (Source RCON)', async () => {
+  const { server, got } = fakeRcon('geheim', { emptyFirst: true });
+  const port = await listen(server);
+  try {
+    assert.equal(await ac._test.rcon(port, 'geheim', 'kick Ben'), 'ok: kick Ben');
+    assert.deepEqual(got, [[3, 'geheim'], [2, 'kick Ben']]);
+    await assert.rejects(ac._test.rcon(port, 'falsch', 'x'), /Passwort/);
+  } finally { server.close(); }
 });
 
 test('rcon client: a packet with a size below the header fails instead of hanging', async () => {
