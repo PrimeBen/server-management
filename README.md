@@ -104,6 +104,14 @@ Oben rechts schaltest du zwischen **MX Bikes**, **Minecraft** und **Assetto Cors
 - **Minecraft-Spieler:** Whitelist, OP, Kicken und Bannen per Klick (der Server muss dafür laufen).
 - **Verbindung prüfen:** im Block „Erreichbarkeit“. Zeigt, was klappt und was nicht, und einen Text mit Adresse und Passwort zum Weiterschicken.
 
+## Discord-Benachrichtigungen
+
+Das Panel kann kurze Meldungen in einen Discord-Kanal schicken: Server gestartet, gestoppt, abgestürzt (mit Neustartversuch), aufgegeben nach 3 Abstürzen, neue Spielversion verfügbar und Probleme mit dem playit-Agent. Meldungen, wenn ein Fahrer beitritt oder geht, gibt es nur für MX Bikes (nur dort kennt das Panel die Fahrerliste). Welche Meldungen kommen, stellst du unter Einstellungen → Benachrichtigungen ein; Standard sind Start, Stopp, Absturz und Aufgegeben.
+
+Einrichten: in Discord Servereinstellungen → Integrationen → Webhooks → Neuer Webhook, Kanal wählen, URL kopieren und im Panel einfügen. Mit „Test senden“ prüfst du sie. Wer die URL kennt, kann in den Kanal schreiben: gib sie nicht weiter. Das Panel zeigt sie nach dem Speichern nie wieder an, nur die letzten 4 Zeichen. Es akzeptiert nur Adressen von discord.com.
+
+Nie in den Meldungen: IP-Adressen, Passwörter, die Panel-Adresse, Zugangsdaten und Dateipfade. Erwähnungen (@everyone, @here) sind ausgeschaltet. Ist kein Webhook gespeichert, sendet das Panel nichts. Schlägt das Senden fehl, steht eine Zeile im Panel-Log; Start und Stopp der Server bleiben davon unberührt.
+
 ## Erreichbar machen: playit.gg oder Router
 
 Bei jedem Spiel gibt es den Block „Erreichbarkeit“:

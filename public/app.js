@@ -1557,6 +1557,7 @@ $('#gLineup').addEventListener('submit', async e => {
 const RAM_ZERO = { minecraft: '0 = automatisch: 40 % des RAMs, höchstens 4 GB', assetto: '0 = keine Grenze' };
 async function loadSettings() {
   loadHistory();
+  loadNotify();
   let r;
   try { r = await api('/api/settings'); } catch (e) { return setState($('#resState'), e.message, 'bad'); }
   $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. CPU-Kerne 0 = alle Kerne. Gilt ab dem nächsten Start.`;
@@ -1575,6 +1576,33 @@ $('#resForm').addEventListener('click', async e => {
     await post('/api/settings/resources', { id: row.dataset.id, cores: v('cores'), ramMb: v('ramMb') });
     setState($('#resState'), `${row.querySelector('.name').textContent}: gespeichert. Gilt ab dem nächsten Start.`, 'ok');
   } catch (err) { setState($('#resState'), err.message, 'bad'); }
+});
+// ---------- Discord notifications (settings) ----------
+const NOTIFY_EVENTS = { start: 'Server gestartet', stop: 'Server gestoppt', crash: 'Absturz', giveup: 'Aufgegeben (zu viele Abstürze)', join: 'Fahrer beigetreten oder gegangen (nur MX Bikes)', update: 'Neue Spielversion verfügbar', playit: 'Problem mit dem playit-Agent' };
+async function loadNotify() {
+  let r;
+  try { r = await api('/api/notify'); } catch (e) { return setState($('#notState'), e.message, 'bad'); }
+  $('#notHint').textContent = r.set ? `gespeichert (${r.hint}). Leer lassen behält die URL, zum Entfernen „Entfernen“ klicken.` : 'Noch keine URL gespeichert.';
+  $('#notEvents').innerHTML = Object.entries(NOTIFY_EVENTS).map(([k, t]) => `<label class="check"><input type="checkbox" data-ev="${k}"${r.events[k] ? ' checked' : ''}> ${t}</label>`).join('')
+    + (r.set ? '<div><button class="btn" type="button" id="btnNotRemove">Entfernen</button></div>' : '');
+}
+const notEvents = () => Object.fromEntries([...document.querySelectorAll('#notEvents [data-ev]')].map(i => [i.dataset.ev, i.checked]));
+$('#notForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, body = { events: notEvents() };
+  if (f.webhook.value.trim()) body.webhook = f.webhook.value.trim();
+  try { await post('/api/notify', body); f.webhook.value = ''; setState($('#notState'), 'Gespeichert', 'ok'); loadNotify(); }
+  catch (err) { setState($('#notState'), err.message, 'bad'); }
+});
+$('#notForm').addEventListener('click', async e => {
+  if (e.target.id === 'btnNotRemove') {
+    try { await post('/api/notify', { webhook: '' }); setState($('#notState'), 'URL entfernt', 'ok'); loadNotify(); } catch (err) { setState($('#notState'), err.message, 'bad'); }
+  }
+  if (e.target.id !== 'btnNotTest') return;
+  try {
+    const r = await post('/api/notify/test', { webhook: $('#notForm').webhook.value.trim() });
+    setState($('#notState'), r.ok ? `Testnachricht gesendet (HTTP ${r.status})` : `Discord hat die Nachricht abgelehnt (HTTP ${r.status})`, r.ok ? 'ok' : 'bad');
+  } catch (err) { setState($('#notState'), err.message, 'bad'); }
 });
 // ---------- History charts (settings) ----------
 let histRange = '24h', histData = null;

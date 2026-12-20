@@ -419,6 +419,17 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <div class="row"><button class="btn" type="button" id="btnLogoutOthers">Alle anderen abmelden</button></div>
       <p class="state" id="sessState" role="status"></p>
 
+      <h2 class="block">Benachrichtigungen</h2>
+      <p class="muted">Schickt kurze Meldungen in einen Discord-Kanal. Wer die Webhook-URL kennt, kann in diesen Kanal schreiben: gib sie nicht weiter. Das Panel zeigt sie nach dem Speichern nicht mehr an.</p>
+      <form id="notForm" class="cfg narrow">
+        <label>Webhook-URL <input type="password" name="webhook" autocomplete="off" placeholder="https://discord.com/api/webhooks/…"></label>
+        <p class="muted" id="notHint"></p>
+        <div id="notEvents" class="cfg"></div>
+        <div class="row"><button class="btn primary">Speichern</button><button class="btn" type="button" id="btnNotTest">Test senden</button></div>
+        <p class="state" id="notState" role="status"></p>
+        <p class="muted">Webhook anlegen: in Discord Servereinstellungen → Integrationen → Webhooks → Neuer Webhook, den Kanal wählen und die URL kopieren. Meldungen über Beitritte gibt es nur für MX Bikes.</p>
+      </form>
+
       <h2 class="block">Updates</h2>
       <p class="muted" id="updInfo">Das Panel holt neue Versionen von GitHub. Einstellungen und Spiele in data/ bleiben erhalten.</p>
       <div class="row">
