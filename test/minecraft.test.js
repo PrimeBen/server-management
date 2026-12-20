@@ -17,6 +17,7 @@ const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
 // Fake Fabric meta + Mojang + Modrinth on one port.
 async function fakeApis() {
   let base;
+  const fake = { apiGone: false };
   const jars = { a: Buffer.from('jar-a'), b: Buffer.from('jar-b'), c: Buffer.from('jar-c'), api: Buffer.from('fabric-api'), bad: Buffer.from('corrupt') };
   const calls = [];
   const server = http.createServer((req, res) => handle(req, res));
@@ -59,8 +60,11 @@ async function fakeApis() {
     let m;
     if ((m = u.pathname.match(/^\/modrinth\/project\/(\w+)\/version$/))) {
       assert.deepEqual(JSON.parse(u.searchParams.get('loaders')), ['fabric']);
-      assert.deepEqual(JSON.parse(u.searchParams.get('game_versions')), ['26.1']);
-      return json(versions[m[1]] || []);
+      const gv = JSON.parse(u.searchParams.get('game_versions'))[0];
+      if (gv === '26.1') return json(versions[m[1]] || []);
+      // another game version: only Fabric API and C have a build there
+      if (m[1] === 'P7dR8mSH' && fake.apiGone) return json([]);
+      return json(['P7dR8mSH', 'C'].includes(m[1]) ? versions[m[1]] : []);
     }
     if ((m = u.pathname.match(/^\/modrinth\/project\/(\w+)$/))) return json({ title: `Mod ${m[1]}` });
     if ((m = u.pathname.match(/^\/modrinth\/version\/(\w+)$/))) return json(byId[m[1]]);
@@ -73,7 +77,7 @@ async function fakeApis() {
     res.statusCode = 404; res.end();
   }
   Object.assign(mc.api, { fabric: `${base}/fabric`, mojang: `${base}/mojang/manifest.json`, modrinth: `${base}/modrinth` });
-  return { server, calls, jars };
+  return Object.assign(fake, { server, calls, jars });
 }
 
 test('minecraft: hanging connections end with a clear message and release the install lock', async () => {
@@ -236,11 +240,11 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
 
     // B24: names with characters safeFile() would replace are deleted by their exact name
     fs.writeFileSync(path.join(sdir, 'mods', "odd [1]!&'.jar"), 'x');
-    mc.content.remove("odd [1]!&'.jar");
+    await mc.content.remove("odd [1]!&'.jar");
     assert.ok(!fs.existsSync(path.join(sdir, 'mods', "odd [1]!&'.jar")));
-    assert.throws(() => mc.content.remove('gibtsnicht.jar'), /Mod nicht gefunden/);
-    assert.throws(() => mc.content.remove('../state.json'), /Mod nicht gefunden/);
-    mc.content.remove('b-1.0.jar');
+    await assert.rejects(mc.content.remove('gibtsnicht.jar'), /Mod nicht gefunden/);
+    await assert.rejects(mc.content.remove('../state.json'), /Mod nicht gefunden/);
+    await mc.content.remove('b-1.0.jar');
     assert.ok(!fs.existsSync(path.join(sdir, 'mods', 'b-1.0.jar')));
     assert.ok(!('B' in JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))));
 
@@ -431,4 +435,63 @@ test('minecraft: no start while an install runs (e.g. schedule or boot start dur
     release();
     await assert.rejects(installing);
   } finally { mc.api.fabric = old; server.close(); }
+});
+
+test('minecraft: "Aktualisieren" keeps the version; a version change backs up the world and reloads the mods', async () => {
+  const fake = await fakeApis();
+  const sd = sdir();
+  const mods = () => fs.readdirSync(path.join(sd, 'mods')).sort();
+  const st = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
+  try {
+    fs.rmSync(path.join(dataDir, 'backups'), { recursive: true, force: true });
+    fs.rmSync(path.join(sd, 'mods'), { recursive: true, force: true });
+    fs.rmSync(path.join(dataDir, 'mods.json'), { force: true });
+    mc.saveSettings({ mcVersion: '' });
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ ...st(), mcVersion: '1.21.11', loaderVersion: '0.16.0' }));
+    writeWorld('alt');
+    // empty field: stays on the installed 1.21.11, only the loader is updated, no backup
+    assert.equal(await mc.install(), '1.21.11 (Fabric 0.17.3)');
+    assert.equal(st().mcVersion, '1.21.11');
+    assert.deepEqual(mc.backups.list(), []);
+    await mc.content.install('C');
+    fs.writeFileSync(path.join(sd, 'mods', 'eigene.jar'), 'upload');
+
+    // change to 26.1: backup first, C again, uploaded jar moved away
+    mc.saveSettings({ mcVersion: '26.1' });
+    assert.deepEqual([mc.checks().mcVersion, mc.checks().wanted], ['1.21.11', '26.1']);
+    const v = await mc.install();
+    assert.match(v, /^26\.1 \(Fabric 0\.17\.3\)\. Hochgeladene Mods .*eigene\.jar/);
+    assert.equal(st().mcVersion, '26.1');
+    assert.ok(mc.backups.list().some(b => /-vor-update\.tar\.gz$/.test(b.name)), 'backup before the update');
+    assert.deepEqual(mods(), ['api-1.0.jar', 'c-1.0.jar']);
+    assert.ok(fs.existsSync(path.join(sd, 'mods-deaktiviert', 'eigene.jar')));
+    await mc.content.install('A'); // A, B, C on 26.1
+
+    // back to 1.21.11: A and B have no build there and are reported
+    mc.saveSettings({ mcVersion: '1.21.11' });
+    const back = await mc.install();
+    assert.match(back, /keine passende Version von: Mod A, Mod B\./);
+    assert.deepEqual(mods(), ['api-1.0.jar', 'c-1.0.jar']);
+    assert.match(mc.checks().note, /Mod A/);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))).sort(), ['C', 'P7dR8mSH']);
+
+    // Fabric API missing: clear error, server counts as installed, note stays
+    fake.apiGone = true;
+    await assert.rejects(mc.install(), /Server installiert, aber Fabric API fehlt/);
+    assert.equal(mc.checks().installed, true);
+    assert.match(mc.checks().note, /Fabric API fehlt/);
+  } finally { fake.server.close(); }
+});
+
+test('minecraft: two mod installs at once both end up in mods.json; no mod install during the server install', async () => {
+  const fake = await fakeApis();
+  try {
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')), mcVersion: '26.1', wantedVersion: '' }));
+    fs.writeFileSync(path.join(dataDir, 'mods.json'), '{}');
+    await Promise.all([mc.content.install('C'), mc.content.install('P7dR8mSH')]);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'))).sort(), ['C', 'P7dR8mSH']);
+    const inst = mc.install();
+    await assert.rejects(mc.content.install('C'), /Gerade wird Minecraft installiert/);
+    await inst;
+  } finally { fake.server.close(); }
 });

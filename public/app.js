@@ -1003,7 +1003,7 @@ async function loadGame(fresh, changed) {
   if (!$('#gAdmin').hidden && gSec === 'overview') loadAdmin();
   if (fresh) renderAutostart();
   if (gSec === 'backups') loadBackups(fresh);
-  setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
+  setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}${c.note ? `. ${c.note}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
   $('#gHint').textContent = d.hint || '';
   $('#gGuide').hidden = !d.guide;
   if (d.guide) {
@@ -1023,7 +1023,14 @@ $('#gInstallRow').addEventListener('click', async e => {
     return;
   }
   if (e.target.id !== 'btnGInstall') return;
-  try { await post(`/api/g/${currentGame}/install`); setState($('#gState'), 'Läuft, Fortschritt unter „Aufgaben“'); }
+  try {
+    if (currentGame === 'minecraft') {
+      // a version change converts the world for good: ask first (fresh data, the field may just have been saved)
+      const c = (await api('/api/g/minecraft')).checks;
+      if (c.wanted && c.mcVersion && c.wanted !== c.mcVersion
+        && !confirm(`Minecraft von ${c.mcVersion} auf ${c.wanted} wechseln?\n\nVorher macht das Panel ein Backup der Welt. Danach lässt sich die Welt nicht mehr mit ${c.mcVersion} öffnen. Mods, die es für ${c.wanted} nicht gibt, werden entfernt.`)) return;
+    }
+    await post(`/api/g/${currentGame}/install`); setState($('#gState'), 'Läuft, Fortschritt unter „Aufgaben“'); }
   catch (err) { setState($('#gState'), err.message, 'bad'); }
 });
 

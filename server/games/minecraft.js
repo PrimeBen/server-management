@@ -181,50 +181,95 @@ function checks() {
   const missing = [];
   if (process.platform !== 'win32' && s.javaMajor && !findJava(s.javaMajor))
     missing.push(`Java ${s.javaMajor} (openjdk-${s.javaMajor}-jre-headless)`);
-  return { installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing };
+  return {
+    installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing,
+    mcVersion: s.mcVersion || '', wanted: s.wantedVersion || '', note: installed ? s.installNote || '' : '',
+  };
 }
 
 let installing = false; // start() must not run while the server files are being replaced
 async function install(...args) {
   if (installing) throw new Error('Läuft schon');
   installing = true;
-  try { return await installFiles(...args); } finally { installing = false; }
+  try { return await queued(() => installFiles(...args)); } finally { installing = false; }
+}
+
+const worldExists = () => worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)));
+
+// Jars in mods/ that the panel didn't install (uploads) go to mods-deaktiviert/: built for the old version,
+// they would stop the server from starting. Returns the moved names.
+function disableUploads(trackedFiles) {
+  const off = path.join(serverDir(), 'mods-deaktiviert');
+  let names = [];
+  try { names = fs.readdirSync(modsDir()).filter(f => f.endsWith('.jar') && !trackedFiles.includes(f)); } catch {}
+  for (const n of names) {
+    fs.mkdirSync(off, { recursive: true });
+    let dest = path.join(off, n);
+    for (let i = 2; fs.existsSync(dest); i++) dest = path.join(off, n.replace(/\.jar$/, `-${i}.jar`));
+    fs.renameSync(path.join(modsDir(), n), dest);
+  }
+  return names;
 }
 
 async function installFiles(onProgress = () => {}, onStep = () => {}) {
   if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
   onStep('Suche Minecraft- und Fabric-Versionen …');
-  const wanted = (state().wantedVersion || '').trim();
+  const before = state();
+  const wanted = (before.wantedVersion || '').trim();
   const games = await getJson(`${api.fabric}/versions/game`);
-  const mc = wanted || firstStable(games);
+  // empty field: keep the installed version (only the Fabric loader is updated); first install: newest stable
+  const mc = wanted || before.mcVersion || firstStable(games);
   if (!games.some(g => g.version === mc)) throw new Error(`Minecraft-Version "${mc}" gibt es bei Fabric nicht`);
   const loader = firstStable(await getJson(`${api.fabric}/versions/loader`));
   const installer = firstStable(await getJson(`${api.fabric}/versions/installer`));
   if (!loader || !installer) throw new Error('Keine stabile Fabric-Version gefunden');
+  const change = !!before.mcVersion && before.mcVersion !== mc;
 
   onStep(`Prüfe benötigte Java-Version für ${mc} …`);
-  const javaMajor = await javaMajorFor(mc).catch(() => 0) || (state().mcVersion === mc && state().javaMajor) || 21;
+  const javaMajor = await javaMajorFor(mc).catch(() => 0) || (before.mcVersion === mc && before.javaMajor) || 21;
 
   onStep(`Lade Fabric-Server ${mc} (Loader ${loader}) …`);
   const jar = await getBuffer(`${api.fabric}/versions/loader/${encodeURIComponent(mc)}/${loader}/${installer}/server/jar`, onProgress);
+  // the new version converts the world on its first start, and the old one can't open it afterwards
+  if (change && worldExists()) {
+    onStep(`Sichere die Welt vor dem Wechsel auf ${mc} …`);
+    await locked(() => createBackupUnlocked('vor-update'));
+  }
   fs.mkdirSync(serverDir(), { recursive: true });
   fs.writeFileSync(path.join(serverDir(), JAR + '.tmp'), jar);
   fs.renameSync(path.join(serverDir(), JAR + '.tmp'), path.join(serverDir(), JAR));
-  const s = state();
   // Fabric caches vanilla server + libraries per version; stale cache breaks a version change.
-  if (s.mcVersion !== mc || s.loaderVersion !== loader) fs.rmSync(path.join(serverDir(), '.fabric'), { recursive: true, force: true });
-  if (s.mcVersion && s.mcVersion !== mc) {
-    // Mods are built for one game version: drop them, Fabric API comes back below.
-    for (const f of Object.values(readJson(modsFile(), {}))) fs.rmSync(path.join(modsDir(), f.file), { force: true });
+  if (before.mcVersion !== mc || before.loaderVersion !== loader) fs.rmSync(path.join(serverDir(), '.fabric'), { recursive: true, force: true });
+  const notes = [];
+  let reload = [];
+  if (change) {
+    // Mods are built for one game version: the panel's own ones are loaded again for the new version below.
+    const tracked = readJson(modsFile(), {});
+    const moved = disableUploads(Object.values(tracked).map(t => t.file));
+    if (moved.length) notes.push(`Hochgeladene Mods liegen jetzt in mods-deaktiviert/, weil sie wohl nicht zu ${mc} passen: ${moved.join(', ')}.`);
+    for (const f of Object.values(tracked)) fs.rmSync(path.join(modsDir(), f.file), { force: true });
     writeJson(modsFile(), {});
+    reload = Object.entries(tracked).filter(([id]) => id !== FABRIC_API).map(([id, t]) => [id, t.title || id]);
   }
-  saveState({ mcVersion: mc, loaderVersion: loader, installerVersion: installer, javaMajor });
+  saveState({ mcVersion: mc, loaderVersion: loader, installerVersion: installer, javaMajor, installNote: '' });
   ensureServerFiles();
 
+  if (reload.length) onStep(`Lade die Mods für Minecraft ${mc} …`);
+  const lost = [];
+  for (const [id, title] of reload) {
+    if (readJson(modsFile(), {})[id]) continue; // came along as a dependency of another one
+    try { await installModNow(id); } catch { lost.push(title); }
+  }
+  if (lost.length) notes.push(`Für Minecraft ${mc} gibt es keine passende Version von: ${lost.join(', ')}. Diese Mods sind entfernt.`);
+
   onStep('Installiere Fabric API …');
-  await installMod(FABRIC_API);
+  let apiError = null;
+  try { await installModNow(FABRIC_API); } catch (e) { apiError = e; notes.push('Fabric API fehlt. Klick unter „Übersicht“ noch mal auf „Aktualisieren“.'); }
+  saveState({ installNote: notes.join(' ') });
+  for (const n of notes) proc.push(`[Panel] ${n}`);
+  if (apiError) throw new Error(`Server installiert, aber Fabric API fehlt (${apiError.message}). Klick noch mal auf „Aktualisieren“.`);
   onProgress(1, jar.length);
-  return `${mc} (Fabric ${loader})`;
+  return `${mc} (Fabric ${loader})${notes.length ? `. ${notes.join(' ')}` : ''}`;
 }
 
 function start() {
@@ -292,7 +337,7 @@ function settingsFields() {
     { key: 'spawn-protection', label: 'Spawn-Schutz (Blöcke)', type: 'number', value: p['spawn-protection'] ?? '16', hint: '0 = aus' },
     { key: 'simulation-distance', label: 'Simulationsweite (Chunks)', type: 'number', value: p['simulation-distance'] ?? '10' },
     { key: 'mcVersion', label: 'Minecraft-Version', type: 'text', value: s.wantedVersion || '',
-      hint: `Leer = neueste. Installiert: ${s.mcVersion || '–'}. Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken.` },
+      hint: `Leer = installierte Version behalten (beim ersten Installieren die neueste). Installiert: ${s.mcVersion || '–'}. Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken. Vorher macht das Panel ein Backup der Welt.` },
   ];
 }
 
@@ -400,30 +445,47 @@ async function resolve(projectId, mc) {
 
 const safeFile = n => path.basename(String(n)).replace(/[^\w.\- +()]/g, '_');
 
-async function installMod(projectId, onProgress = () => {}) {
+// Mod installs, removals and the server install run one after another: two at once would each write
+// their own mods.json, and the first mod would be missing afterwards.
+let modQueue = Promise.resolve();
+function queued(fn) {
+  const run = modQueue.then(fn, fn);
+  modQueue = run.catch(() => {});
+  return run;
+}
+
+async function installMod(projectId, onProgress) {
+  if (installing) throw new Error('Gerade wird Minecraft installiert, bitte kurz warten');
+  return queued(() => installModNow(projectId, onProgress));
+}
+
+async function installModNow(projectId, onProgress = () => {}) {
   const mc = state().mcVersion;
   if (!mc) throw new Error('Installiere zuerst den Minecraft-Server');
   const versions = await resolve(projectId, mc);
-  const tracked = readJson(modsFile(), {});
   fs.mkdirSync(modsDir(), { recursive: true });
   // Download and verify everything first, so a bad file leaves mods/ untouched.
   const got = [];
+  const known = readJson(modsFile(), {});
   for (const [i, v] of versions.entries()) {
     const file = (v.files || []).find(f => f.primary) || (v.files || [])[0];
     if (!file) throw new Error(`Mod ${v.name || v.project_id}: keine Datei`);
     const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
     const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
     if (file.hashes && file.hashes.sha1 && file.hashes.sha1 !== sha1) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
-    got.push({ v, file, buf });
+    const old = known[v.project_id];
+    const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
+    got.push({ v, file, buf, title });
   }
+  // read again right before writing, without an await in between
+  const tracked = readJson(modsFile(), {});
   const names = [];
-  for (const { v, file, buf } of got) {
+  for (const { v, file, buf, title } of got) {
     const name = safeFile(file.filename);
     const old = tracked[v.project_id];
     if (old && old.file !== name) fs.rmSync(path.join(modsDir(), old.file), { force: true });
     fs.writeFileSync(path.join(modsDir(), name + '.tmp'), buf);
     fs.renameSync(path.join(modsDir(), name + '.tmp'), path.join(modsDir(), name));
-    const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
     tracked[v.project_id] = { file: name, title, version: v.version_number || '' };
     names.push(title);
   }
@@ -445,7 +507,8 @@ function listMods() {
   return files.map(f => ({ id: f, name: byFile[f] ? byFile[f].title : f, detail: byFile[f] ? byFile[f].version : 'hochgeladen' }));
 }
 
-function removeMod(id) {
+const removeMod = id => queued(() => removeModNow(id));
+function removeModNow(id) {
   // the exact name from the mods/ listing: safeFile() would turn "a [1].jar" into a file that doesn't exist
   let present = [];
   try { present = fs.readdirSync(modsDir()); } catch {}
