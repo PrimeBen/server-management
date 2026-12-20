@@ -536,3 +536,27 @@ test('minecraft: player polling stays out of the console; /stop in the game is n
     assert.equal(mc.proc.wasStopped(), true, 'stopped in the game: no crash restart');
   } finally { if (mc.proc.status().running) mc.proc.stop({ grace: 0, killAfter: 100 }); }
 });
+
+test('minecraft: updateHint tells about a newer Minecraft version or Fabric loader, silent when offline', async () => {
+  let games = [{ version: '1.21.5', stable: true }, { version: '1.21.4', stable: true }];
+  const server = http.createServer((req, res) => res.end(JSON.stringify(req.url.endsWith('/game') ? games : [{ version: '0.16.10', stable: true }])));
+  const port = await listen(server);
+  const old = mc.api.fabric;
+  const setState = s => { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify(s)); };
+  try {
+    mc.api.fabric = `http://127.0.0.1:1`; // offline: no throw, no hint
+    await mc.refreshHint();
+    setState({ mcVersion: '1.21.4', loaderVersion: '0.16.10' });
+    assert.equal(mc.updateHint().newer, false);
+    mc.api.fabric = `http://127.0.0.1:${port}/v2`;
+    await mc.refreshHint();
+    const h = mc.updateHint();
+    assert.deepEqual([h.have, h.latest, h.newer], ['1.21.4', '1.21.5', true]);
+    assert.match(h.note, /1\.21\.5.*1\.21\.4.*Aktualisieren/);
+    setState({ mcVersion: '1.21.5', loaderVersion: '0.16.9' });
+    const l = mc.updateHint();
+    assert.deepEqual([l.have, l.latest, l.newer], ['0.16.9', '0.16.10', true]);
+    setState({ mcVersion: '1.21.5', loaderVersion: '0.16.10' });
+    assert.equal(mc.updateHint().newer, false);
+  } finally { mc.api.fabric = old; server.close(); fs.rmSync(path.join(dataDir, 'state.json'), { force: true }); }
+});

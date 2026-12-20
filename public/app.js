@@ -1115,6 +1115,8 @@ async function loadGame(fresh, changed) {
   if (fresh) renderAutostart();
   if (gSec === 'backups') loadBackups(fresh);
   setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}${c.note ? `. ${c.note}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
+  $('#gUpdate').hidden = !d.updateHint?.newer;
+  $('#gUpdate').textContent = d.updateHint?.note || '';
   $('#gHint').textContent = d.hint || '';
   $('#gGuide').hidden = !d.guide;
   if (d.guide) {
