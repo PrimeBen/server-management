@@ -82,3 +82,10 @@ test('mxbikes: start and exit through the shared process code (Windows: node.exe
   assert.equal(mx.proc.wasStopped(), false, 'an exit on its own counts as a crash');
   await assert.rejects(mx.command('hallo'), /läuft nicht/);
 });
+
+test('mxbikes: prepareWine called twice at once runs one setup (C18)', { skip: process.platform !== 'win32' && 'would run wineboot' }, async () => {
+  const a = mx.prepareWine(), b = mx.prepareWine();
+  assert.strictEqual(a, b);
+  await Promise.allSettled([a]);
+  assert.notStrictEqual(mx.prepareWine().catch(() => {}), a, 'a new call after the end starts again');
+});

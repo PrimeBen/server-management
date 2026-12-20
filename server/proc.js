@@ -81,7 +81,9 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
 
   // stopCommand (e.g. "stop" for Minecraft) is written to stdin; after `grace` ms SIGTERM follows, after
   // `killAfter` ms SIGKILL and onKill (MX Bikes: wineserver -k).
-  function stop({ stopCommand, grace = 15000, killAfter = grace + 15000, onKill } = {}) {
+  // killAlways: SIGKILL the group and run onKill even if the started process already ended (MX Bikes: xvfb-run
+  // exits at once and leaves Wine running); onKill is skipped if a new process was started meanwhile.
+  function stop({ stopCommand, grace = 15000, killAfter = grace + 15000, onKill, killAlways = false } = {}) {
     stopRequested = true; // also when not running: a crash restart may be waiting (supervisor.js)
     if (!proc) return;
     const p = proc;
@@ -94,7 +96,10 @@ function createProc(name, { pidFile, looksLike, cwd } = {}) {
       setTimeout(() => { if (proc === p) kill('SIGTERM'); }, grace);
     } else kill('SIGTERM');
     // only this same process: after a quick Stop+Start the new one must live
-    setTimeout(() => { if (proc === p) { kill('SIGKILL'); onKill?.(); } }, killAfter);
+    setTimeout(() => {
+      if (proc === p) { kill('SIGKILL'); onKill?.(); }
+      else if (killAlways) { kill('SIGKILL'); if (!proc) onKill?.(); } // old group only: a new server has its own
+    }, killAfter);
   }
 
   // quiet: not echoed to the console (for the panel's own polling such as "list")
