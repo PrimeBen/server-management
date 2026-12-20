@@ -468,7 +468,10 @@ async function upload(filePath, origName) {
 // --- backups ------------------------------------------------------------
 
 const backupDir = () => path.join(dir(), 'backups');
-const KEEP = 10;
+const KEEP = 10; // automatic backups
+const AUTO_RE = /-auto(-\d+)?\.tar\.gz$/;
+// When the server last started or stopped: a daily backup without play in between would be the same world again.
+proc.events.on('status', () => saveState({ lastRunAt: Date.now() }));
 let backupBusy = false;
 let restoring = false; // start() must not run while the world folders are being replaced
 
@@ -508,7 +511,7 @@ function flushWorld() {
   });
 }
 
-async function createBackupUnlocked(reason, keep) {
+async function createBackupUnlocked(reason) {
   const folders = worldFolders().filter(f => fs.existsSync(path.join(serverDir(), f)));
   if (!folders.length) throw new Error('Es gibt noch keine Welt zum Sichern');
   fs.mkdirSync(backupDir(), { recursive: true });
@@ -530,8 +533,9 @@ async function createBackupUnlocked(reason, keep) {
   } finally {
     if (running) try { proc.write('save-on'); } catch {}
   }
-  for (const b of listBackups().slice(KEEP)) if (b.name !== keep) fs.rmSync(path.join(backupDir(), b.name), { force: true });
-  saveState({ lastBackupDay: d.toDateString() });
+  // only the daily ones are limited: manual, pre-restore and pre-update backups stay until deleted by hand
+  for (const b of listBackups().filter(b => AUTO_RE.test(b.name)).slice(KEEP)) fs.rmSync(path.join(backupDir(), b.name), { force: true });
+  saveState({ lastBackupDay: d.toDateString(), lastBackupAt: Date.now() });
   return name;
 }
 
@@ -543,24 +547,41 @@ async function locked(fn) {
 
 const createBackup = reason => locked(() => createBackupUnlocked(reason));
 
+// Unpacks into a temp folder first: a broken archive or a full disk leaves the current world in place.
 const restoreBackup = name => locked(async () => {
   if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
   const file = backupPath(name);
-  const keep = path.basename(file);
+  const tmp = path.join(serverDir(), '.wiederherstellung');
+  const rm = f => fs.rmSync(f, { recursive: true, force: true });
+  let safety = '';
   restoring = true;
   try {
-    if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) await createBackupUnlocked('vor-wiederherstellung', keep);
-    for (const f of worldFolders()) fs.rmSync(path.join(serverDir(), f), { recursive: true, force: true });
-    await files.extract(file, serverDir());
-  } finally { restoring = false; }
+    if (worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) safety = await createBackupUnlocked('vor-wiederherstellung');
+    rm(tmp);
+    try {
+      await files.extract(file, tmp).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
+      const entries = fs.readdirSync(tmp);
+      if (!entries.length) throw new Error('Das Backup ist leer');
+      for (const f of new Set([...worldFolders(), ...entries])) rm(path.join(serverDir(), f));
+      for (const e of entries) fs.renameSync(path.join(tmp, e), path.join(serverDir(), e));
+    } catch (e) {
+      throw new Error(`Wiederherstellen fehlgeschlagen: ${e.message}${safety ? `. Die Welt von vorher ist im Backup „${safety}“ gesichert.` : ''}`);
+    }
+  } finally {
+    rm(tmp);
+    restoring = false;
+  }
 });
 
 const removeBackup = name => fs.rmSync(backupPath(name));
 
+// From 4 o'clock, once a day, and only if the server ran since the last backup (or runs now).
+const dailyDue = (st, now, running) => now.getHours() >= 4 && st.lastBackupDay !== now.toDateString()
+  && (running || !st.lastBackupAt || (st.lastRunAt || 0) >= st.lastBackupAt);
+
 function startDailyBackups() {
   const tick = () => {
-    const now = new Date();
-    if (now.getHours() < 4 || state().lastBackupDay === now.toDateString()) return;
+    if (!dailyDue(state(), new Date(), proc.status().running)) return;
     if (!worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return;
     createBackup('auto').catch(e => proc.push(`[Panel] Automatisches Backup fehlgeschlagen: ${e.message}`));
   };
@@ -615,5 +636,5 @@ module.exports = {
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   // for tests
-  api, limits, _internal: { getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
+  api, limits, _internal: { dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
 };

@@ -296,25 +296,51 @@ test('minecraft: backup create/list/restore round trip', async () => {
   assert.equal(mc.backups.list().length, 1);
 });
 
-test('minecraft: backup retention keeps newest 10, restore refuses while running', async () => {
+test('minecraft: only automatic backups are limited to 10, restore refuses while running', async () => {
   fs.rmSync(path.join(dataDir, 'backups'), { recursive: true, force: true });
   writeWorld('x');
   const old = Date.now() / 1000 - 100000;
+  const manual = await mc.backups.create('manuell');
+  fs.utimesSync(path.join(dataDir, 'backups', manual), old - 10, old - 10); // oldest of all
   for (let i = 0; i < 10; i++) {
-    const n = await mc.backups.create('t');
+    const n = await mc.backups.create('auto');
     fs.utimesSync(path.join(dataDir, 'backups', n), old + i, old + i);
   }
-  const oldest = mc.backups.list().at(-1).name;
-  const newest = await mc.backups.create('neu');
+  const oldest = mc.backups.list().filter(b => b.name.includes('-auto')).at(-1).name;
+  const newest = await mc.backups.create('auto');
   const names = mc.backups.list().map(b => b.name);
-  assert.equal(names.length, 10);
+  assert.equal(names.filter(n => n.includes('-auto')).length, 10);
   assert.equal(names[0], newest);
   assert.ok(!names.includes(oldest));
+  assert.ok(names.includes(manual), 'manual backup kept');
 
   const { status } = mc.proc;
   mc.proc.status = () => ({ running: true, since: 1 });
   try { await assert.rejects(mc.backups.restore(newest), /Stoppe/); }
   finally { mc.proc.status = status; }
+});
+
+test('minecraft: daily backup only when the server ran since the last one', () => {
+  const { dailyDue } = mc._internal;
+  const at = h => new Date(2026, 11, 20, h);
+  const day = at(5).toDateString();
+  assert.equal(dailyDue({}, at(5), false), true, 'first backup');
+  assert.equal(dailyDue({}, at(3), true), false, 'not before 4');
+  assert.equal(dailyDue({ lastBackupDay: day, lastBackupAt: 1, lastRunAt: 5 }, at(5), true), false, 'once a day');
+  assert.equal(dailyDue({ lastBackupDay: 'x', lastBackupAt: 10, lastRunAt: 5 }, at(5), false), false, 'no play since');
+  assert.equal(dailyDue({ lastBackupDay: 'x', lastBackupAt: 10, lastRunAt: 5 }, at(5), true), true, 'running now');
+  assert.equal(dailyDue({ lastBackupDay: 'x', lastBackupAt: 10, lastRunAt: 20 }, at(5), false), true, 'played since');
+});
+
+test('minecraft: a broken backup archive leaves the world in place and names the safety backup', async () => {
+  fs.rmSync(path.join(dataDir, 'backups'), { recursive: true, force: true });
+  writeWorld('aktuell');
+  fs.mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'backups', 'kaputt.tar.gz'), 'kein Archiv');
+  await assert.rejects(mc.backups.restore('kaputt.tar.gz'), /Wiederherstellen fehlgeschlagen: .*Backup „welt-[^“]+-vor-wiederherstellung\.tar\.gz“ gesichert/);
+  assert.equal(fs.readFileSync(path.join(sdir(), 'world', 'level.dat'), 'utf8'), 'aktuell');
+  assert.ok(!fs.existsSync(path.join(sdir(), '.wiederherstellung')));
+  await mc.backups.create('manuell'); // not blocked: the lock was released
 });
 
 test('minecraft: admin lists parse server JSON files', async () => {
