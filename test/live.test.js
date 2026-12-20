@@ -136,3 +136,20 @@ test('live timing: packets from anyone but the game server are ignored, rider "_
   assert.equal(({}).bike, undefined);
   assert.equal(live.state.riders['5'], undefined);
 });
+
+test('schedule: overlapping entries; a stop does not end a time another entry still covers', () => {
+  const fri = (h, m = 0) => new Date(2026, 11, 4, h, m); // Friday
+  // 18-22 and 20-23: running until 23
+  const a = validate([{ days: [5], start: '18:00', stop: '22:00' }, { days: [5], start: '20:00', stop: '23:00' }]);
+  assert.equal(due(a, fri(22)), null);
+  assert.equal(due(a, fri(23)), 'stop');
+  // back to back, the ending one listed first: keeps running
+  const b = validate([{ days: [5], start: '18:00', stop: '20:00' }, { days: [5], start: '20:00', stop: '23:00' }]);
+  assert.equal(due(b, fri(20)), 'start');
+  // overnight Thursday 22-02 next to Friday 01-04: the 02:00 stop is covered by Friday's entry
+  const c = validate([{ days: [4], start: '22:00', stop: '02:00' }, { days: [5], start: '01:00', stop: '04:00' }]);
+  assert.equal(due(c, fri(2)), null);
+  assert.equal(due(c, fri(4)), 'stop');
+  // a start and stop at the same minute in one entry would never stop
+  assert.throws(() => validate([{ days: [5], start: '20:00', stop: '20:00' }]));
+});
