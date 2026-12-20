@@ -234,6 +234,37 @@ test('install: downloads the release tarball, keeps cfg/content, skips when up t
   if (process.platform !== 'linux') assert.throws(() => ac.start(), /Linux-Server/);
 });
 
+test('install: a hanging release lookup or download ends with a clear message and releases the lock', async () => {
+  const socks = new Set();
+  let stallJson = true;
+  const server = http.createServer((req, res) => {
+    const port = server.address().port;
+    if (req.url === '/latest' && !stallJson) {
+      return res.end(JSON.stringify({ tag_name: 'v9.9.8', assets: [{ name: 'assetto-server-linux-x64.tar.gz', size: 1000, browser_download_url: `http://127.0.0.1:${port}/a.tar.gz` }] }));
+    }
+    res.writeHead(200, { 'Content-Length': 1000 });
+    res.write('xx'); // then nothing
+  });
+  server.on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); });
+  const port = await listen(server);
+  const old = ac._test.urls.release;
+  const { meta, idle } = ac._test.limits;
+  ac._test.urls.release = `http://127.0.0.1:${port}/latest`;
+  Object.assign(ac._test.limits, { meta: 300, idle: 300 });
+  try {
+    await assert.rejects(ac.install(), /GitHub antwortet nicht/);
+    stallJson = false;
+    await assert.rejects(ac.install(), /^Error: Download hängt, bitte noch mal versuchen$/, 'not "Läuft schon": the lock was released');
+    await assert.rejects(ac.install(), /Download hängt/);
+    assert.ok(!fs.existsSync(path.join(ac._test.dir(), '..', 'assetto-server.tar.gz')), 'partial download removed');
+  } finally {
+    ac._test.urls.release = old;
+    Object.assign(ac._test.limits, { meta, idle });
+    for (const s of socks) s.destroy();
+    server.close();
+  }
+});
+
 // Builds a .zip from { relPath: content } with bsdtar.
 function makeZip(files) {
   const d = tmp();

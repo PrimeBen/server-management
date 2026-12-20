@@ -76,6 +76,29 @@ async function fakeApis() {
   return { server, calls, jars };
 }
 
+test('minecraft: hanging connections end with a clear message and release the install lock', async () => {
+  // headers and a few bytes, then nothing: the connection stays open
+  const socks = new Set();
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Length': 1000 }); res.write('{"a'); });
+  server.on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); });
+  const base = `http://127.0.0.1:${await listen(server)}`;
+  const { meta, idle } = mc.limits;
+  const fabric = mc.api.fabric;
+  Object.assign(mc.limits, { meta: 300, idle: 300 });
+  try {
+    await assert.rejects(mc._internal.getBuffer(`${base}/x.jar`), /^Error: Download hängt, bitte noch mal versuchen$/);
+    await assert.rejects(mc._internal.getJson(`${base}/v`), /antwortet nicht/);
+    mc.api.fabric = `${base}/fabric`;
+    await assert.rejects(mc.install(), /antwortet nicht/);
+    await assert.rejects(mc.install(), /antwortet nicht/, 'not "Läuft schon": the lock was released');
+  } finally {
+    Object.assign(mc.limits, { meta, idle });
+    mc.api.fabric = fabric;
+    for (const s of socks) s.destroy();
+    server.close();
+  }
+});
+
 test('minecraft: stable version selection', () => {
   assert.equal(firstStable([{ version: 'x', stable: false }, { version: 'y', stable: true }, { version: 'z', stable: true }]), 'y');
   assert.equal(firstStable([]), undefined);

@@ -20,6 +20,8 @@ const urls = {
   asset: 'assetto-server-linux-x64.tar.gz',
 };
 const GH = { 'User-Agent': UA, Accept: 'application/vnd.github+json' };
+// meta: whole answer of an API call; idle: a download without new data for that long counts as hung.
+const limits = { meta: 30000, idle: 90000 };
 
 const base = () => path.join(store.paths.data, 'games', 'assetto');
 const dir = () => path.join(base(), 'server');
@@ -143,9 +145,14 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
     onStep('Versionsliste nicht erreichbar, nehme die neueste stabile Version …');
     console.warn('[assetto] Release-Liste nicht erreichbar, Fallback auf releases/latest');
   }
-  const res = await fetch(want ? urls.tag + want : urls.release, { headers: GH });
-  if (!res.ok) throw new Error(res.status === 404 ? `AssettoServer ${want} gibt es auf GitHub nicht` : `GitHub nicht erreichbar (${res.status})`);
-  const rel = await res.json();
+  let rel;
+  try {
+    const res = await fetch(want ? urls.tag + want : urls.release, { headers: GH, signal: AbortSignal.timeout(limits.meta) });
+    if (!res.ok) throw new Error(res.status === 404 ? `AssettoServer ${want} gibt es auf GitHub nicht` : `GitHub nicht erreichbar (${res.status})`);
+    rel = await res.json();
+  } catch (e) {
+    throw e.name === 'TimeoutError' ? new Error('GitHub antwortet nicht, bitte noch mal versuchen') : e;
+  }
   const asset = (rel.assets || []).find(a => a.name === urls.asset);
   if (!asset) throw new Error('AssettoServer-Download für Linux nicht gefunden');
   if (rel.tag_name && rel.tag_name === state().version && fs.existsSync(path.join(dir(), BIN))) {
@@ -155,17 +162,25 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
 
   onStep(`Lade AssettoServer ${rel.tag_name} …`);
   fs.mkdirSync(dir(), { recursive: true });
-  const dl = await fetch(asset.browser_download_url, { headers: { 'User-Agent': UA } });
-  if (!dl.ok || !dl.body) throw new Error(`Download fehlgeschlagen (${dl.status})`);
-  const total = Number(dl.headers.get('content-length')) || asset.size || 0;
-  let done = 0;
-  const body = Readable.fromWeb(dl.body);
-  body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
   const archive = path.join(base(), 'assetto-server.tar.gz');
   const tmp = path.join(base(), 'unpack');
-  let releaseFiles;
+  let releaseFiles, done = 0;
   try {
-    await pipeline(body, fs.createWriteStream(archive));
+    // a connection that hangs without closing would never end: abort when no data comes for limits.idle ms
+    const ac = new AbortController();
+    let idle;
+    const kick = () => { clearTimeout(idle); idle = setTimeout(() => ac.abort(), limits.idle); };
+    kick();
+    try {
+      const dl = await fetch(asset.browser_download_url, { headers: { 'User-Agent': UA }, signal: ac.signal });
+      if (!dl.ok || !dl.body) throw new Error(`Download fehlgeschlagen (${dl.status})`);
+      const total = Number(dl.headers.get('content-length')) || asset.size || 0;
+      const body = Readable.fromWeb(dl.body);
+      body.on('data', c => { kick(); done += c.length; onProgress(total ? done / total : 0, done); });
+      await pipeline(body, fs.createWriteStream(archive));
+    } catch (e) {
+      throw ac.signal.aborted ? new Error('Download hängt, bitte noch mal versuchen') : e;
+    } finally { clearTimeout(idle); }
     onStep('Entpacke …');
     fs.rmSync(tmp, { recursive: true, force: true });
     await extract(archive, tmp);
@@ -727,5 +742,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { urls, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
+  _test: { urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
 };

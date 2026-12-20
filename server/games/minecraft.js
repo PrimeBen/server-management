@@ -40,26 +40,47 @@ const saveState = patch => writeJson(stateFile(), { ...state(), ...patch });
 
 const defaultMemory = () => Math.max(1024, Math.min(4096, Math.floor(os.totalmem() / 1048576 * 0.4)));
 
+// meta: whole answer of an API call; idle: a download without new data for that long counts as hung.
+const limits = { meta: 30000, idle: 90000 };
+const HUNG = 'Download hängt, bitte noch mal versuchen';
+
 async function getJson(url) {
+  const host = new URL(url).host;
+  const fail = e => (e.name === 'TimeoutError' ? new Error(`${host} antwortet nicht, bitte noch mal versuchen`) : null);
   let res;
-  try { res = await fetch(url, { headers: { 'User-Agent': UA } }); }
-  catch (e) { throw new Error(`Keine Verbindung zu ${new URL(url).host}: ${e.message}`); }
-  if (!res.ok) throw new Error(`${new URL(url).host} antwortet mit Fehler ${res.status}`);
-  return res.json();
+  try { res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(limits.meta) }); }
+  catch (e) { throw fail(e) || new Error(`Keine Verbindung zu ${host}: ${e.message}`); }
+  if (!res.ok) throw new Error(`${host} antwortet mit Fehler ${res.status}`);
+  try { return await res.json(); } catch (e) { throw fail(e) || new Error(`${host} schickt ungültige Daten`); }
+}
+
+// Aborts when no data arrives for limits.idle ms: a connection that hangs without closing would never end.
+function idleWatch() {
+  const ac = new AbortController();
+  let timer;
+  const kick = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), limits.idle); };
+  kick();
+  return { signal: ac.signal, kick, stop: () => clearTimeout(timer) };
 }
 
 async function getBuffer(url, onProgress = () => {}) {
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}): ${url}`);
-  const total = Number(res.headers.get('content-length')) || 0;
-  const chunks = [];
-  let done = 0;
-  for await (const c of res.body) {
-    chunks.push(c);
-    done += c.length;
-    onProgress(total ? done / total : 0, done);
-  }
-  return Buffer.concat(chunks.map(c => Buffer.from(c)));
+  const w = idleWatch();
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: w.signal });
+    if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status}): ${url}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const chunks = [];
+    let done = 0;
+    for await (const c of res.body) {
+      w.kick();
+      chunks.push(c);
+      done += c.length;
+      onProgress(total ? done / total : 0, done);
+    }
+    return Buffer.concat(chunks.map(c => Buffer.from(c)));
+  } catch (e) {
+    throw w.signal.aborted ? new Error(HUNG) : e;
+  } finally { w.stop(); }
 }
 
 const firstStable = list => (list.find(v => v.stable) || {}).version;
@@ -594,5 +615,5 @@ module.exports = {
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   // for tests
-  api, _internal: { parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
+  api, limits, _internal: { getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
 };
