@@ -40,7 +40,15 @@ function move(src, dest) {
   return dest;
 }
 
-const entries = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith('__MACOSX'));
+// watching(fn): runs fn and also returns every folder it listed, so a caller can cache the result and check the
+// folders' mtimes later (a folder's mtime changes when an entry is added, removed or renamed in it).
+let listed = null;
+const entries = dir => { listed?.push(dir); return fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith('__MACOSX')); };
+function watching(fn) {
+  const outer = listed;
+  listed = [];
+  try { const value = fn(); return { value, dirs: listed }; } finally { listed = outer; }
+}
 
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
 function placeTree(root, kind, category, modsDir) {
@@ -184,4 +192,4 @@ function removeMod(modsDir, kind, category, file) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
-module.exports = { TAR, extract, move, placeTree, installFile, listInstalled, stockTracks, removeMod, findExe, swapGameFolder, recoverGameSwap, TRACK_CATEGORIES };
+module.exports = { watching, TAR, extract, move, placeTree, installFile, listInstalled, stockTracks, removeMod, findExe, swapGameFolder, recoverGameSwap, TRACK_CATEGORIES };

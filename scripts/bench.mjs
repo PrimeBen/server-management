@@ -6,6 +6,7 @@ import http from 'http';
 import { startPanel, get as rawGet, wait } from './bench-lib.mjs';
 
 const P = await startPanel();
+await wait(Number(process.env.BENCH_AGE_MS || 2500)); // seeded files count as 'old' (the caches do not trust mtimes of the last 2 s)
 const { port, auth, ask } = P;
 const get = (p, h) => rawGet(port, p, h);
 const out = { coldStartMs: P.coldStartMs };

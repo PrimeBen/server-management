@@ -66,3 +66,83 @@ test('login lockout: parallel wrong logins are all counted, the 6th is locked, i
   lock.success('1.2.3.4');
   assert.strictEqual(lock.attempt('1.2.3.4').left, 4);
 });
+
+test('GET /api/installed: cached while nothing changed, rebuilt after every kind of change', async () => {
+  const { spawn, execFileSync } = require('child_process');
+  const http = require('http');
+  const INDEX = path.join(__dirname, '..', 'server', 'index.js');
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-inst-'));
+  const port = 19000 + Math.floor(Math.random() * 900);
+  const game = path.join(DATA, 'game'), mods = path.join(game, 'mods');
+  for (const d of ['tracks/motocross', 'bikes']) fs.mkdirSync(path.join(mods, d), { recursive: true });
+  fs.mkdirSync(path.join(game, 'tracks', 'motocross', 'stock_a'), { recursive: true });
+  fs.writeFileSync(path.join(game, 'mxbikes.exe'), '');
+  fs.writeFileSync(path.join(game, 'dedicated.ini'), '[event]\ncategory=MX1\nallowed_bikes=\nrotation=\n\n[connection]\nname=T\n');
+  fs.writeFileSync(path.join(mods, 'tracks', 'motocross', 'one.pkz'), '');
+  fs.writeFileSync(path.join(mods, 'bikes', 'b1.pkz'), '');
+  fs.writeFileSync(path.join(DATA, 'sources.json'), JSON.stringify({ 'one.pkz': { title: 'Eins', link: 'https://mxb-mods.com/a/', url: 'u', installedAt: '2026-01-01T00:00:00.000Z' } }));
+  const list = modified => JSON.stringify([{ id: 1, title: 'A', link: 'https://mxb-mods.com/a/', date: '2026-01-01T00:00:00', modified, types: [], image: '' }]);
+  fs.mkdirSync(path.join(DATA, 'cache'), { recursive: true });
+  fs.writeFileSync(path.join(DATA, 'cache', 'tracks.json'), list('2026-03-01T00:00:00'));
+  fs.writeFileSync(path.join(DATA, 'cache', 'bikes.json'), '[]');
+  const env = { ...process.env, MXB_DATA: DATA, PORT: String(port) };
+  execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });
+  const pj = path.join(DATA, 'panel.json');
+  fs.writeFileSync(pj, JSON.stringify({ ...JSON.parse(fs.readFileSync(pj, 'utf8')), gameDir: game }));
+  // Everything the answer depends on looks old (the cache does not trust mtimes from the last 2 s), each time a different age.
+  let age = 10;
+  const backdate = () => {
+    age += 10;
+    const t = new Date(Date.now() - age * 1000);
+    for (const p of [path.join(DATA, 'sources.json'), path.join(DATA, 'cache', 'tracks.json'), path.join(DATA, 'cache', 'bikes.json'), path.join(game, 'dedicated.ini'), game, path.join(game, 'tracks'), path.join(game, 'tracks', 'motocross'),
+      path.join(mods, 'tracks', 'motocross'), path.join(mods, 'bikes'), path.join(mods, 'tracks'), mods]) { try { fs.utimesSync(p, t, t); } catch {} }
+  };
+  const panel = spawn(process.execPath, [INDEX], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise(r => panel.stdout.on('data', d => /läuft auf/.test(d) && r()));
+  const req = (method, p, { cookie, body, headers } = {}) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...headers } }, res => {
+      let data = '';
+      res.on('data', d => { data += d; });
+      res.on('end', () => resolve({ res, data }));
+    });
+    r.on('error', reject);
+    r.end(body ? JSON.stringify(body) : undefined);
+  });
+  try {
+    const cookie = (await req('POST', '/api/login', { body: { password: 'geheim123' } })).res.headers['set-cookie'][0].split(';')[0];
+    const get = async () => { const r = await req('GET', '/api/installed', { cookie }); return { ...r, json: JSON.parse(r.data) }; };
+    backdate();
+    const a = await get();
+    assert.deepEqual([a.json.tracks.map(t => t.name), a.json.bikes.map(b => b.name), a.json.stockTracks.map(s => s.name)], [['one'], ['b1'], ['stock_a']]);
+    assert.equal(a.json.tracks[0].title, 'Eins');
+    assert.equal(a.json.tracks[0].update, true, 'the mxb-mods list has a newer version');
+    const b = await get();
+    assert.equal(b.res.headers['cache-control'], 'no-cache', 'second answer comes from the cache');
+    assert.equal(b.res.headers.etag, a.res.headers.etag);
+    assert.equal((await req('GET', '/api/installed', { cookie, headers: { 'If-None-Match': b.res.headers.etag } })).res.statusCode, 304);
+
+    fs.writeFileSync(path.join(DATA, 'cache', 'tracks.json'), list('2025-01-01T00:00:00')); // mxb-mods list refreshed
+    assert.equal((await get()).json.tracks[0].update, false);
+    backdate(); await get();
+
+    fs.writeFileSync(path.join(mods, 'bikes', 'b2.pkz'), ''); // new mod file
+    assert.deepEqual((await get()).json.bikes.map(x => x.name), ['b1', 'b2']);
+    backdate();
+    assert.deepEqual((await get()).json.bikes.map(x => x.name), ['b1', 'b2']);
+
+    fs.writeFileSync(path.join(DATA, 'sources.json'), JSON.stringify({ 'one.pkz': { title: 'Zwei', link: 'https://mxb-mods.com/a/', url: 'u' } })); // sources changed
+    assert.equal((await get()).json.tracks[0].title, 'Zwei');
+    backdate(); await get();
+
+    await req('POST', '/api/rotation', { cookie, body: { tracks: ['one'] } }); // config changed
+    assert.deepEqual((await get()).json.rotation, ['one']);
+    backdate(); assert.deepEqual((await get()).json.rotation, ['one']);
+
+    fs.mkdirSync(path.join(game, 'tracks', 'motocross', 'stock_b')); // game's own track
+    assert.deepEqual((await get()).json.stockTracks.map(s => s.name), ['stock_a', 'stock_b']);
+    backdate(); await get();
+
+    fs.rmSync(path.join(mods, 'tracks', 'motocross', 'one.pkz')); // removed mod
+    assert.deepEqual((await get()).json.tracks, []);
+  } finally { panel.kill('SIGKILL'); }
+});
