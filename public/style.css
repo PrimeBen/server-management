@@ -326,8 +326,9 @@ details.more[open] > summary { margin-bottom: 8px; }
 .gear:hover, .gear[aria-current="page"] { color: var(--text); }
 .gear:active { transform: scale(0.96); }
 .res { display: grid; gap: 8px; max-width: 760px; }
-.res-row { display: grid; grid-template-columns: 160px 1fr 1fr auto; gap: 12px 16px; align-items: end; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.res-row .name { align-self: center; color: var(--text); }
+.res-row { display: grid; grid-template-columns: 160px 1fr 1fr auto; gap: 12px 16px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.res-row .name { align-self: start; padding-top: 24px; color: var(--text); }
+.res-row .btn { margin-top: 22px; }
 @media (max-width: 700px) { .res-row { grid-template-columns: 1fr 1fr; } .res-row .name { grid-column: 1 / -1; } .gear { right: 16px; bottom: 16px; } }
 .login-title { margin: 0; }
 
