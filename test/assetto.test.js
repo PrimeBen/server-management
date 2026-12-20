@@ -407,8 +407,10 @@ function fakeGithub(list, latest = 'v0.0.55') {
     if (tarballs[tag]) return tarballs[tag];
     const src = tmp();
     fs.writeFileSync(path.join(src, 'AssettoServer'), tag);
+    const files = ['AssettoServer'];
+    if (tag === 'v0.0.54') { fs.writeFileSync(path.join(src, 'libold.so'), 'x'); files.push('libold.so'); } // gone in newer releases
     const file = path.join(src, 'a.tar.gz');
-    execFileSync(TAR, ['-czf', file, '-C', src, 'AssettoServer']);
+    execFileSync(TAR, ['-czf', file, '-C', src, ...files]);
     return (tarballs[tag] = fs.readFileSync(file));
   };
   const server = http.createServer((req, res) => {
@@ -475,6 +477,7 @@ test('version choice: invalid tags rejected, fixed tag, latest = newest from the
   try {
     assert.equal(await ac.install(), 'v0.0.54');
     assert.equal(bin(), 'v0.0.54');
+    assert.ok(fs.existsSync(path.join(ac._test.dir(), 'libold.so')));
     assert.deepEqual(seen, ['/tags/v0.0.54', '/dl/v0.0.54']);
     assert.ok(fs.existsSync(cfgFile()), 'config kept when switching versions');
     assert.doesNotMatch(ac.settingsFields()[0].hint, /Zum Wechseln/);
@@ -484,6 +487,8 @@ test('version choice: invalid tags rejected, fixed tag, latest = newest from the
     assert.equal(await ac.install(), 'v0.0.56-pre2');
     assert.deepEqual(seen, ['/releases', '/tags/v0.0.56-pre2', '/dl/v0.0.56-pre2']);
     assert.equal(bin(), 'v0.0.56-pre2');
+    assert.equal(fs.existsSync(path.join(ac._test.dir(), 'libold.so')), false, 'file of the old release removed');
+    assert.ok(fs.existsSync(cfgFile()) && fs.existsSync(path.join(ac._test.dir(), 'content')), 'cfg and content stay');
     seen.length = 0;
     assert.equal(await ac.install(), 'v0.0.56-pre2');
     assert.deepEqual(seen, ['/tags/v0.0.56-pre2'], 'cached list, same version: no download');

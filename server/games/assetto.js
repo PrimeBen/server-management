@@ -156,6 +156,7 @@ async function install(onProgress = () => {}, onStep = () => {}) {
   body.on('data', c => { done += c.length; onProgress(total ? done / total : 0, done); });
   const archive = path.join(base(), 'assetto-server.tar.gz');
   const tmp = path.join(base(), 'unpack');
+  let releaseFiles;
   try {
     await pipeline(body, fs.createWriteStream(archive));
     onStep('Entpacke …');
@@ -163,16 +164,20 @@ async function install(onProgress = () => {}, onStep = () => {}) {
     await extract(archive, tmp);
     if (!fs.existsSync(path.join(tmp, BIN))) throw new Error('Im Download fehlt das AssettoServer-Programm');
     // The release has no cfg/ or content/, so the user's pack survives; plugins/ etc. are replaced.
-    for (const e of fs.readdirSync(tmp)) {
-      if (['cfg', 'content'].includes(e.toLowerCase())) continue;
-      move(path.join(tmp, e), path.join(dir(), e));
+    releaseFiles = fs.readdirSync(tmp).filter(e => !['cfg', 'content'].includes(e.toLowerCase()));
+    // Top-level files of the previous release that this one no longer has (only those: the rest may be the pack's).
+    for (const old of state().releaseFiles || []) {
+      if (!releaseFiles.includes(old) && old === path.basename(old) && !['cfg', 'content', '.', '..'].includes(old.toLowerCase())) {
+        fs.rmSync(path.join(dir(), old), { recursive: true, force: true });
+      }
     }
+    for (const e of releaseFiles) move(path.join(tmp, e), path.join(dir(), e));
     if (process.platform !== 'win32') fs.chmodSync(path.join(dir(), BIN), 0o755);
   } finally {
     fs.rmSync(archive, { force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  saveState({ version: rel.tag_name || '' });
+  saveState({ version: rel.tag_name || '', releaseFiles });
   onProgress(1, done);
   return rel.tag_name || '';
 }
