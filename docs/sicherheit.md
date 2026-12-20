@@ -49,6 +49,7 @@ Auf jeder Antwort: `Content-Security-Policy` (`default-src 'self'`, Skripte nur 
 - Kein `shell: true`, kein `eval`, kein `new Function`, kein `Math.random` für Geheimnisse. `execFile`/`spawn` mit Argumentlisten.
 - Browser: alle Werte aus Dateien, Spielen, Mods und Spielern gehen durch `esc()`; die übrigen Platzhalter in Vorlagen sind feste Texte oder Zahlen.
 - Discord-Webhook: nur Schreiben, die Seite sieht die letzten 4 Zeichen; die Adresse wird gegen eine Liste geprüft (frühere Runde).
+- Abhängigkeiten: `npm audit --omit=dev` meldet 0 Funde; `package-lock.json` ist eingecheckt, keine Abhängigkeit hat Install-Skripte. In der Git-Historie liegen keine Passwörter, Webhooks oder Schlüssel; `data/` steht in `.gitignore`.
 - playit: der Schlüssel liegt in `playit.toml` mit 0600; der Status an die Oberfläche enthält keinen Schlüssel.
 
 ## Bewusst so gelassen
