@@ -1560,7 +1560,7 @@ async function loadSettings() {
   $('#resForm').innerHTML = r.games.map(g => `<div class="res-row" data-id="${g.id}">
       <span class="name">${esc(g.name)}</span>
       <label>CPU-Kerne <input type="number" min="0" max="${r.cpus}" value="${g.cores}" data-f="cores"></label>
-      ${g.ram ? `<label>Arbeitsspeicher (MB) <input type="number" min="0" step="256" value="${g.ramMb}" data-f="ramMb"></label> <span class="muted">${RAM_ZERO[g.id] || ''}</span>` : '<span class="muted">RAM lässt sich bei MX Bikes nicht begrenzen</span>'}
+      ${g.ram ? `<label>Arbeitsspeicher (MB) <input type="number" min="0" step="256" value="${g.ramMb}" data-f="ramMb"> <span class="muted">${RAM_ZERO[g.id] || ''}</span></label>` : '<span class="muted">RAM lässt sich bei MX Bikes nicht begrenzen</span>'}
       <button class="btn" type="button" data-save>Speichern</button>
     </div>`).join('');
 }
