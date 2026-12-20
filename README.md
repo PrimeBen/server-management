@@ -30,20 +30,38 @@ cd server-management
 sudo bash install.sh
 ```
 
-Das Skript installiert Wine, Xvfb, Java, Node.js und einen Entpacker. Es fragt nach einem Passwort für das Panel und richtet den Dienst `mxb-panel` ein, der nach jedem Neustart des Rechners wieder hochfährt.
+Das Skript installiert Wine, Xvfb, Java, Node.js, git und einen Entpacker. Es fragt nach einem Passwort für das Panel und richtet den Dienst `mxb-panel` ein, der nach jedem Neustart des Rechners wieder hochfährt.
+
+Ist die Firewall `ufw` aktiv, öffnet das Skript den Panel-Port 8095 nur fürs Heimnetz (10.x, 172.16–31.x, 192.168.x). Das Panel läuft über http ohne Verschlüsselung, deshalb ist es nicht fürs ganze Internet freigegeben. Über Tailscale freigeben: `sudo ufw allow in on tailscale0 to any port 8095 proto tcp`. Von überall: `sudo ufw allow 8095/tcp`.
 
 Danach im Browser `http://<server-ip>:8095` öffnen, anmelden, oben rechts das Spiel wählen und auf **Alles einrichten** drücken. Klappt ein Schritt nicht, steht dort warum, und darunter gibt es die Schritte von Hand.
 
 ## Aktualisieren
 
-Im Panel-Ordner:
+Im Panel unten rechts auf das Zahnrad, dann unter **Updates** auf „Nach Updates suchen“. Das Panel zeigt den installierten Stand und die neuen Änderungen. „Jetzt aktualisieren“ lädt den neuen Stand von GitHub, installiert bei Bedarf neue Abhängigkeiten und startet das Panel neu. Laufende Spielserver gehen dabei kurz aus, Minecraft speichert vorher die Welt. Danach meldest du dich neu an.
+
+Von Hand geht es im Panel-Ordner so:
 
 ```bash
 git pull
 sudo bash install.sh
 ```
 
-Einstellungen, Spiele, Mods, Welten und das Passwort liegen in `data/` und bleiben dabei erhalten. Laufende Spielserver gehen beim Aktualisieren kurz aus.
+Einstellungen, Spiele, Mods, Welten und das Passwort liegen in `data/` und bleiben dabei erhalten.
+
+Hast du das Panel als ZIP heruntergeladen statt mit `git clone`, kann es sich nicht selbst aktualisieren. Mach den Ordner einmal zu einem git-Ordner, `data/` bleibt dabei erhalten:
+
+```bash
+cd <panel-ordner>
+sudo apt install git
+git init -b main
+git remote add origin https://github.com/PrimeBen/server-management.git
+git fetch origin
+git reset --hard origin/main
+git branch -u origin/main
+```
+
+`git reset --hard` überschreibt eigene Änderungen an den Dateien des Panels.
 
 ## MX Bikes: was ihr braucht
 
@@ -63,7 +81,7 @@ Unter „Auf dem Server“ hakst du bis zu 10 Strecken an. Der Server fährt sie
 
 - **Live** zeigt, wer gerade fährt, mit Runden, letzter und bester Rundenzeit. Von dort aus kannst du Fahrer kicken oder sperren, eine Session starten, die Strecke zurücksetzen und allen eine Nachricht schicken.
 - Unter **Live** stehen darunter auch die Ergebnisse, die der Server nach jedem Event speichert.
-- Unter **Server** speicherst du Einstellungen als Profil (z. B. „Supercross-Abend“) und legst einen Zeitplan an, wann der Server von selbst startet und stoppt.
+- Unter **Server** speicherst du Einstellungen als Profil (z. B. „Supercross-Abend“) und legst einen Zeitplan an, wann der Server startet und stoppt. Von selbst startet er außerdem nach einem Absturz und beim Hochfahren des Server-Rechners, wenn das unter „Automatik“ eingeschaltet ist, und mit „Alles einrichten“.
 - Links unten stehen CPU, Arbeitsspeicher und freier Speicherplatz des Servers. Dort schaltest du auch auf das dunkle Design um.
 - Unter **Auf dem Server** steht „Update“ an einer Mod, wenn es auf mxb-mods.com eine neuere Version gibt.
 
@@ -99,7 +117,15 @@ Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der S
 systemctl status mxb-panel       # läuft das Panel?
 journalctl -u mxb-panel -f       # Logs des Panels
 sudo systemctl restart mxb-panel # Panel neu starten
-npm run set-password -- <neu>    # Panel-Passwort ändern, wenn du es vergessen hast (Panel vorher stoppen)
+npm run set-password -- <neu>    # Panel-Passwort ändern, wenn du es vergessen hast
+```
+
+`npm run set-password` nur bei gestopptem Panel ausführen. Das laufende Panel kennt sonst weiter das alte Passwort und schreibt es beim nächsten Speichern zurück:
+
+```bash
+sudo systemctl stop mxb-panel
+npm run set-password -- <neu>
+sudo systemctl start mxb-panel
 ```
 
 Alle Daten (Spiel, Mods, Wine, Einstellungen) liegen im Ordner `data/`.
@@ -115,6 +141,7 @@ Minecraft nimmt automatisch die passende Java-Version aus `/usr/lib/jvm`. Fehlt 
 - Live-Timing und Remote-Admin folgen der Protokollbeschreibung von PiBoSo und sind gegen einen nachgebauten Server getestet, aber noch nicht gegen den echten.
 - playit.gg hat keine offizielle Schnittstelle. Das Panel nutzt die, die auch der playit-Agent verwendet. Getestet ist das nur gegen einen nachgebauten Server, noch nicht mit einem echten Konto.
 - Minecraft- und Assetto-Corsa-Server sind bisher nur bis zur Installation getestet, ein echter Start auf Linux steht noch aus.
+- Das Update im Panel ist bisher nur mit Test-Repositories getestet, noch nicht als Dienst auf einem echten Server. Klappt es nicht, aktualisiere von Hand wie unter „Aktualisieren“ beschrieben.
 - Für `allowed_bikes` nimmt das Panel den Dateinamen des Bikes. Weicht die interne ID davon ab, trag sie unter „Server“ in der Konfigurationsdatei von Hand ein.
 
 ## Entwicklung
