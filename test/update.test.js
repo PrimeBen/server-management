@@ -36,7 +36,7 @@ test('update: folder that is not a checkout gets the convert commands', async t 
   t.after(r.cleanup);
   const plain = path.join(r.root, 'zip-install');
   fs.mkdirSync(plain);
-  await assert.rejects(createUpdater({ dir: plain, platform: 'linux' }).check(), /nicht per git installiert[\s\S]*git init -b main[\s\S]*git branch -u origin\/main/);
+  await assert.rejects(createUpdater({ dir: plain, platform: 'linux' }).check(), /nicht per git installiert[\s\S]*git init -b main[\s\S]*git branch -u origin\/main\nsudo bash install\.sh/);
   // a ZIP install unpacked inside another repository must not update that repository
   const nested = path.join(r.panel, 'sub');
   fs.mkdirSync(nested);
@@ -47,8 +47,11 @@ test('update: missing git and unreachable origin give clear messages', async t =
   const r = repos();
   t.after(r.cleanup);
   await assert.rejects(createUpdater({ dir: r.panel, gitBin: 'git-gibt-es-nicht' }).check(), /sudo apt install git/);
-  git(r.panel, 'remote', 'set-url', 'origin', path.join(r.root, 'weg.git'));
+  git(r.panel, 'remote', 'set-url', 'origin', 'https://127.0.0.1:1/x.git');
   await assert.rejects(createUpdater({ dir: r.panel }).check(), /GitHub ist nicht erreichbar/);
+  // other fetch failures show git's own line instead of blaming the network
+  git(r.panel, 'remote', 'set-url', 'origin', path.join(r.root, 'weg.git'));
+  await assert.rejects(createUpdater({ dir: r.panel }).check(), /git fetch hat nicht geklappt: .*weg\.git/);
 });
 
 test('update: check lists new commits by subject (first line)', async t => {

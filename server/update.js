@@ -6,9 +6,10 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 const REPO = 'https://github.com/PrimeBen/server-management.git';
-const CONVERT = ['git init -b main', `git remote add origin ${REPO}`, 'git fetch origin', 'git reset --hard origin/main', 'git branch -u origin/main'];
+const CONVERT = ['git init -b main', `git remote add origin ${REPO}`, 'git fetch origin', 'git reset --hard origin/main', 'git branch -u origin/main', 'sudo bash install.sh'];
 const NO_GIT = 'git ist auf dem Server nicht installiert. Installiere es mit: sudo apt install git';
-const notCheckout = dir => `Dieses Panel wurde nicht per git installiert, deshalb kann es sich nicht selbst aktualisieren. Führe einmal im Panel-Ordner (${dir}) diese Befehle aus, Einstellungen und Spiele in data/ bleiben erhalten:\n${CONVERT.join('\n')}`;
+const OWNER = 'Der Panel-Ordner gehört einem anderen Benutzer als dem, unter dem das Panel läuft (z. B. weil git mit sudo lief). Führe im Panel-Ordner "sudo bash install.sh" aus, das stellt die Rechte richtig.';
+const notCheckout = dir => `Dieses Panel wurde nicht per git installiert, deshalb kann es sich nicht selbst aktualisieren. Führe einmal im Panel-Ordner (${dir}) diese Befehle aus, die git-Befehle als normaler Benutzer ohne sudo. Einstellungen und Spiele in data/ bleiben erhalten:\n${CONVERT.join('\n')}`;
 
 function exec(file, args, opts) {
   return new Promise((resolve, reject) => execFile(file, args, { windowsHide: true, maxBuffer: 4 << 20, ...opts }, (err, stdout, stderr) => {
@@ -28,8 +29,11 @@ function createUpdater({
 } = {}) {
   let busy = false;
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  // Missing git and a folder owned by another user (git run with sudo) have one answer, whatever the command.
+  const known = msg => Object.assign(new Error(msg), { known: true });
   const git = (args, timeout = 15e3) => exec(gitBin, args, { cwd: dir, timeout, env }).catch(e => {
-    if (e.code === 'ENOENT') throw new Error(NO_GIT);
+    if (e.code === 'ENOENT') throw known(NO_GIT);
+    if (/dubious ownership|Permission denied|insufficient permission/i.test(e.stderr)) throw known(OWNER);
     throw e;
   });
 
@@ -37,16 +41,23 @@ function createUpdater({
   async function ensureCheckout() {
     let top;
     try { top = await git(['rev-parse', '--show-toplevel']); }
-    catch (e) { if (e.message === NO_GIT) throw e; throw new Error(notCheckout(dir)); }
+    catch (e) {
+      if (e.known) throw e;
+      if (/not a git repository/i.test(e.stderr)) throw new Error(notCheckout(dir));
+      throw new Error(`git meldet: ${detail(e)}`);
+    }
     const same = (a, b) => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
     if (!same(fs.realpathSync(top), fs.realpathSync(dir))) throw new Error(notCheckout(dir));
-    try { await git(['remote', 'get-url', 'origin']); } catch { throw new Error(notCheckout(dir)); }
+    try { await git(['remote', 'get-url', 'origin']); } catch (e) { throw e.known ? e : new Error(notCheckout(dir)); }
   }
   async function fetchOrigin() {
     try { await git(['fetch', 'origin'], 30e3); }
     catch (e) {
-      const why = e.killed ? 'keine Antwort nach 30 Sekunden' : detail(e);
-      throw new Error(`GitHub ist nicht erreichbar. Prüfe die Internetverbindung des Servers und versuch es nochmal. (${why})`);
+      if (e.known) throw e;
+      if (e.killed || /Could not resolve host|unable to access|Failed to connect|timed out/i.test(e.stderr)) {
+        throw new Error(`GitHub ist nicht erreichbar. Prüfe die Internetverbindung des Servers und versuch es nochmal. (${e.killed ? 'keine Antwort nach 30 Sekunden' : detail(e)})`);
+      }
+      throw new Error(`git fetch hat nicht geklappt: ${detail(e)}`);
     }
     try { await git(['rev-parse', '--verify', 'origin/main']); } catch { throw new Error(notCheckout(dir)); }
   }

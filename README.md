@@ -38,7 +38,7 @@ Danach im Browser `http://<server-ip>:8095` öffnen, anmelden, oben rechts das S
 
 ## Aktualisieren
 
-Im Panel unten rechts auf das Zahnrad, dann unter **Updates** auf „Nach Updates suchen“. Das Panel zeigt den installierten Stand und die neuen Änderungen. „Jetzt aktualisieren“ lädt den neuen Stand von GitHub, installiert bei Bedarf neue Abhängigkeiten und startet das Panel neu. Laufende Spielserver gehen dabei kurz aus, Minecraft speichert vorher die Welt. Danach meldest du dich neu an.
+Im Panel unten rechts auf das Zahnrad, dann unter **Updates** auf „Nach Updates suchen“. Das Panel zeigt den installierten Stand und die neuen Änderungen. „Jetzt aktualisieren“ lädt den neuen Stand von GitHub, installiert bei Bedarf neue Abhängigkeiten und startet das Panel neu. Laufende Spielserver gehen dabei aus, Minecraft speichert vorher die Welt. Wieder an gehen sie von selbst, wenn bei ihnen „Mit dem Server-Rechner starten“ eingeschaltet ist, sonst startest du sie von Hand. Danach meldest du dich neu an.
 
 Von Hand geht es im Panel-Ordner so:
 
@@ -49,7 +49,7 @@ sudo bash install.sh
 
 Einstellungen, Spiele, Mods, Welten und das Passwort liegen in `data/` und bleiben dabei erhalten.
 
-Hast du das Panel als ZIP heruntergeladen statt mit `git clone`, kann es sich nicht selbst aktualisieren. Mach den Ordner einmal zu einem git-Ordner, `data/` bleibt dabei erhalten:
+Hast du das Panel als ZIP heruntergeladen statt mit `git clone`, kann es sich nicht selbst aktualisieren. Mach den Ordner einmal zu einem git-Ordner, `data/` bleibt dabei erhalten. Die git-Befehle als normaler Benutzer ohne sudo ausführen, `install.sh` startet das Panel am Ende mit dem neuen Stand neu:
 
 ```bash
 cd <panel-ordner>
@@ -59,6 +59,7 @@ git remote add origin https://github.com/PrimeBen/server-management.git
 git fetch origin
 git reset --hard origin/main
 git branch -u origin/main
+sudo bash install.sh
 ```
 
 `git reset --hard` überschreibt eigene Änderungen an den Dateien des Panels.

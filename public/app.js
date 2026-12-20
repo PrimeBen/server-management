@@ -1488,7 +1488,7 @@ $('#btnUpdCheck').addEventListener('click', async () => {
   btn.disabled = false;
 });
 $('#btnUpdRun').addEventListener('click', async () => {
-  if (!confirm('Das Panel lädt den neuen Stand und startet neu. Laufende Spielserver werden dabei kurz gestoppt. Jetzt aktualisieren?')) return;
+  if (!confirm('Das Panel lädt den neuen Stand und startet neu. Laufende Spielserver werden dabei gestoppt. Von selbst starten sie danach nur, wenn „Mit dem Server-Rechner starten“ an ist, sonst startest du sie wieder von Hand. Jetzt aktualisieren?')) return;
   $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = true;
   setState($('#updState'), 'Lade Update …');
   let r;
