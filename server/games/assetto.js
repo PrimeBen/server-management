@@ -38,7 +38,7 @@ function saveState(patch) {
   fs.renameSync(file + '.tmp', file);
 }
 
-// Version choice: 'latest' (GitHub's latest stable) or a fixed tag. The panel was tested with v0.0.54.
+// Version choice: 'latest' (newest release in the list, prereleases included) or a fixed tag. The panel was tested with v0.0.54.
 const TESTED = 'v0.0.54';
 const TAG_RE = /^v\d+\.\d+\.\d+(-[\w.]+)?$/;
 const RELEASES_TTL = 6 * 3600e3;
@@ -55,7 +55,8 @@ async function refreshReleases() {
     .filter(r => !r.draft && TAG_RE.test(r.tag_name || '') && (r.assets || []).some(a => a.name === urls.asset))
     .map(r => ({ tag: r.tag_name, pre: !!r.prerelease }));
   fs.mkdirSync(base(), { recursive: true });
-  fs.writeFileSync(releasesFile(), JSON.stringify({ at: Date.now(), list }));
+  fs.writeFileSync(releasesFile() + '.tmp', JSON.stringify({ at: Date.now(), list }));
+  fs.renameSync(releasesFile() + '.tmp', releasesFile());
   return list;
 }
 
@@ -82,10 +83,11 @@ async function newestTag() {
   try { return (await refreshReleases())[0]?.tag || ''; } catch { return cache?.list[0]?.tag || ''; }
 }
 
-function saveVersion(v) {
+// Returns the value for state.wantVersion ('' = latest).
+function checkVersion(v) {
   v = String(v).trim();
   if (v !== 'latest' && (!TAG_RE.test(v) || !versionOptions().some(([o]) => o === v))) throw new Error('Unbekannte AssettoServer-Version');
-  saveState({ wantVersion: v === 'latest' ? '' : v });
+  return v === 'latest' ? '' : v;
 }
 
 // server_cfg.ini is written by CM as ANSI: read/write latin1 and only touch the keys we change.
@@ -348,9 +350,11 @@ const weatherNow = c => cfgGet(c, 'WEATHER_0', 'GRAPHICS') ?? '';
 const weatherOptions = c => (WEATHER.some(([v]) => v === weatherNow(c)) ? WEATHER : [[weatherNow(c), weatherNow(c)], ...WEATHER]);
 
 function saveSettings(values = {}) {
-  if (values.version !== undefined) saveVersion(values.version);
+  // saved only after every other field passed, so a rejected form changes nothing
+  const want = values.version !== undefined ? checkVersion(values.version) : undefined;
+  const saveVersion = () => { if (want !== undefined) saveState({ wantVersion: want }); };
   const c = parsedCfg();
-  if (!c && Object.keys(values).every(k => k === 'version')) return;
+  if (!c && Object.keys(values).every(k => k === 'version')) return saveVersion();
   if (!c) throw new Error(NO_CFG);
   const changes = [];
   // AssettoServer reads server_cfg.ini as ASCII (ini-parser default), so anything else would arrive as "?".
@@ -396,6 +400,7 @@ function saveSettings(values = {}) {
     changes.push(['WEATHER_0', 'GRAPHICS', values.weather]);
   }
   patchCfg(changes);
+  saveVersion();
 }
 
 const tunnels = () => [

@@ -513,3 +513,12 @@ test('setLineup: skin folder names that would break entry_list.ini are left out'
     assert.deepEqual([...entry.matchAll(/SKIN=(.*)\r/g)].map(m => m[1]), ['blue', 'blue']);
   } finally { fs.rmSync(car, { recursive: true }); }
 });
+
+test('settings: a form rejected for another field does not change the chosen version', () => {
+  ac.saveSettings({ version: 'latest' });
+  assert.throws(() => ac.saveSettings({ version: 'v0.0.54', name: '' }), /darf nicht leer/);
+  assert.equal(ac.checks().wanted, 'latest');
+  ac.saveSettings({ version: 'v0.0.54' });
+  assert.equal(ac.checks().wanted, 'v0.0.54');
+  ac.saveSettings({ version: 'latest' });
+});
