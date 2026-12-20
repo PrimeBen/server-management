@@ -94,8 +94,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.post('/api/config', wrap(req => {
     const { values, raw, gamePort } = req.body || {};
     let cfg;
-    if (typeof raw === 'string') cfg = ini.parse(raw);
-    else {
+    if (typeof raw === 'string') {
+      cfg = ini.parse(raw);
+      // an empty or cut-off text would replace the whole config
+      if (!['event', 'connection'].every(n => cfg.some(sec => sec.name.toLowerCase() === n))) throw new Error('Im Text fehlt [event] oder [connection]. Nichts gespeichert.');
+    } else {
       cfg = readConfig();
       for (const [k, v] of Object.entries(values || {})) {
         const [section, key] = k.split('.');

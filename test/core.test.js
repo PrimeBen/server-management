@@ -154,3 +154,16 @@ test('ini: saving the rotation keeps layout and paint of tracks that stay (B11)'
   assert.equal(ini.get(cfg, 'event', 'track_layout'), 'short');
   assert.equal(ini.get(cfg, 'event', 'track_paint'), '');
 });
+
+test('ini: comment lines survive parse/serialize and do not count as keys (B35)', () => {
+  const text = '; made by hand\n[event]\n; my rotation\ntrack = A\n# old: track = B\n';
+  const cfg = ini.parse(text);
+  assert.equal(ini.get(cfg, 'event', 'track'), 'A');
+  ini.set(cfg, 'event', 'track', 'C');
+  ini.setRotation(cfg, ['C', 'D']);
+  const out = ini.serialize(cfg);
+  assert.match(out, /^; made by hand\n/);
+  assert.match(out, /; my rotation\ntrack = C/);
+  assert.match(out, /# old: track = B/);
+  assert.deepEqual(ini.getRotation(ini.parse(out)), ['C', 'D']);
+});
