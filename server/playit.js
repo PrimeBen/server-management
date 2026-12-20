@@ -327,6 +327,12 @@ async function untilAgentOnline(fn) {
     for (;;) {
       try { return await fn(); } catch (e) {
         if (e.reason !== 'AgentVersionTooOld' || Date.now() >= until || !secret()) throw e;
+        // waiting only helps while the agent runs or starts; a stopped one is started once, else its error counts
+        const preview = process.platform === 'win32' && !cfg.command;
+        if (!preview && !agent.status().running && !agentJob) {
+          await startAgent().catch(() => {});
+          if (!agent.status().running) throw new Error(agentError || e.message);
+        }
         if (!waits) { waits = true; agentWaiting++; changed(); }
         await sleep(cfg.agentPollMs ?? 5000);
       }

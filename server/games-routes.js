@@ -378,7 +378,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
         const r = await upnp.checkPort(p.port, undefined, p.proto.toUpperCase());
         add('Portfreigabe im Router', r.mapped && !r.cgnat, r.cgnat ? 'Keine eigene öffentliche IPv4-Adresse (CGNAT). Nimm playit.gg.'
           : r.other ? `Der Port ist im Router an ein anderes Gerät (${r.other}) vergeben.`
-            : r.mapped ? '' : 'Keine Freigabe gefunden. Klick unter „Erreichbarkeit“ auf „Über den Router“ oder gib den Port von Hand frei.');
+            : r.mapped ? '' : 'Der Router meldet keine Freigabe. Klick unter „Erreichbarkeit“ auf „Über den Router“. Wenn du den Port von Hand freigegeben hast, kann es trotzdem gehen, manche Router melden das nicht.');
         if (r.external && !r.cgnat) address = `${r.external}:${p.port}`;
       } catch (e) { add('Portfreigabe im Router', false, `${e.message}. Wenn du den Port von Hand freigegeben hast, kann es trotzdem gehen.`); }
     }

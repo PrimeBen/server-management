@@ -1,22 +1,27 @@
 // Login tokens with a sliding expiry. Past `max` the least recently used token is dropped.
 // With `file`, they are kept on disk (only SHA-256 hashes, never the tokens), so a panel restart
-// (update, reboot) does not log everyone out.
+// (update, reboot) does not log everyone out. `password` (the stored hash) ties the file to the password:
+// after `npm run set-password` from the shell the old sessions are void.
 const fs = require('fs');
 const crypto = require('crypto');
 
-module.exports = function createSessions({ ttl = 30 * 864e5, max = 200, now = Date.now, file = null } = {}) {
+module.exports = function createSessions({ ttl = 30 * 864e5, max = 200, now = Date.now, file = null, password = '' } = {}) {
   const seen = new Map(); // hash -> last use; Map order = least recently used first
   const key = t => crypto.createHash('sha256').update(String(t)).digest('hex');
   const fresh = k => now() - seen.get(k) <= ttl;
+  let pw = crypto.createHash('sha256').update(String(password)).digest('hex').slice(0, 16);
   if (file) {
-    try { for (const [k, t] of JSON.parse(fs.readFileSync(file, 'utf8'))) if (/^[0-9a-f]{64}$/.test(k) && Number.isFinite(t)) seen.set(k, t); } catch {}
+    try {
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (d.pw === pw) for (const [k, t] of d.sessions) if (/^[0-9a-f]{64}$/.test(k) && Number.isFinite(t)) seen.set(k, t);
+    } catch {}
   }
   let dirty = false;
   function save() {
     dirty = false;
     if (!file) return;
     try {
-      fs.writeFileSync(file + '.tmp', JSON.stringify([...seen]), { mode: 0o600 });
+      fs.writeFileSync(file + '.tmp', JSON.stringify({ pw, sessions: [...seen] }), { mode: 0o600 });
       fs.renameSync(file + '.tmp', file);
     } catch (e) { console.error(`Sitzungen speichern: ${e.message}`); }
   }
@@ -43,6 +48,8 @@ module.exports = function createSessions({ ttl = 30 * 864e5, max = 200, now = Da
     alive: token => !!token && seen.has(key(token)) && fresh(key(token)),
     delete(token) { if (seen.delete(key(token))) save(); },
     keepOnly(token) { const k = key(token); for (const x of seen.keys()) if (x !== k) seen.delete(x); save(); },
+    // password changed in the panel: the sessions kept (keepOnly) stay valid after a restart
+    setPassword(hash) { pw = crypto.createHash('sha256').update(String(hash)).digest('hex').slice(0, 16); save(); },
     get size() { return seen.size; },
   };
 };

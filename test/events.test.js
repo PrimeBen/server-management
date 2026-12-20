@@ -20,7 +20,10 @@ test('events: logging out the others ends their live connection; init carries ev
     panel.stdout.on('data', d => { if (/läuft auf/.test(d)) resolve(); });
     panel.on('exit', c => reject(new Error(`panel exited ${c}`)));
   });
-  const stopPanel = () => new Promise(r => { panel.removeAllListeners('exit'); panel.on('exit', r); panel.kill('SIGKILL'); });
+  const stopPanel = () => new Promise(r => {
+    if (panel.exitCode !== null || panel.signalCode) return r();
+    panel.removeAllListeners('exit'); panel.on('exit', r); panel.kill('SIGKILL');
+  });
   const req = (method, p, { cookie, body } = {}) => new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port: PORT, method, path: p, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) } }, res => {
       let data = '';
@@ -50,5 +53,11 @@ test('events: logging out the others ends their live connection; init carries ev
     await startPanel(); // update or reboot
     assert.equal(JSON.parse((await req('GET', '/api/me', { cookie: mine })).data).authed, true);
     assert.equal(JSON.parse((await req('GET', '/api/me', { cookie: other })).data).authed, false);
+
+    // password reset from the shell (forgotten or leaked password): old sessions are void
+    await stopPanel();
+    execFileSync(process.execPath, [INDEX, '--set-password', 'anderes456'], { env });
+    await startPanel();
+    assert.equal(JSON.parse((await req('GET', '/api/me', { cookie: mine })).data).authed, false);
   } finally { await stopPanel(); }
 });

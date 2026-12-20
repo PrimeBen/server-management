@@ -30,7 +30,7 @@ if (process.argv.includes('--set-password')) {
 }
 
 const app = express();
-const sessions = require('./sessions')({ file: path.join(store.paths.data, 'sessions.json') });
+const sessions = require('./sessions')({ file: path.join(store.paths.data, 'sessions.json'), password: store.get().passwordHash });
 const cookie = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith('mxbp='))?.slice(5);
 const authed = req => sessions.has(cookie(req));
 const setCookie = (res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`);
@@ -197,6 +197,7 @@ app.post('/api/settings/password', wrap(async req => {
   if (String(next).length < 6) throw new Error('Das neue Passwort braucht mindestens 6 Zeichen');
   store.save({ passwordHash: hash(String(next)) });
   sessions.keepOnly(cookie(req)); // everyone else logs in again
+  sessions.setPassword(store.get().passwordHash);
   closeStale();
 }));
 app.post('/api/settings/logout-others', wrap(req => { sessions.keepOnly(cookie(req)); closeStale(); }));
