@@ -34,3 +34,18 @@ test('sessions: kept on disk as hashes, survive a restart, alive() does not coun
   t += 31 * 864e5;
   assert.equal(b.alive('token-one'), false);
 });
+
+test('login lockout: IPv6 counts per /64, IPv4-mapped as IPv4, and a cap for all failures per hour', () => {
+  const createLockout = require('../server/lockout');
+  assert.equal(createLockout.group('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64');
+  assert.equal(createLockout.group('2001:db8:1:2::'), '2001:db8:1:2::/64');
+  assert.equal(createLockout.group('::ffff:192.168.1.9'), '192.168.1.9');
+  let t = 0;
+  const lock = createLockout({ max: 5, maxPerHour: 8, now: () => t });
+  for (let i = 0; i < 5; i++) lock.attempt(`2001:db8:1:2::${i + 1}`); // new address per try
+  assert.ok(lock.attempt('2001:db8:1:2::99').lockedMs > 0, 'the /64 is locked');
+  for (let i = 0; i < 3; i++) assert.ok(!lock.attempt(`10.0.0.${i}`).lockedMs);
+  assert.ok(lock.attempt('10.0.0.200').lockedMs > 0, 'cap for all addresses reached');
+  t += 3600e3 + 1;
+  assert.ok(!lock.attempt('10.0.0.200').lockedMs, 'lifts after an hour');
+});
