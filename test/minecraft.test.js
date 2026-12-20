@@ -495,3 +495,32 @@ test('minecraft: two mod installs at once both end up in mods.json; no mod insta
     await inst;
   } finally { fake.server.close(); }
 });
+
+test('minecraft: player polling stays out of the console; /stop in the game is no crash', async () => {
+  // stands in for the server: answers "list", ends with 0 on "quit" (no stop line) or after "Stopping the server" on "ingame-stop"
+  const script = `require('readline').createInterface({ input: process.stdin }).on('line', l => {
+    if (l === 'list') console.log('[12:00:00] [Server thread/INFO]: There are 1 of a max of 20 players online: Steve');
+    if (l === 'quit') process.exit(0);
+    if (l === 'ingame-stop') { console.log('[12:00:01] [Server thread/INFO]: Stopping the server'); setTimeout(() => process.exit(0), 50); }
+  });`;
+  const ended = () => new Promise(r => mc.proc.events.on('status', function f(s) { if (!s.running) { mc.proc.events.off('status', f); r(); } }));
+  mc.proc.log.length = 0;
+  mc.proc.start(process.execPath, ['-e', script]);
+  try {
+    assert.deepEqual(await mc.players(), [{ name: 'Steve' }]);
+    assert.deepEqual(await Promise.all([mc.players(), mc.players()]), [[{ name: 'Steve' }], [{ name: 'Steve' }]]);
+    assert.ok(!mc.proc.log.some(l => l.includes('There are')), 'list replies not in the console');
+    await mc.command('list'); // typed by the user, no players() waiting: shown
+    await new Promise(r => setTimeout(r, 300));
+    assert.ok(mc.proc.log.some(l => l.includes('There are')));
+    let e = ended();
+    await mc.command('quit');
+    await e;
+    assert.equal(mc.proc.wasStopped(), false, 'exit 0 without a stop line counts as a crash');
+    mc.proc.start(process.execPath, ['-e', script]);
+    e = ended();
+    await mc.command('ingame-stop');
+    await e;
+    assert.equal(mc.proc.wasStopped(), true, 'stopped in the game: no crash restart');
+  } finally { if (mc.proc.status().running) mc.proc.stop({ grace: 0, killAfter: 100 }); }
+});

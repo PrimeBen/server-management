@@ -23,7 +23,20 @@ const dir = () => path.join(store.paths.data, 'games', 'minecraft');
 const serverDir = () => path.join(dir(), 'server');
 const modsDir = () => path.join(serverDir(), 'mods');
 const JAR = 'fabric-server-launch.jar';
-const proc = createProc('Minecraft', { pidFile: path.join(dir(), 'server.pid'), looksLike: /java/, cwd: serverDir() });
+// The panel's own "list" replies stay out of the console; an exit with code 0 after Minecraft logged
+// "Stopping the server" (e.g. /stop by an OP in the game) is a wanted stop, not a crash.
+let stopping = false;
+const proc = createProc('Minecraft', {
+  pidFile: path.join(dir(), 'server.pid'), looksLike: /java/, cwd: serverDir(),
+  filter: line => {
+    if (/Stopping the server/.test(line)) stopping = true;
+    if (!listWaiters.length || !LIST_RE.test(line)) return true;
+    const list = parseList(line);
+    for (const w of [...listWaiters]) w(list);
+    return false;
+  },
+  wantedExit: code => code === 0 && stopping,
+});
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -281,6 +294,7 @@ function start() {
   if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
   ensureServerFiles();
   const mem = resources.get('minecraft').ramMb || defaultMemory();
+  stopping = false;
   proc.push(`[Panel] Starte Minecraft ${state().mcVersion} mit ${mem} MB RAM. Beim ersten Start lädt Fabric den Server nach, das dauert etwas.`);
   proc.start(...resources.wrap('minecraft', javaBin(state().javaMajor), [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS, '-jar', JAR, 'nogui'], proc.push), { cwd: serverDir() });
 }
@@ -301,13 +315,19 @@ function parseList(line) {
   return m[3].split(',').map(s => s.trim()).filter(Boolean).map(name => ({ name }));
 }
 
+// Waiting players() calls; the reply is taken in the proc filter above.
+const listWaiters = [];
 function players() {
   if (!proc.status().running) return Promise.resolve([]);
   return new Promise(resolve => {
-    const done = list => { clearTimeout(timer); proc.events.off('log', onLog); resolve(list); };
-    const onLog = line => { const l = parseList(line); if (l) done(l); };
+    const done = list => {
+      clearTimeout(timer);
+      const i = listWaiters.indexOf(done);
+      if (i >= 0) listWaiters.splice(i, 1);
+      resolve(list);
+    };
     const timer = setTimeout(() => done([]), 2000);
-    proc.events.on('log', onLog);
+    listWaiters.push(done);
     try { proc.write('list', { quiet: true }); } catch { done([]); }
   });
 }

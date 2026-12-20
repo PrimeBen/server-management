@@ -14,6 +14,22 @@ test('proc: whole lines across chunk boundaries, status after exit, quiet write'
   assert.deepEqual(p.log, ['There are 1 of a max ä', 'got list', '[Panel] Test beendet (Code 3).']);
 });
 
+test('proc: filter keeps lines out of the console, wantedExit marks an exit as a wanted stop', async () => {
+  const seen = [];
+  const p = createProc('Test', { filter: l => { seen.push(l); return !l.startsWith('geheim'); }, wantedExit: code => code === 0 });
+  const done = () => new Promise(r => p.events.on('status', function f(s) { if (!s.running) { p.events.off('status', f); r(); } }));
+  let ended = done();
+  p.start(process.execPath, ['-e', "console.log('a'); console.log('geheim 1'); console.log('b')"]);
+  await ended;
+  assert.deepEqual(seen, ['a', 'geheim 1', 'b']);
+  assert.deepEqual(p.log, ['a', 'b', '[Panel] Test beendet (Code 0).']);
+  assert.equal(p.wasStopped(), true, 'exit code 0 counts as wanted');
+  ended = done();
+  p.start(process.execPath, ['-e', 'process.exit(1)']);
+  await ended;
+  assert.equal(p.wasStopped(), false, 'other codes are a crash');
+});
+
 test('proc: orphan from an old panel is killed only if /proc shows the expected program', () => {
   if (process.platform === 'win32') return;
   const files = { '/pid': '4242', '/proc/4242/cmdline': 'java\0-jar\0fabric.jar' };
