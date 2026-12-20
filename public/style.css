@@ -233,6 +233,15 @@ details.more[open] > summary { margin-bottom: 8px; }
 .mods li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mods li .cat { font-size: 13px; color: var(--muted); }
 .mods .group { border: 0; padding: 16px 0 4px; font-size: 13px; color: var(--muted); }
+.mods li.pack { display: block; padding: 0; }
+.mods .pack summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 8px 0; cursor: pointer; min-width: 0; }
+.mods .pack summary::-webkit-details-marker { display: none; }
+.mods .pack summary::before { content: '▸'; width: 13px; flex: none; color: var(--muted); }
+.mods .pack details[open] > summary::before { content: '▾'; }
+.mods .pack summary .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mods .sub { margin: 0 0 4px; padding-left: 28px; border-top: 1px solid var(--line); }
+.mods .sub li:last-child { border-bottom: 0; }
+.mods li.missing .name { color: var(--muted); text-decoration: line-through; }
 .mods .empty { border: 0; color: var(--muted); }
 .thumb { width: 48px; height: 32px; object-fit: cover; border-radius: 4px; flex: none; }
 .upd { font: 500 12px/1 var(--sans); color: var(--text); background: transparent; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; cursor: pointer; }

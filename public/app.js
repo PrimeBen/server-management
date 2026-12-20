@@ -643,14 +643,15 @@ $('#dLinks').addEventListener('click', async e => {
 });
 
 // ---------- Installed mods ----------
-let installed = { tracks: [], bikes: [] };
+let installed = { tracks: [], bikes: [], stockTracks: [], trackPacks: [], bikePacks: [] };
 let rotation = [];
+const openPacks = new Set(); // pack keys the user opened: stay open when the list is drawn again
 
 async function loadInstalled() {
   for (const el of [$('#trackList'), $('#bikeList')]) if (!el.childElementCount) el.innerHTML = LOADING;
   try { installed = await api('/api/installed'); }
   catch (e) { return setState($('#rotState'), e.message, 'bad'); }
-  rotation = installed.rotation.filter(n => installed.tracks.some(t => t.name === n));
+  rotation = [...installed.rotation]; // tracks that aren't installed stay and show as "nicht installiert"
   $('#category').value = installed.category;
   renderTracks();
   renderBikes();
@@ -662,39 +663,86 @@ const modExtras = (m, kind) => `
   ${m.link ? `<a class="cat" href="${esc(m.link)}" target="_blank" rel="noopener">Für Spieler</a>` : ''}`;
 const CAT_NAMES = { motocross: 'Motocross', supercross: 'Supercross', enduro: 'Enduro', supermoto: 'Supermoto' };
 
+// Items of one pack (same download) are drawn once, folded under the pack's title, with one link and one delete.
+function withPacks(items, packs, row, kind) {
+  const done = new Set();
+  return items.map(m => {
+    if (!m.pack) return row(m);
+    if (done.has(m.pack)) return '';
+    done.add(m.pack);
+    const p = packs.find(x => x.key === m.pack);
+    const members = items.filter(x => x.pack === m.pack);
+    const upd = members.find(x => x.update && x.post);
+    return `<li class="pack"><details data-pack="${esc(p.key)}" ${openPacks.has(p.key) ? 'open' : ''}>
+      <summary>
+        ${thumb(p)}
+        <span class="name" title="${esc(p.title)}">${esc(p.title || 'Paket')}</span>
+        <span class="cat">${members.length} ${kind === 'bike' ? 'Bikes' : 'Strecken'}</span>
+        ${upd ? `<button class="upd" data-update="${kind}" data-file="${esc(upd.file)}">Update</button>` : ''}
+        ${p.link ? `<a class="cat" href="${esc(p.link)}" target="_blank" rel="noopener">Für Spieler</a>` : ''}
+        <button class="btn small danger" data-delpack="${kind}" data-key="${esc(p.key)}" data-title="${esc(p.title)}" data-count="${p.files.length}">Löschen</button>
+      </summary>
+      <ul class="mods sub">${members.map(x => row(x, true)).join('')}</ul>
+    </details></li>`;
+  }).join('');
+}
+
+function trackInfo(n) {
+  const mod = installed.tracks.find(t => t.name === n);
+  if (mod) return mod;
+  const stock = (installed.stockTracks || []).find(t => t.name === n);
+  return stock ? { ...stock, stock: true } : { name: n, file: n, missing: true };
+}
+
 function renderTracks() {
-  const inRot = rotation.map(n => installed.tracks.find(t => t.name === n));
+  const inRot = rotation.map(trackInfo);
   const rest = installed.tracks.filter(t => !rotation.includes(t.name))
-    .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-  const row = t => {
+    .sort((a, b) => a.category.localeCompare(b.category) || (a.pack || '').localeCompare(b.pack || '') || a.name.localeCompare(b.name));
+  const stockRest = (installed.stockTracks || []).filter(t => !rotation.includes(t.name)).map(t => ({ ...t, stock: true }));
+  const row = (t, inPack) => {
     const pos = rotation.indexOf(t.name);
-    return `<li>
+    const label = t.missing ? 'nicht installiert' : t.stock ? 'Aus dem Spiel' : '';
+    return `<li${t.missing ? ' class="missing"' : ''}>
       <input type="checkbox" data-track="${esc(t.name)}" ${pos >= 0 ? 'checked' : ''} aria-label="${esc(t.name)} in die Rotation">
       <span class="plate plate-sm ${pos >= 0 ? '' : 'off'}">${pos >= 0 ? pos + 1 : '–'}</span>
-      ${thumb(t)}
-      <span class="name" title="${esc(t.file)}">${esc(t.title || t.name)}</span>
-      ${modExtras(t, 'track')}
+      ${inPack ? '' : thumb(t)}
+      <span class="name" title="${esc(t.file)}">${esc(inPack || t.pack ? t.name : t.title || t.name)}</span>
+      ${label ? `<span class="cat">${label}</span>` : ''}
+      ${inPack || label ? '' : modExtras(t, 'track')}
       ${pos > 0 ? `<button class="btn small" data-up="${esc(t.name)}" aria-label="Nach oben">Hoch</button>` : ''}
-      <button class="btn small danger" data-del="track" data-cat="${esc(t.category)}" data-file="${esc(t.file)}">Löschen</button>
+      ${inPack || label ? '' : `<button class="btn small danger" data-del="track" data-cat="${esc(t.category)}" data-file="${esc(t.file)}">Löschen</button>`}
     </li>`;
   };
-  let lastCat = '';
-  const restHtml = rest.map(t => {
-    const head = t.category !== lastCat ? `<li class="group">${CAT_NAMES[t.category] || t.category}</li>` : '';
-    lastCat = t.category;
-    return head + row(t);
-  }).join('');
-  $('#trackList').innerHTML = installed.tracks.length ? inRot.map(row).join('') + restHtml : '<li class="empty">Noch keine Strecken. Installier welche unter „Mods finden“ oder lade sie unten hoch.</li>';
+  let restHtml = '';
+  for (const cat of [...new Set(rest.map(t => t.category))]) {
+    restHtml += `<li class="group">${CAT_NAMES[cat] || cat}</li>` + withPacks(rest.filter(t => t.category === cat), installed.trackPacks || [], row, 'track');
+  }
+  if (stockRest.length) restHtml += '<li class="group">Aus dem Spiel</li>' + stockRest.map(t => row(t)).join('');
+  $('#trackList').innerHTML = inRot.length || restHtml ? inRot.map(t => row(t)).join('') + restHtml : '<li class="empty">Noch keine Strecken. Installier welche unter „Mods finden“ oder lade sie unten hoch.</li>';
 }
 
 function renderBikes() {
-  $('#bikeList').innerHTML = installed.bikes.length ? installed.bikes.map(b => `<li>
+  const row = (b, inPack) => `<li${b.missing ? ' class="missing"' : ''}>
       <input type="checkbox" data-bike="${esc(b.name)}" ${installed.allowedBikes.includes(b.name) ? 'checked' : ''} aria-label="${esc(b.name)} erlauben">
-      ${thumb(b)}
-      <span class="name" title="${esc(b.file)}">${esc(b.title || b.name)}</span>
-      ${modExtras(b, 'bike')}
-      <button class="btn small danger" data-del="bike" data-file="${esc(b.file)}">Löschen</button>
-    </li>`).join('') : '<li class="empty">Keine Mod-Bikes installiert. Die Bikes aus dem Spiel sind immer erlaubt.</li>';
+      ${inPack ? '' : thumb(b)}
+      <span class="name" title="${esc(b.file)}">${esc(inPack || b.pack ? b.name : b.title || b.name)}</span>
+      ${b.missing ? '<span class="cat">nicht unter den Mods</span>' : ''}
+      ${inPack || b.missing ? '' : modExtras(b, 'bike')}
+      ${inPack || b.missing ? '' : `<button class="btn small danger" data-del="bike" data-file="${esc(b.file)}">Löschen</button>`}
+    </li>`;
+  // allowed in the config but not installed as a mod (e.g. typed in the text editor): shown so saving keeps them
+  const missing = installed.allowedBikes.filter(n => !installed.bikes.some(b => b.name === n)).map(n => ({ name: n, file: n, missing: true }));
+  const bikes = [...installed.bikes].sort((a, b) => (a.pack || '').localeCompare(b.pack || '') || a.name.localeCompare(b.name));
+  $('#bikeList').innerHTML = bikes.length || missing.length
+    ? withPacks(bikes, installed.bikePacks || [], row, 'bike') + missing.map(b => row(b)).join('')
+    : '<li class="empty">Keine Mod-Bikes installiert. Die Bikes aus dem Spiel sind immer erlaubt.</li>';
+}
+
+for (const el of [$('#trackList'), $('#bikeList')]) {
+  el.addEventListener('toggle', e => {
+    const key = e.target.dataset?.pack;
+    if (key) e.target.open ? openPacks.add(key) : openPacks.delete(key);
+  }, true); // 'toggle' does not bubble
 }
 
 $('#trackList').addEventListener('change', e => {
@@ -710,6 +758,7 @@ $('#trackList').addEventListener('change', e => {
 async function onListClick(e) {
   const upd = e.target.dataset.update;
   if (upd) {
+    e.preventDefault();
     const m = installed[upd === 'track' ? 'tracks' : 'bikes'].find(x => x.file === e.target.dataset.file);
     return openDetail(m.post, upd);
   }
@@ -718,6 +767,16 @@ async function onListClick(e) {
     const i = rotation.indexOf(up);
     [rotation[i - 1], rotation[i]] = [rotation[i], rotation[i - 1]];
     return renderTracks();
+  }
+  const pack = e.target.dataset.delpack;
+  if (pack) {
+    e.preventDefault(); // the button sits in the pack's <summary>: don't fold it open
+    if (!confirm(`„${e.target.dataset.title}“ mit allen ${e.target.dataset.count} Dateien vom Server löschen?`)) return;
+    try {
+      await api(`/api/packs/${pack}?key=${encodeURIComponent(e.target.dataset.key)}`, { method: 'DELETE' });
+      loadInstalled();
+    } catch (err) { setState($(pack === 'track' ? '#rotState' : '#bikeState'), err.message, 'bad'); }
+    return;
   }
   const kind = e.target.dataset.del;
   if (!kind) return;
