@@ -474,7 +474,11 @@ $('#basicsForm').addEventListener('submit', async e => {
     if (!el.name) continue;
     if (el.name === 'gamePort') gamePort = el.value; else values[el.name] = el.value;
   }
-  try { await post('/api/config', { values, gamePort }); setState($('#basicsState'), 'Gespeichert', 'ok'); loadSetup(); }
+  try {
+    const r = await post('/api/config', { values, gamePort });
+    setState($('#basicsState'), r?.restart ? 'Gespeichert. Der neue Port gilt nach einem Neustart des Servers.' : 'Gespeichert', 'ok');
+    loadSetup();
+  }
   catch (err) { setState($('#basicsState'), err.message, 'bad'); }
 });
 

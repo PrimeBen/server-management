@@ -95,7 +95,12 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     if (gamePort !== undefined) {
       const port = Number(gamePort);
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Port muss zwischen 1024 und 65535 liegen');
-      store.save({ gamePort: port });
+      if (port === game.LIVE_PORT || port === game.ADMIN_PORT) throw new Error(`Port ${port} nutzt das Panel selbst (Live-Timing und Remote-Admin). Nimm einen anderen, zum Beispiel 54210.`);
+      if (port !== store.get().gamePort) {
+        store.save({ gamePort: port });
+        writeConfig(cfg);
+        return { restart: game.proc.status().running }; // the running server keeps its old port until a restart
+      }
     }
     writeConfig(cfg);
   }));

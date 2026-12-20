@@ -31,6 +31,14 @@ test('mxbikes: router gets UDP+TCP on the game port, playit moves the game to th
   assert.strictEqual(store.get().gamePort, 41234);
   assert.strictEqual(mx.routerPorts()[0].port, 41234);
   assert.strictEqual(mx.password(), ''); // no game folder yet: no crash
+  // B10: a second playit port does not overwrite the remembered own port; router mode / reset brings it back
+  mx.usePlayit(true);
+  mx.applyPublicPorts({ game: 41999 });
+  assert.strictEqual(store.get().gamePort, 41999);
+  mx.usePlayit(false);
+  assert.strictEqual(store.get().gamePort, 54210);
+  mx.usePlayit(false);
+  assert.strictEqual(store.get().gamePort, 54210, 'nothing remembered: stays');
 });
 
 test('wiring: the MX Bikes start route gets startGame from the shared routes and reaches the game', async () => {

@@ -207,9 +207,18 @@ function checks() {
 // One UDP port; the router gets UDP and TCP on it, as UPnP did from the start.
 const tunnels = () => [{ key: 'game', label: 'MX Bikes', portType: 'udp', tunnelType: null, localPort: null }];
 const routerPorts = () => [{ proto: 'udp', port: store.get().gamePort }, { proto: 'tcp', port: store.get().gamePort }];
-// playit hands out its own public port; the game then listens on that one.
-const applyPublicPorts = (p = {}) => { if (p.game != null) store.save({ gamePort: Number(p.game) }); };
-const usePlayit = () => {};
+// playit hands out its own public port; the game then listens on that one. The own port from before
+// (router forward, firewall) is kept in routerPort and comes back when playit is switched off or reset.
+function applyPublicPorts(p = {}) {
+  if (p.game == null) return;
+  const s = store.get();
+  if (s.routerPort == null) store.save({ routerPort: s.gamePort });
+  store.save({ gamePort: Number(p.game) });
+}
+function usePlayit(on) {
+  const s = store.get();
+  if (!on && s.routerPort != null) store.save({ gamePort: s.routerPort, routerPort: null });
+}
 const password = () => { try { return ini.get(ini.readFile(store.paths.configPath()), 'connection', 'password') || ''; } catch { return ''; } };
 const connectHint = () => 'MX Bikes → Multiplayer → Direkt verbinden (oder im Serverbrowser nach dem Namen suchen).';
 
@@ -220,5 +229,5 @@ module.exports = {
   start, stop, command, checks,
   tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint,
   // MX-only, used by mxbikes-routes.js and the connection check
-  password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR,
+  password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR, LIVE_PORT, ADMIN_PORT,
 };
