@@ -1,5 +1,5 @@
 // Runs one game server process: start, stop (polite command first, then signals), console log, status events.
-// Used by the Minecraft and Assetto Corsa modules; MX Bikes keeps its own code in game.js.
+// Used by the Minecraft and Assetto Corsa modules; MX Bikes keeps its own (Wine) process code in games/mxbikes.js.
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
