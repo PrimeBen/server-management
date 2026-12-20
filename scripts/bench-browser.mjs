@@ -50,6 +50,20 @@ out.firstLoad = { ...nav, requests: rs.length, kbTransferred: Math.round(rs.redu
   lastResponseMs: Math.round(1000 * (Math.max(...rs.map(r => r.end || 0)) - first)), longTasks: await ev('window.__lt.length'), longTaskMs: Math.round(await ev('window.__lt.reduce((a,b)=>a+b,0)')),
   sequence: rs.map(r => r.url.replace(B, '') + ' +' + Math.round(1000 * (r.t - first))).join(' | ') };
 
+// repeat visit over a 60 ms-latency link (a phone or a remote panel): browser cache on, how long until the last response
+await send('Network.setCacheDisabled', { cacheDisabled: false });
+await send('Network.emulateNetworkConditions', { offline: false, latency: 60, downloadThroughput: -1, uploadThroughput: -1 });
+for (const pass of ['coldCache', 'repeat']) {
+  reqs.clear();
+  const t1 = Date.now();
+  await send('Page.navigate', { url: B + '/' });
+  let quiet = 0;
+  for (let i = 0; i < 200; i++) { await wait(25); const open = [...reqs.values()].filter(r => !r.end && !/\/api\/events/.test(r.url)).length; if (!open && reqs.size > 3) { quiet ||= Date.now(); if (Date.now() - quiet > 250) break; } else quiet = 0; }
+  const rr = [...reqs.values()].filter(r => !/\/api\/events/.test(r.url)), f0 = Math.min(...rr.map(r => r.t));
+  (out.slowLink ??= {})[pass] = { requests: rr.length, lastResponseMs: Math.round(1000 * (Math.max(...rr.map(r => r.end || 0)) - f0)), kbTransferred: Math.round(rr.reduce((a, r) => a + (r.bytes || 0), 0) / 1024) };
+}
+await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await send('Network.setCacheDisabled', { cacheDisabled: true });
 // installed mods page (1000 tracks + 1000 bikes)
 {
   await ev(`location.hash = '#installed'`); await wait(1500);

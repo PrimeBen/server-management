@@ -1751,9 +1751,12 @@ async function boot() {
 }
 let systemTimer;
 // The game switcher: retried until it works, otherwise Minecraft and Assetto Corsa would just be missing.
+// Asked at page load together with /api/me (one round trip less before the page can draw); only used if the login is valid.
+let earlyGames = api('/api/games');
+earlyGames.catch(() => {});
 async function loadGames(retry = 0) {
   let ok = true;
-  try { games = await api('/api/games'); for (const g of games) gameStatus[g.id] = g.status; }
+  try { games = await (retry || !earlyGames ? api('/api/games') : earlyGames); earlyGames = null; for (const g of games) gameStatus[g.id] = g.status; }
   catch {
     ok = false;
     setTimeout(() => loadGames(retry + 1).then(done => { if (done && /^#g\//.test(location.hash)) route(); }), Math.min(2000 * 2 ** retry, 30000));
@@ -1762,6 +1765,6 @@ async function loadGames(retry = 0) {
   return ok;
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && systemTimer) loadSystem(); });
-api('/api/me').then(r => (r.authed ? boot() : showLogin()));
+api('/api/me').then(r => { if (r.authed) boot(); else { earlyGames = null; showLogin(); } });
 // PWA: zum Einschalten die Zeilen darunter einkommentieren (nur über HTTPS oder auf localhost, sonst lehnt der Browser ab)
 // if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
