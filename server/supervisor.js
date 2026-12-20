@@ -22,14 +22,15 @@ const MAX_CRASHES = 3, WINDOW_MS = 10 * 60e3;
 // servers: { id: { status(), start(), wasStopped(), events, push(line) } }
 // scheduled(id): the game has schedule rows; then the schedule decides at panel start (schedule.js), not "boot".
 // ready(): resolves when old processes stopped at panel start are gone (their port is free).
-function watch(servers, { restartDelay = 10000, bootDelay = 5000, scheduled = () => false, ready = async () => {} } = {}) {
+function watch(servers, { restartDelay = 10000, bootDelay = 5000, scheduled = () => false, ready = async () => {}, onCrash = () => {} } = {}) {
   for (const [id, s] of Object.entries(servers)) {
     let crashes = [];
     s.events.on('status', st => {
       if (st.running || s.wasStopped() || !get(id).restart) return;
       crashes = crashes.filter(t => Date.now() - t < WINDOW_MS);
-      if (crashes.length >= MAX_CRASHES) return s.push('[Panel] Der Server ist 3-mal in 10 Minuten abgestürzt. Kein automatischer Neustart mehr, bitte die Ausgabe prüfen.');
+      if (crashes.length >= MAX_CRASHES) { onCrash(id, { giveup: true, max: MAX_CRASHES }); return s.push('[Panel] Der Server ist 3-mal in 10 Minuten abgestürzt. Kein automatischer Neustart mehr, bitte die Ausgabe prüfen.'); }
       crashes.push(Date.now());
+      onCrash(id, { attempt: crashes.length, max: MAX_CRASHES });
       s.push(`[Panel] Der Server ist abgestürzt. Neustart in ${restartDelay / 1000} Sekunden …`);
       setTimeout(() => {
         // stopped by hand or restart switched off during the wait: leave it off

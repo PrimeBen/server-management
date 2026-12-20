@@ -11,6 +11,7 @@ const upnp = require('./upnp');
 const supervisor = require('./supervisor');
 const schedule = require('./schedule');
 const resources = require('./resources');
+const notify = require('./notify');
 
 // Order matters: settings list and CPU-core assignment (resources.js) follow it.
 const GAMES = { mxbikes: require('./games/mxbikes') };
@@ -253,7 +254,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   const servers = {};
   for (const g of Object.values(GAMES)) servers[g.id] = { ...g.proc, name: g.name, start: () => startGame(g.id), stop: g.stop };
   const { orphansGone } = require('./proc');
-  supervisor.watch(servers, { scheduled: schedule.scheduled, ready: orphansGone });
+  const hooks = notify.notifier.wire(GAMES, { restartOn: id => supervisor.get(id).restart, playit });
+  supervisor.watch(servers, { scheduled: schedule.scheduled, ready: orphansGone, onCrash: hooks.crash });
   schedule.run(servers, { ready: orphansGone });
   const known = id => server(id).id;
 
@@ -269,6 +271,15 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     cpus: resources.cpus(), totalMb: resources.totalMb(),
     games: Object.values(GAMES).map(g => ({ id: g.id, name: g.name, ...resources.get(g.id), ram: g.id !== 'mxbikes' })), // MX Bikes under Wine has no RAM setting
   })));
+  // Discord webhook: the URL is write-only, the page only learns whether one is set and its last 4 characters.
+  app.get('/api/notify', wrap(() => notify.view()));
+  app.post('/api/notify', wrap(req => notify.save(req.body || {})));
+  app.post('/api/notify/test', wrap(async req => {
+    const url = req.body?.webhook ? String(req.body.webhook).trim() : undefined;
+    if (url !== undefined && !notify.valid(url)) throw new Error('Das ist keine Discord-Webhook-URL');
+    const status = await notify.notifier.test(url);
+    return { ok: status < 300, status };
+  }));
   app.post('/api/settings/resources', wrap(req => resources.set(known(String(req.body?.id || '')), req.body || {})));
 
   // scheduled: the page says "Zeitplan hat Vorrang" next to "start with the machine"
