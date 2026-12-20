@@ -66,18 +66,30 @@ app.get('/sw.js', (req, res, next) => { res.set({ 'Service-Worker-Allowed': '/',
 
 // app.js, style.css and index.html gzipped once per file change (~4x smaller); everything else via express.static.
 const PUBLIC = path.join(__dirname, '..', 'public');
-const gzFiles = new Map(); // file -> { mtimeMs, gz }
+const gzFiles = new Map(); // file -> { mtimeMs, ver, gz }
+// index.html names app.js and style.css as "app.js?v=<hash of their size and mtime>". That URL's content never changes,
+// so the browser keeps it for a year and a repeat visit skips the revalidation round trip. A change gives a new hash.
+const assetVer = async () => {
+  const st = await Promise.all(['app.js', 'style.css'].map(f => fs.promises.stat(path.join(PUBLIC, f))));
+  return crypto.createHash('sha1').update(st.map(x => `${x.size}-${x.mtimeMs}`).join()).digest('hex').slice(0, 10);
+};
 app.use(async (req, res, next) => {
   const name = req.path === '/' ? 'index.html' : req.path.slice(1);
   if ((req.method !== 'GET' && req.method !== 'HEAD') || !/^[\w-]+\.(js|css|html)$/.test(name) || !acceptsGzip(req)) return next();
   const file = path.join(PUBLIC, name);
   try {
     const st = await fs.promises.stat(file);
-    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}-gz"`;
-    res.set({ ETag: etag, Vary: 'Accept-Encoding', 'Cache-Control': 'public, max-age=0', 'Last-Modified': st.mtime.toUTCString() });
+    const ver = name === 'index.html' || req.query.v ? await assetVer() : '';
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}-${name === 'index.html' ? ver : ''}gz"`;
+    const forever = name !== 'index.html' && req.query.v === ver; // only the current version, never an arbitrary ?v=
+    res.set({ ETag: etag, Vary: 'Accept-Encoding', 'Cache-Control': forever ? 'public, max-age=31536000, immutable' : 'public, max-age=0', 'Last-Modified': st.mtime.toUTCString() });
     if (req.headers['if-none-match'] === etag) return res.status(304).end();
     let c = gzFiles.get(file);
-    if (c?.mtimeMs !== st.mtimeMs) gzFiles.set(file, c = { mtimeMs: st.mtimeMs, gz: await gzip(await fs.promises.readFile(file)) });
+    if (c?.mtimeMs !== st.mtimeMs || (name === 'index.html' && c.ver !== ver)) {
+      let body = await fs.promises.readFile(file);
+      if (name === 'index.html') body = Buffer.from(body.toString().replace('src="app.js"', `src="app.js?v=${ver}"`).replace('href="style.css"', `href="style.css?v=${ver}"`));
+      gzFiles.set(file, c = { mtimeMs: st.mtimeMs, ver, gz: await gzip(body) });
+    }
     res.type(path.extname(name)).set({ 'Content-Encoding': 'gzip', 'Content-Length': c.gz.length });
     res.end(req.method === 'HEAD' ? undefined : c.gz);
   } catch { next(); }
@@ -139,7 +151,14 @@ const sendAll = msg => {
     if (c.writableLength > 1 << 20) { clients.delete(c); c.destroy(); } else c.write(msg);
   }
 };
-const broadcast = (type, data) => { if (clients.size) sendAll(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); };
+// Events of the same 20 ms go out as one write per client (a busy console is up to thousands of lines a second).
+let pending = '', pendingTimer = null;
+const flushPending = () => { clearTimeout(pendingTimer); pendingTimer = null; const m = pending; pending = ''; if (m) sendAll(m); };
+const broadcast = (type, data) => {
+  if (!clients.size) return;
+  pending += `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  pendingTimer ??= setTimeout(flushPending, 20);
+};
 setInterval(() => sendAll(': ping\n\n'), 25000).unref();
 function closeStale() {
   for (const c of clients) if (!sessions.alive(c.token)) { clients.delete(c); c.end(); }
@@ -151,6 +170,7 @@ app.get('/api/events', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   // games: status of every game, so a reconnect also corrects Minecraft and Assetto Corsa
   const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, g.proc.status()]));
+  flushPending(); // lines still waiting are already in the log below: the new client must not get them twice
   res.write(`event: init\ndata: ${JSON.stringify({ log: mx.proc.log, status: mx.proc.status(), games, jobs: [...jobs.values()], live: mx.liveState() })}\n\n`);
   res.token = cookie(req);
   clients.add(res);
@@ -207,7 +227,14 @@ const history = createHistory({
   },
 });
 history.start();
-app.get('/api/history', wrap(req => ({ ...history.range(String(req.query.range || '24h')), memTotalMb: Math.round(os.totalmem() / 1048576) })));
+const historyBody = new WeakMap(); // history.range() result -> the same result plus memTotalMb, one object so sendJson can keep its encoding
+app.get('/api/history', async (req, res) => {
+  try {
+    const r = history.range(String(req.query.range || '24h'));
+    if (!historyBody.has(r)) historyBody.set(r, { ...r, memTotalMb: Math.round(os.totalmem() / 1048576) });
+    await sendJson(req, res, historyBody.get(r), true);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 
 require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable });
 

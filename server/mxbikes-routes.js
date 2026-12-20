@@ -176,19 +176,20 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   const sourcesFile = path.join(store.paths.data, 'sources.json');
   const readSources = () => { try { return JSON.parse(fs.readFileSync(sourcesFile, 'utf8')); } catch { return {}; } };
 
-  app.get('/api/installed', wrap(() => {
+  function buildInstalled() {
     const cfg = readConfig();
     const allowed = (ini.get(cfg, 'event', 'allowed_bikes') || '').split('/').filter(Boolean);
     const src = readSources();
-    const { tracks, bikes } = files.listInstalled(modsDir());
+    const dirs = [];
+    const { value: { tracks, bikes }, dirs: d1 } = files.watching(() => files.listInstalled(modsDir()));
+    dirs.push(...d1);
     // The game's own tracks (no delete); a mod track with the same name wins.
-    const stockTracks = files.stockTracks(store.get().gameDir).filter(s => !tracks.some(t => t.name === s.name));
-    // Update check against the cached mxb-mods list; refresh it in the background when stale.
+    const stock = files.watching(() => files.stockTracks(store.get().gameDir));
+    dirs.push(...stock.dirs);
+    const stockTracks = stock.value.filter(s => !tracks.some(t => t.name === s.name));
+    // Update check against the cached mxb-mods list (refreshed in the background by the route when stale).
     const posts = {};
-    for (const kind of ['track', 'bike']) {
-      for (const p of mxb.cached(kind, store.paths.cache)) posts[p.link] = p;
-      mxb.list(kind, store.paths.cache).catch(() => {});
-    }
+    for (const kind of ['track', 'bike']) for (const p of mxb.cached(kind, store.paths.cache)) posts[p.link] = p;
     for (const m of [...tracks, ...bikes]) {
       const s = src[m.file] || {};
       const post = posts[s.link];
@@ -200,12 +201,34 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         post: post || null,
       });
     }
-    return {
+    return { body: {
       tracks, bikes, stockTracks,
       trackPacks: modsources.groupPacks(tracks, src), bikePacks: modsources.groupPacks(bikes, src),
       rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '',
-    };
-  }));
+    }, dirs };
+  }
+
+  // The answer is rebuilt only when something it is made of changed: sources.json, the config, a folder it listed
+  // (mtime) or the cached mxb-mods lists. Repeats then cost a few
+  // stat calls, are encoded once and answer 304. An mtime from the last 2 s is not trusted (coarse file system clocks).
+  const mtimes = list => list.map(p => { try { return fs.statSync(p).mtimeMs; } catch { return null; } });
+  let installedMemo = null;
+  app.get('/api/installed', async (req, res) => {
+    try {
+      for (const kind of ['track', 'bike']) mxb.list(kind, store.paths.cache).catch(() => {});
+      const m = installedMemo;
+      if (m && m.gameDir === store.get().gameDir && m.config === store.paths.configPath() &&
+        mtimes(m.watch).every((t, i) => t === m.stamp[i])) return await sendJson(req, res, m.body, true);
+      const started = Date.now();
+      const { body, dirs } = buildInstalled();
+      const watch = [...new Set([sourcesFile, store.paths.configPath(), ...['track', 'bike'].map(k => path.join(store.paths.cache, `${k}s.json`)), ...dirs])];
+      const stamp = mtimes(watch);
+      installedMemo = stamp.every(t => t === null || t < started - 2000)
+        ? { body, watch, stamp, gameDir: store.get().gameDir, config: store.paths.configPath() } : null;
+      await sendJson(req, res, body, !!installedMemo);
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
 
   app.post('/api/rotation', wrap(req => {
     const tracks = (req.body?.tracks || []).map(String);

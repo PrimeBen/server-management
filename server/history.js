@@ -40,6 +40,7 @@ function create({ file, sample, now = Date.now }) {
   const saved = store.readJson(file).points;
   let points = (Array.isArray(saved) ? saved : []).filter(valid);
   let dirty = false, lastWrite = 0, timer = null;
+  const memo = new Map(); // range name -> { points, minute, result }
   function flush() {
     if (!dirty) return;
     try {
@@ -60,8 +61,14 @@ function create({ file, sample, now = Date.now }) {
     range(name) {
       const ms = RANGES[name];
       if (!ms) throw new Error('Unbekannter Zeitraum');
+      // Same object until a sample arrives or the minute changes (the window edge moves by less than that): the route
+      // can then stringify and compress it once, and the browser's repeat visits get a 304.
+      const minute = Math.floor(now() / MIN), m = memo.get(name);
+      if (m?.points === points && m.minute === minute) return m.result;
       const from = now() - ms;
-      return { games: GAME_IDS, points: points.filter(r => r[0] >= from) };
+      const result = { games: GAME_IDS, points: points.filter(r => r[0] >= from) };
+      memo.set(name, { points, minute, result });
+      return result;
     },
   };
 }

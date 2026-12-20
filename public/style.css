@@ -231,11 +231,12 @@ details.more[open] > summary { margin-bottom: 8px; }
 
 /* Installed */
 .mods { list-style: none; padding: 0; margin: 8px 0 16px; border-top: 1px solid var(--line); }
-.mods li { min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+/* content-visibility: rows below the fold are not laid out (2000 mods: 260 -> 85 ms); the 3 px keep focus rings from being clipped */
+.mods li { content-visibility: auto; contain-intrinsic-size: auto 49px; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 3px; margin: 0 -3px; border-bottom: 1px solid var(--line); }
 .mods li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mods li .cat { font-size: 13px; color: var(--muted); }
-.mods .group { border: 0; padding: 16px 0 4px; font-size: 13px; color: var(--muted); }
-.mods li.pack { display: block; padding: 0; }
+.mods .group { border: 0; padding: 16px 0 4px; margin: 0; font-size: 13px; color: var(--muted); }
+.mods li.pack { display: block; padding: 0; margin: 0; }
 .mods .pack summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 8px 0; cursor: pointer; min-width: 0; }
 .mods .pack summary::-webkit-details-marker { display: none; }
 .mods .pack summary::before { content: '▸'; width: 13px; flex: none; color: var(--muted); }
