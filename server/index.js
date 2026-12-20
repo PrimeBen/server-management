@@ -30,7 +30,7 @@ if (process.argv.includes('--set-password')) {
 }
 
 const app = express();
-const sessions = require('./sessions')();
+const sessions = require('./sessions')({ file: path.join(store.paths.data, 'sessions.json') });
 const cookie = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith('mxbp='))?.slice(5);
 const authed = req => sessions.has(cookie(req));
 const setCookie = (res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`);
@@ -108,7 +108,7 @@ app.post('/api/login', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/logout', (req, res) => { sessions.delete(cookie(req)); res.json({ ok: true }); });
+app.post('/api/logout', (req, res) => { sessions.delete(cookie(req)); closeStale(); res.json({ ok: true }); });
 // The page asks this on every load: renew the cookie so a panel in regular use never logs out (sliding 30 days).
 app.get('/api/me', (req, res) => {
   const ok = authed(req);
@@ -127,20 +127,29 @@ const wrap = fn => async (req, res) => {
 
 // ---------- Live events (log, status, downloads) via Server-Sent Events ----------
 // The init event carries MX Bikes' log, status and live timing; the other games load theirs per page.
-const clients = new Set();
+const clients = new Set(); // responses; each remembers the login token it was opened with (c.token)
 const sendAll = msg => {
   for (const c of clients) {
+    // logged out, "log out the others", password changed: the stream ends with the session
+    if (!sessions.alive(c.token)) { clients.delete(c); c.end(); continue; }
     // A stalled tab (sleeping laptop) would buffer without end; drop it, EventSource reconnects and gets a fresh init.
     if (c.writableLength > 1 << 20) { clients.delete(c); c.destroy(); } else c.write(msg);
   }
 };
 const broadcast = (type, data) => { if (clients.size) sendAll(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); };
 setInterval(() => sendAll(': ping\n\n'), 25000).unref();
+function closeStale() {
+  for (const c of clients) if (!sessions.alive(c.token)) { clients.delete(c); c.end(); }
+}
 const { jobs, job } = require('./jobs')(broadcast);
 
 app.get('/api/events', (req, res) => {
-  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-  res.write(`event: init\ndata: ${JSON.stringify({ log: mx.proc.log, status: mx.proc.status(), jobs: [...jobs.values()], live: mx.liveState() })}\n\n`);
+  // X-Accel-Buffering: nginx in front would otherwise hold the events back
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  // games: status of every game, so a reconnect also corrects Minecraft and Assetto Corsa
+  const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, g.proc.status()]));
+  res.write(`event: init\ndata: ${JSON.stringify({ log: mx.proc.log, status: mx.proc.status(), games, jobs: [...jobs.values()], live: mx.liveState() })}\n\n`);
+  res.token = cookie(req);
   clients.add(res);
   req.on('close', () => clients.delete(res));
 });
@@ -150,7 +159,10 @@ async function receive(req, name) {
   const dir = fs.mkdtempSync(path.join(store.paths.tmp, 'up-'));
   const file = path.join(dir, safeName(name));
   try { await pipeline(req, fs.createWriteStream(file)); }
-  catch { fs.rmSync(dir, { recursive: true, force: true }); throw new Error('Upload abgebrochen'); }
+  catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw new Error(e.code === 'ENOSPC' ? 'Kein Speicherplatz mehr frei auf dem Server. Lösch alte Dateien oder Backups und versuch es noch einmal.' : 'Upload abgebrochen');
+  }
   return file;
 }
 
@@ -185,8 +197,9 @@ app.post('/api/settings/password', wrap(async req => {
   if (String(next).length < 6) throw new Error('Das neue Passwort braucht mindestens 6 Zeichen');
   store.save({ passwordHash: hash(String(next)) });
   sessions.keepOnly(cookie(req)); // everyone else logs in again
+  closeStale();
 }));
-app.post('/api/settings/logout-others', wrap(req => sessions.keepOnly(cookie(req))));
+app.post('/api/settings/logout-others', wrap(req => { sessions.keepOnly(cookie(req)); closeStale(); }));
 
 // Game servers run detached; without this a panel restart (systemctl restart) would leave them running orphaned.
 let quitting = false;

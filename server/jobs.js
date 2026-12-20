@@ -17,13 +17,18 @@ module.exports = function createJobs(broadcast, { every = 250, keep = 50 } = {})
     let extra = jobs.size + 1 - keep; // +1: room for the job being added
     for (const [id, j] of jobs) {
       if (extra <= 0) break;
-      if (j.state !== 'lädt') { jobs.delete(id); sentAt.delete(id); clearTimeout(timers.get(id)); timers.delete(id); extra--; }
+      // only finished ones: 'entpackt' is still running
+      if (j.state === 'fertig' || j.state === 'fehler') { jobs.delete(id); sentAt.delete(id); clearTimeout(timers.get(id)); timers.delete(id); extra--; }
     }
   }
 
   function job(id, patch) {
-    if (!jobs.has(id)) prune();
-    const j = { ...jobs.get(id), ...patch };
+    const prev = jobs.get(id);
+    if (!prev && !patch.id) return null; // a late update for a job pruned meanwhile would show up without a title
+    if (!prev) prune();
+    const j = { ...prev, ...patch };
+    // started again: to the end, so the list (newest last) shows it
+    if (prev && prev.state !== 'lädt' && j.state === 'lädt') jobs.delete(id);
     jobs.set(id, j);
     const keys = Object.keys(patch);
     const tick = keys.length > 0 && keys.every(k => k === 'progress' || k === 'bytes');
