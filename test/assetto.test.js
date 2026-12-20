@@ -434,7 +434,7 @@ const RELEASES = [
   { tag_name: 'v0.0.54', assets: linux },
 ];
 
-test('version list: stable linux releases, newest prerelease only, cache and offline fallback', async () => {
+test('version list: newest release (also a prerelease) recommended, older stables, linux only, cache and offline fallback', async () => {
   const cache = path.join(ac._test.dir(), '..', 'releases.json');
   const { server } = fakeGithub(RELEASES);
   const port = await listen(server);
@@ -447,10 +447,10 @@ test('version list: stable linux releases, newest prerelease only, cache and off
   }
   const opts = ac._test.versionOptions();
   assert.deepEqual(opts, [
-    ['latest', 'Immer die neueste stabile (empfohlen, zurzeit v0.0.55)'],
-    ['v0.0.55', 'v0.0.55 (neueste)'],
-    ['v0.0.54', 'v0.0.54 (stable, getestet)'],
-    ['v0.0.56-pre2', 'v0.0.56-pre2 (Vorabversion, ungetestet)'],
+    ['latest', 'Immer die neueste (empfohlen, zurzeit v0.0.56-pre2)'],
+    ['v0.0.56-pre2', 'v0.0.56-pre2 (neueste, empfohlen)'],
+    ['v0.0.55', 'v0.0.55'],
+    ['v0.0.54', 'v0.0.54 (stable)'],
   ]);
   // offline with a stale cache: the background refresh fails quietly, the cached list stays
   fs.writeFileSync(cache, JSON.stringify({ ...JSON.parse(fs.readFileSync(cache, 'utf8')), at: 0 }));
@@ -458,10 +458,10 @@ test('version list: stable linux releases, newest prerelease only, cache and off
   assert.deepEqual(ac._test.versionOptions(), opts);
   // offline without any cache: the two fixed choices
   fs.rmSync(cache);
-  assert.deepEqual(ac._test.versionOptions(), [['latest', 'Immer die neueste stabile (empfohlen)'], ['v0.0.54', 'v0.0.54 (stable, getestet)']]);
+  assert.deepEqual(ac._test.versionOptions(), [['latest', 'Immer die neueste (empfohlen)'], ['v0.0.54', 'v0.0.54 (stable)']]);
 });
 
-test('version choice: invalid tags rejected, a fixed tag downloads that release, latest switches back', async () => {
+test('version choice: invalid tags rejected, fixed tag, latest = newest from the list, stable fallback offline', async () => {
   for (const v of ['../x', 'v9.9.10', 'v0.0.54/../../x', '']) assert.throws(() => ac.saveSettings({ version: v }), /Unbekannte AssettoServer-Version/, v);
   ac.saveSettings({ version: 'v0.0.54' });
   assert.equal(ac.checks().wanted, 'v0.0.54');
@@ -479,12 +479,23 @@ test('version choice: invalid tags rejected, a fixed tag downloads that release,
     assert.ok(fs.existsSync(cfgFile()), 'config kept when switching versions');
     assert.doesNotMatch(ac.settingsFields()[0].hint, /Zum Wechseln/);
     ac.saveSettings({ version: 'latest' });
-    assert.equal(await ac.install(), 'v0.0.55');
-    assert.equal(bin(), 'v0.0.55');
-    assert.equal(ac.checks().version, 'v0.0.55');
+    ac._test.urls.list = `http://127.0.0.1:${port}/releases`;
     seen.length = 0;
-    assert.equal(await ac.install(), 'v0.0.55');
-    assert.deepEqual(seen, ['/latest'], 'same version: no download');
+    assert.equal(await ac.install(), 'v0.0.56-pre2');
+    assert.deepEqual(seen, ['/releases', '/tags/v0.0.56-pre2', '/dl/v0.0.56-pre2']);
+    assert.equal(bin(), 'v0.0.56-pre2');
+    seen.length = 0;
+    assert.equal(await ac.install(), 'v0.0.56-pre2');
+    assert.deepEqual(seen, ['/tags/v0.0.56-pre2'], 'cached list, same version: no download');
+    // no list and no cache: GitHub's latest stable
+    fs.rmSync(path.join(ac._test.dir(), '..', 'releases.json'));
+    ac._test.urls.list = 'http://127.0.0.1:1/releases';
+    const steps = [];
+    seen.length = 0;
+    assert.equal(await ac.install(() => {}, s => steps.push(s)), 'v0.0.55');
+    assert.deepEqual(seen, ['/latest', '/dl/v0.0.55']);
+    assert.ok(steps.some(s => /Versionsliste nicht erreichbar/.test(s)));
+    assert.equal(ac.checks().version, 'v0.0.55');
   } finally {
     Object.assign(ac._test.urls, old);
     server.close();

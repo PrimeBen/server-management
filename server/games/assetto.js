@@ -59,22 +59,27 @@ async function refreshReleases() {
   return list;
 }
 
-// Options for the select. Stable releases, plus the newest prerelease if it is newer than the newest stable.
+// Options for the select: "latest" (newest release, prereleases included), that release, then older stables.
 function versionOptions() {
   const cache = cachedReleases();
   if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {});
   const list = cache?.list || [];
-  const stable = list.filter(r => !r.pre);
-  const newest = stable[0]?.tag;
+  const newest = list[0]?.tag;
   const label = tag => {
-    const notes = [tag === newest && 'neueste', tag === TESTED && 'stable, getestet'].filter(Boolean);
+    const notes = [tag === newest && 'neueste, empfohlen', tag === TESTED && 'stable'].filter(Boolean);
     return notes.length ? `${tag} (${notes.join(', ')})` : tag;
   };
-  const opts = [['latest', `Immer die neueste stabile (empfohlen${newest ? `, zurzeit ${newest}` : ''})`], ...stable.map(r => [r.tag, label(r.tag)])];
-  const pre = list.findIndex(r => r.pre);
-  if (pre >= 0 && (pre < list.findIndex(r => !r.pre) || !stable.length)) opts.push([list[pre].tag, `${list[pre].tag} (Vorabversion, ungetestet)`]);
+  const opts = [['latest', `Immer die neueste (empfohlen${newest ? `, zurzeit ${newest}` : ''})`],
+    ...list.filter((r, i) => i === 0 || !r.pre).map(r => [r.tag, label(r.tag)])];
   for (const tag of [TESTED, state().wantVersion]) if (tag && !opts.some(([v]) => v === tag)) opts.push([tag, label(tag)]);
   return opts;
+}
+
+// Tag that "latest" means right now; '' = list unavailable (install then falls back to GitHub's latest stable).
+async function newestTag() {
+  const cache = cachedReleases();
+  if (cache && Date.now() - cache.at <= RELEASES_TTL) return cache.list[0]?.tag || '';
+  try { return (await refreshReleases())[0]?.tag || ''; } catch { return cache?.list[0]?.tag || ''; }
 }
 
 function saveVersion(v) {
@@ -122,9 +127,13 @@ function checks() {
 }
 
 async function install(onProgress = () => {}, onStep = () => {}) {
-  const want = state().wantVersion;
+  onStep('Suche AssettoServer-Version …');
+  const want = state().wantVersion || await newestTag();
   if (want && !TAG_RE.test(want)) throw new Error('Unbekannte AssettoServer-Version');
-  onStep(want ? `Suche AssettoServer ${want} …` : 'Suche neueste AssettoServer-Version …');
+  if (!want) {
+    onStep('Versionsliste nicht erreichbar, nehme die neueste stabile Version …');
+    console.warn('[assetto] Release-Liste nicht erreichbar, Fallback auf releases/latest');
+  }
   const res = await fetch(want ? urls.tag + want : urls.release, { headers: GH });
   if (!res.ok) throw new Error(res.status === 404 ? `AssettoServer ${want} gibt es auf GitHub nicht` : `GitHub nicht erreichbar (${res.status})`);
   const rel = await res.json();
@@ -283,7 +292,7 @@ const SESSIONS = [['PRACTICE', 'Training'], ['QUALIFY', 'Qualifying'], ['RACE', 
 
 function versionField() {
   const { version, wanted } = checks();
-  const target = wanted === 'latest' ? cachedReleases()?.list.find(r => !r.pre)?.tag : wanted;
+  const target = wanted === 'latest' ? cachedReleases()?.list[0]?.tag : wanted;
   const differs = !!target && target !== version;
   return { key: 'version', label: 'AssettoServer-Version', type: 'select', value: wanted, options: versionOptions(),
     hint: `Installiert: ${version || '–'}.${differs ? ' Zum Wechseln den Server stoppen und unter „Übersicht“ auf „Aktualisieren“ klicken.' : ''}` };
