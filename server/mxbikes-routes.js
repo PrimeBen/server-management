@@ -27,15 +27,6 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.get('/api/setup', wrap(() => game.checks()));
   app.post('/api/setup/wine', wrap(() => game.prepareWine()));
 
-  function findExe(dir, depth = 0) {
-    if (fs.existsSync(path.join(dir, 'mxbikes.exe'))) return dir;
-    if (depth > 3) return '';
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory()) { const f = findExe(path.join(dir, e.name), depth + 1); if (f) return f; }
-    }
-    return '';
-  }
-
   let gameBusy = false;
   async function withGameLock(fn) {
     if (game.proc.status().running) throw new Error('Erst den Server stoppen');
@@ -57,24 +48,16 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   })));
 
   // fill(dest) puts the game into a fresh folder; it only replaces the current one if mxbikes.exe is in it.
+  // Mods, server config and race results move over from the old folder. Runs inside withGameLock.
   async function installGameFolder(fill) {
-    const fresh = store.paths.defaultGameDir + '-neu';
+    const base = store.paths.defaultGameDir, fresh = base + '-neu';
+    const keep = () => ['mods', store.get().configFile, game.RESULTS_DIR];
+    const recovered = files.recoverGameSwap(base, keep());
+    if (recovered) store.save({ gameDir: recovered });
     fs.rmSync(fresh, { recursive: true, force: true });
     try { await fill(fresh); } catch (e) { fs.rmSync(fresh, { recursive: true, force: true }); throw e; }
-    const exeDir = findExe(fresh);
-    if (!exeDir) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Pack den ganzen MX-Bikes-Ordner als ZIP.'); }
-    // Keep mods and server config from an earlier upload.
-    const old = store.get().gameDir;
-    if (old && fs.existsSync(old)) {
-      for (const keep of ['mods', store.get().configFile]) {
-        const src = path.join(old, keep);
-        if (fs.existsSync(src)) files.move(src, path.join(exeDir, keep));
-      }
-    }
-    const rel = path.relative(fresh, exeDir);
-    fs.rmSync(store.paths.defaultGameDir, { recursive: true, force: true });
-    fs.renameSync(fresh, store.paths.defaultGameDir);
-    store.save({ gameDir: path.join(store.paths.defaultGameDir, rel) });
+    if (!files.findExe(fresh)) { fs.rmSync(fresh, { recursive: true, force: true }); throw new Error('Keine mxbikes.exe gefunden. Pack den ganzen MX-Bikes-Ordner als ZIP.'); }
+    store.save({ gameDir: files.swapGameFolder(base, fresh, store.get().gameDir, keep()) });
     fs.mkdirSync(store.paths.modsDir(), { recursive: true });
     game.linkDocumentsMods();
     game.configureGame();
@@ -307,8 +290,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const { links } = await mxb.details(String(postUrl || ''));
     const link = links.find(l => l.url === url);
     if (!link) throw new Error('Link gehört nicht zu dieser Mod-Seite');
-    const id = crypto.randomUUID();
-    job(id, { id, title: String(title || ''), state: 'lädt', progress: 0 });
+    // one job per download link: a double click must not load the same mod twice into the same files
+    const id = 'mxb-' + crypto.createHash('sha1').update(link.url).digest('hex').slice(0, 16);
+    if (['lädt', 'entpackt'].includes(jobs.get(id)?.state)) throw new Error('Läuft schon');
+    job(id, { id, title: String(title || ''), state: 'lädt', progress: 0, bytes: 0, error: '', placed: null });
     installMod({ postUrl, link, offered: links.map(l => l.url), kind, title, image, types }, patch => job(id, patch))
       .then(placed => job(id, { state: 'fertig', placed }))
       .catch(e => job(id, { state: 'fehler', error: e.message }));
@@ -386,14 +371,15 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       step('game', 'run');
       if (c.game) step('game', 'skip', 'schon vorhanden');
       else {
-        // leftovers of an install that was cut off (panel restart) would eat the free space checked below
-        fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
-        fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
-        let free = Infinity;
-        try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
-        if (free < NEEDED_BYTES) throw Object.assign(new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`), { step: 'game' });
         let last = 0, lastBytes = 0;
         const version = await withGameLock(async () => {
+          // leftovers of an install that was cut off (panel restart) would eat the free space checked below;
+          // inside the lock, so a running upload into the same folder is not hit
+          fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
+          fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
+          let free = Infinity;
+          try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
+          if (free < NEEDED_BYTES) throw new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`);
           let v;
           await installGameFolder(async dest => {
             v = await installGame(dest, (p, bytes) => {

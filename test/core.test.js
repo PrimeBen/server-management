@@ -167,3 +167,35 @@ test('ini: comment lines survive parse/serialize and do not count as keys (B35)'
   assert.match(out, /# old: track = B/);
   assert.deepEqual(ini.getRotation(ini.parse(out)), ['C', 'D']);
 });
+
+test('game swap: mods, config and results move over; a cut-off swap is finished next time (B16)', () => {
+  const { swapGameFolder, recoverGameSwap } = require('../server/files');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+  const base = path.join(root, 'game'), fresh = base + '-neu';
+  const put = (p, c = 'x') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); };
+  const keep = ['mods', 'dedicated.ini', 'results'];
+  put(path.join(base, 'MX Bikes/mxbikes.exe'), 'old');
+  put(path.join(base, 'MX Bikes/mods/tracks/motocross/A.pkz'));
+  put(path.join(base, 'MX Bikes/dedicated.ini'), 'cfg');
+  put(path.join(base, 'MX Bikes/results/race.html'));
+  put(path.join(fresh, 'mxbikes.exe'), 'new');
+  const now = swapGameFolder(base, fresh, path.join(base, 'MX Bikes'), keep);
+  assert.equal(now, base);
+  assert.equal(fs.readFileSync(path.join(base, 'mxbikes.exe'), 'utf8'), 'new');
+  for (const f of ['mods/tracks/motocross/A.pkz', 'dedicated.ini', 'results/race.html']) assert.ok(fs.existsSync(path.join(base, f)), f);
+  assert.ok(!fs.existsSync(base + '-alt') && !fs.existsSync(fresh));
+
+  // cut after "game -> game-alt": the old game comes back
+  fs.renameSync(base, base + '-alt');
+  assert.equal(recoverGameSwap(base, keep), base);
+  assert.ok(fs.existsSync(path.join(base, 'mods/tracks/motocross/A.pkz')));
+  // cut after the new folder was in place, before the mods moved: they are moved now
+  fs.renameSync(base, base + '-alt');
+  put(path.join(base, 'mxbikes.exe'), 'newer');
+  assert.equal(recoverGameSwap(base, keep), base);
+  assert.equal(fs.readFileSync(path.join(base, 'mxbikes.exe'), 'utf8'), 'newer');
+  assert.ok(fs.existsSync(path.join(base, 'results/race.html')));
+  assert.ok(!fs.existsSync(base + '-alt'));
+  assert.equal(recoverGameSwap(base, keep), '', 'nothing to do');
+  fs.rmSync(root, { recursive: true, force: true });
+});
