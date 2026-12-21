@@ -207,9 +207,11 @@ await ev(`document.querySelector('#detail').close();window.fetch=window.__orig`)
 
 // ---- Auf dem Server ----
 await go('#installed', 1500); await scan(); await shot('installed-light');
-ok((await ev(`document.querySelectorAll('#bikeList details[data-pack]').length`)) === 2, 'two bike folds (10-pack, old 2-pack)');
+// bikes are grouped by class first (Bike Pack, Sonstige ...), packs stay one entry inside a class
+const bikeText = await ev(`document.querySelector('#bikeList').innerText`);
+ok(/Bike Pack\s+10 Bikes/.test(bikeText) && /Sonstige\s+4 Bikes/.test(bikeText), 'bike classes with counts: ' + JSON.stringify(bikeText.slice(0, 160)));
 const packs = await ev(`[...document.querySelectorAll('#bikeList details[data-pack] .cat')].map(e=>e.textContent.trim()).filter(t=>/Bike/.test(t))`);
-ok(packs.length === 2 && packs.includes('10 Bikes') && packs.includes('2 Bikes'), 'packs "10 Bikes" and "2 Bikes" (old entries): ' + JSON.stringify(packs));
+ok(packs.includes('10 Bikes') && packs.includes('2 Bikes'), 'packs "10 Bikes" and "2 Bikes" (old entries) stay single entries: ' + JSON.stringify(packs));
 ok((await ev(`document.body.innerText.includes('Aus dem Spiel')`)), 'stock tracks section');
 ok((await ev(`document.querySelectorAll('#trackList input[data-track="Stock Folder Track"], #trackList input[data-track="Glen Helen"]').length`)) === 2, 'stock folder + category stock track listed');
 ok((await ev(`document.querySelectorAll('#trackList li.missing').length`)) === 0, 'no missing tracks (Hawkstone Park is stock)');
