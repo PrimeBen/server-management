@@ -60,6 +60,14 @@ const MESSAGES = {
   AgentVersionTooOld: 'Der playit-Agent ist noch nicht mit playit.gg verbunden. Warte kurz und klick dann noch einmal auf „Über playit.gg“.',
 };
 const REVOKED = new Set(['InvalidAgentKey', 'NoLongerValid', 'AccountDoesNotExist']);
+// Tunnel location: playit's PlayitNetwork names. Only sent when the account may pick a region (account_features.regional_tunnels).
+const REGIONS = {
+  'germany': 'Deutschland', 'united-kingdom': 'Großbritannien', 'sweden': 'Schweden', 'poland': 'Polen', 'romania': 'Rumänien',
+  'europe': 'Europa', 'north-america': 'Nordamerika', 'asia': 'Asien', 'india': 'Indien', 'south-america': 'Südamerika',
+  'japan': 'Japan', 'australia': 'Australien', 'global': 'Global',
+};
+let accountRegional = null; // null: not asked yet
+let regionNote = ''; // last time a region was refused and the tunnel went to automatic
 let revoked = false; // the stored secret was refused: the UI offers "trennen und neu verbinden"
 
 // Every call: POST JSON, answer {status: success|fail|error, data}. fail: data is the reason string;
@@ -77,7 +85,10 @@ async function api(p, body = {}, key = secret()) {
   } catch {
     throw Object.assign(new Error(MESSAGES.Network), { reason: 'Network', transient: true });
   }
-  if (json?.status === 'success') return json.data;
+  if (json?.status === 'success') {
+    if (p === '/v1/agents/rundata' && json.data?.account_features) accountRegional = !!json.data.account_features.regional_tunnels;
+    return json.data;
+  }
   const d = json?.data;
   let reason = typeof d === 'string' ? d : d?.type === 'auth' ? d.message : d?.error || d?.type || String(res.status);
   if (res.status === 429) reason = 'RateLimited';
@@ -215,7 +226,7 @@ async function reset() {
   }
   agent.stop();
   fs.rmSync(secretFile(), { force: true });
-  saveState({ games: {}, custom: [] });
+  saveState({ games: {}, custom: [], region: state().region });
   revoked = false;
   agentError = '';
   crashes = [];
@@ -369,7 +380,9 @@ function ensureTunnels(game, specs) {
 }
 
 const nameOf = (game, s) => s.name || tunnelName(game, s.key);
-function makeTunnel(run, name, s, wait) {
+async function makeTunnel(run, name, s, wait) {
+  let region = run.account_features?.regional_tunnels ? state().region : '';
+  if (!Object.hasOwn(REGIONS, region)) region = '';
   const create = () => api('/tunnels/create', {
     name,
     tunnel_type: s.tunnelType || null,
@@ -377,11 +390,20 @@ function makeTunnel(run, name, s, wait) {
     port_count: 1,
     origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: s.localPort ?? null } },
     enabled: true,
-    alloc: null,
+    alloc: region ? { type: 'region', details: { region } } : null,
     firewall_id: null,
     proxy_protocol: null,
   });
-  return wait ? untilAgentOnline(create) : create();
+  // A refused region (not available for this account or at the moment): once without, then automatic.
+  const tryRegion = async () => {
+    try { return await create(); } catch (e) {
+      if (!region || e.transient || e.reason === 'AgentVersionTooOld' || REVOKED.has(e.reason)) throw e;
+      regionNote = `Der Standort ${REGIONS[region]} ist bei playit.gg nicht verfügbar. Der Tunnel wurde mit automatischem Standort angelegt.`;
+      region = '';
+      return create();
+    }
+  };
+  return wait ? untilAgentOnline(tryRegion) : tryRegion();
 }
 
 async function createTunnels(game, specs) {
@@ -416,6 +438,14 @@ async function createTunnels(game, specs) {
   return out;
 }
 
+function setRegion(region) {
+  region = String(region || '');
+  if (region && !Object.hasOwn(REGIONS, region)) throw new Error('Diesen Standort gibt es nicht.');
+  const st = state(); st.region = region; saveState(st);
+  regionNote = '';
+  changed();
+}
+
 function disableGame(game) {
   const st = state();
   if (st.games[game]) st.games[game].on = false;
@@ -431,6 +461,7 @@ function status() {
     linked: !!secret(),
     revoked,
     claim: claimView(),
+    regions: REGIONS, region: state().region || '', regional: accountRegional, regionNote,
     agent: agent.status(),
     agentStarting: !!agentJob,
     agentError,
@@ -532,7 +563,7 @@ async function tunnelList() {
     } else out.push({ ...base, kind: 'game', game: n.split('-')[1], name: n });
   }
   for (const d of defs) if (errors[d.name]) out.push({ kind: 'custom', name: d.name, proto: d.proto, port: d.port, address: '', known: true, error: errors[d.name] });
-  return { linked: true, tunnels: out };
+  return { linked: true, tunnels: out, regions: REGIONS, region: state().region || '', regional: accountRegional, regionNote };
 }
 
 // ---------- Ping: TCP connect time from this server to playit ----------
@@ -544,10 +575,17 @@ const connectMs = (host, port, ms = 2000) => new Promise(resolve => {
   sock.on('connect', () => done(Number(process.hrtime.bigint() - t0) / 1e6));
   sock.on('error', () => done(null));
 });
-async function median3(host, port) {
-  const v = (await Promise.all([1, 2, 3].map(() => connectMs(host, port)))).filter(x => x !== null).sort((a, b) => a - b);
-  return v.length ? Math.round(v[(v.length - 1) >> 1]) : null;
+// 8 connects, one every 150 ms: median = ping, stddev = jitter, timeouts = loss
+async function sample(host, port, n = 8) {
+  const all = await Promise.all(Array.from({ length: n }, (_, i) => sleep(i * 150).then(() => connectMs(host, port))));
+  const v = all.filter(x => x !== null).sort((a, b) => a - b);
+  if (!v.length) return { ms: null, jitter: null, loss: 100 };
+  const mean = v.reduce((a, b) => a + b, 0) / v.length;
+  return { ms: Math.round(v[(v.length - 1) >> 1]), jitter: Math.round(Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length)), loss: Math.round(100 * (n - v.length) / n) };
 }
+// worst of ping, jitter and loss
+const level = ({ ms, jitter, loss }) => Math.max(ms < 60 ? 0 : ms < 120 ? 1 : 2, jitter < 15 ? 0 : jitter < 40 ? 1 : 2, loss === 0 ? 0 : loss < 10 ? 1 : 2);
+const LEVELS = ['gut', 'ok', 'hoch'];
 let pingCache = null, pingJob = null;
 function pingPlayit(fresh) {
   if (!fresh && pingCache && Date.now() - pingCache.at < 15000) return Promise.resolve(pingCache.value);
@@ -556,18 +594,22 @@ function pingPlayit(fresh) {
 }
 async function measurePing() {
   const u = new URL(cfg.api);
-  const value = { api: null, relay: null, relayHost: '', relayNote: '' };
+  const value = { api: null, relay: null, relayHost: '', relayNote: '', jitter: null, loss: 0, relayJitter: null, relayLoss: 0, level: '', hint: '' };
   // a relay host: TCP tunnels of the panel (custom tcp/both, Minecraft) with a hostname address
   const st = state(), addrs = [];
   for (const d of customs()) if (d.proto !== 'udp') addrs.push(d.address);
   for (const p of Object.values(st.games.minecraft?.ports || {})) addrs.push(p.address);
   const addr = addrs.find(a => a && !net.isIP(String(a).replace(/:\d+$/, '')) && portOf(a));
-  const jobs = [median3(u.hostname, Number(u.port) || 443)];
+  const jobs = [sample(u.hostname, Number(u.port) || 443)];
   if (agent.status().running && addr) {
     value.relayHost = addr.replace(/:\d+$/, '');
-    jobs.push(median3(value.relayHost, portOf(addr)));
+    jobs.push(sample(value.relayHost, portOf(addr)));
   } else value.relayNote = agent.status().running ? 'nur für TCP-Tunnel messbar' : 'Agent läuft nicht';
-  [value.api, value.relay] = await Promise.all(jobs);
+  const [a, r] = await Promise.all(jobs);
+  Object.assign(value, { api: a.ms, jitter: a.jitter, loss: a.loss, relay: r?.ms ?? null, relayJitter: r?.jitter ?? null, relayLoss: r?.loss ?? 0 });
+  const worst = Math.max(level(a), r ? level(r) : 0);
+  if (a.ms !== null || r) value.level = LEVELS[worst];
+  if (worst === 2) value.hint = 'Die Verbindung zu playit.gg ist schlecht. Das hilft: den Server per LAN-Kabel statt WLAN anschließen, bei einem Standort in deiner Nähe anlegen (wenn dein Konto das erlaubt), und prüfen, ob der Upload des Anschlusses gerade ausgelastet ist.';
   return value;
 }
 
@@ -576,5 +618,5 @@ const onLinked = fn => { afterLink = fn; };
 module.exports = {
   cfg, api, startClaim, cancelClaim, resumeClaim, onLinked, reset, startAgent, download,
   ensureTunnels, disableGame, gameInfo, status, agent, events, portOf,
-  customAdd, customRemove, tunnelList, pingPlayit,
+  customAdd, customRemove, tunnelList, pingPlayit, setRegion,
 };
