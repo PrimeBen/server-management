@@ -4,6 +4,7 @@ const dgram = require('dgram');
 const { LiveTiming, RemoteAdmin } = require('../server/live');
 const { due, validate } = require('../server/schedule');
 
+const until = require('./until');
 const pkt = (...lines) => Buffer.from(lines.map(l => l + '\n').join(''));
 
 // A fake dedicated server speaking the documented UDP protocol.
@@ -32,7 +33,7 @@ test('live timing: handshake, ACK and rider data', async () => {
   });
   const live = new LiveTiming(srv.address().port, 'pw');
   const state = await new Promise(r => live.on('update', r));
-  await new Promise(r => setTimeout(r, 100));
+  await until(() => acked && live.state.riders['9']?.laps === 2);
   live.close(); srv.close();
   assert.deepEqual(seen.slice(0, 2), ['CONNECT', 'START']);
   assert.ok(acked, 'MSG must be acknowledged');
@@ -50,7 +51,7 @@ test('remote admin: command is sent as CMD id MSG text and resolved on ACK', asy
     if (lines[0] === 'CMD') { got = lines.slice(0, 4); reply('ACK', lines[1]); }
   });
   const admin = new RemoteAdmin(srv.address().port, 'x');
-  await new Promise(r => setTimeout(r, 150));
+  await until(() => admin.connected);
   await admin.say('!kick #7');
   admin.close(); srv.close();
   assert.deepEqual(got, ['CMD', '1', 'MSG', '!kick #7']);
@@ -63,7 +64,7 @@ test('remote admin: a command the server never ACKs is rejected and frees the qu
     if (lines[0] === 'CMD') { cmds.push(lines[3]); if (lines[3] === 'second') reply('ACK', lines[1]); }
   });
   const admin = new RemoteAdmin(srv.address().port, 'x');
-  await new Promise(r => setTimeout(r, 150));
+  await until(() => admin.connected);
   await assert.rejects(admin.say('first', 300));
   await admin.say('second', 3000);
   admin.close(); srv.close();
@@ -73,7 +74,7 @@ test('remote admin: a command the server never ACKs is rejected and frees the qu
 test('remote admin: close() with pending commands does not throw later (regression)', async () => {
   const srv = await fakeServer((lines, reply) => { if (lines[0] === 'CONNECT') reply('OK'); });
   const admin = new RemoteAdmin(srv.address().port, 'x');
-  await new Promise(r => setTimeout(r, 150));
+  await until(() => admin.connected);
   const crashes = [];
   const onCrash = e => crashes.push(e.code || e.message);
   process.on('uncaughtException', onCrash);
@@ -114,7 +115,7 @@ test('live timing: a resent MSG with the same id is acknowledged but not counted
     if (lines[0] === 'ACK') sent++;
   });
   const live = new LiveTiming(srv.address().port, '');
-  await new Promise(r => setTimeout(r, 300));
+  await until(() => sent === 2);
   const laps = live.state.riders['3']?.laps;
   live.close(); srv.close();
   assert.equal(sent, 2, 'both copies must be ACKed');
@@ -135,7 +136,7 @@ test('live timing: packets from other hosts are ignored, a local answer from ano
   // Wine may answer from another local port than the one we send to (C5)
   const wine = dgram.createSocket('udp4');
   await new Promise(r => wine.send(pkt('DATA', 'ENTRY', '7', 'Wine', 'Bike', ''), live.sock.address().port, '127.0.0.1', r));
-  await new Promise(r => setTimeout(r, 100));
+  await until(() => live.state.riders['7']);
   live.close(); srv.close(); other.close(); wine.close();
   assert.equal(({}).bike, undefined);
   assert.equal(live.state.riders['5'], undefined);

@@ -122,8 +122,8 @@ test('console and remote admin: a line break in a command never starts a second 
     if (lines[0] === 'CONNECT') srv.send('OK\n', r.port, r.address);
     if (lines[0] === 'CMD') srv.send(`ACK\n${lines[1]}\n`, r.port, r.address);
   });
-  await new Promise(r => srv.bind(54951, '127.0.0.1', r));
-  const admin = new RemoteAdmin(54951, 'x');
+  await new Promise(r => srv.bind(0, '127.0.0.1', r));
+  const admin = new RemoteAdmin(srv.address().port, 'x');
   await new Promise(r => setTimeout(r, 150));
   await admin.say('hallo\nCMD\n99\nMSG\n!ban #1', 1000);
   admin.close(); srv.close();
