@@ -41,14 +41,30 @@ Write-Host "Gefunden: $ac"
 
 $out = if ($env:ACS_OUT) { $env:ACS_OUT } else { Join-Path ([Environment]::GetFolderPath('Desktop')) 'ac-server-inhalt.zip' }
 if (Test-Path $out) { Remove-Item $out -Force }
-$skip = 'kn5','dds','png','jpg','jpeg','bank','wav','ogg','mp4','bmp','tga','psd','ksanim','fbx','knh','gif','webm','zip','7z','rar','exe','dll','pdf'
-$ex = foreach ($e in $skip) { '--exclude'; "*.$e"; '--exclude'; "*.$($e.ToUpper())" }
+$skip = '.kn5','.dds','.png','.jpg','.jpeg','.bank','.wav','.ogg','.mp4','.bmp','.tga','.psd','.ksanim','.fbx','.knh','.gif','.webm','.zip','.7z','.rar','.exe','.dll','.pdf','.backup','.pdn'
 $cars = (Get-ChildItem (Join-Path $ac 'content\cars') -Directory).Count
 $tracks = (Get-ChildItem (Join-Path $ac 'content\tracks') -Directory -ErrorAction SilentlyContinue).Count
 Write-Host "Packe $cars Autos und $tracks Strecken (ohne Grafik und Sound) ..."
-$dirs = @('content/cars')
-if (Test-Path (Join-Path $ac 'content\tracks')) { $dirs += 'content/tracks' }
-& "$env:SystemRoot\System32\tar.exe" -a -cf $out -C $ac @ex @dirs
+$dirs = @('content\cars')
+if (Test-Path (Join-Path $ac 'content\tracks')) { $dirs += 'content\tracks' }
+# Explicit file list instead of tar --exclude: Windows tar.exe crashes (access violation) on some non-ASCII
+# file names (e.g. "ext_config - Kopie.ini" in Korean), and the server cannot use such files anyway.
+$root = (Resolve-Path $ac).Path.TrimEnd('\')
+$list = New-Object System.Collections.Generic.List[string]
+$odd = 0
+foreach ($d in $dirs) {
+  foreach ($i in (Get-ChildItem (Join-Path $root $d) -Recurse -Force)) {
+    if (-not $i.PSIsContainer -and $skip -contains $i.Extension.ToLower()) { continue }
+    $rel = $i.FullName.Substring($root.Length + 1) -replace '\\', '/'
+    if ($rel -notmatch '^[\x20-\x7E]+$') { $odd++; continue }
+    $list.Add($rel)
+  }
+}
+$lf = Join-Path $env:TEMP 'ac-server-inhalt-liste.txt'
+[IO.File]::WriteAllLines($lf, $list, (New-Object System.Text.UTF8Encoding($false)))
+if ($odd) { Write-Host "$odd Dateien mit Sonderzeichen im Namen uebersprungen (der Server braucht sie nicht)." }
+& "$env:SystemRoot\System32\tar.exe" -a -n -cf $out -C $root -T $lf
+Remove-Item $lf -Force -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -eq 1 -and (Test-Path $out)) { Write-Host "tar hat Warnungen gemeldet (Code 1). Die ZIP ist erstellt, einzelne Dateien fehlen eventuell." -ForegroundColor Yellow }
 elseif ($LASTEXITCODE -ne 0) { throw "tar ist fehlgeschlagen (Code $LASTEXITCODE)" }
 
