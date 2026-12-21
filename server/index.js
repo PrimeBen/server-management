@@ -265,6 +265,8 @@ app.get('/api/system', wrap(() => {
 }));
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
+// Discord bot: prepared but OFF. The one switch is the environment variable MXB_DISCORD_BOT=1 (docs/discord-bot.md); without it nothing is loaded.
+const discordBot = process.env.MXB_DISCORD_BOT === '1' ? require('./discord-bot').wire(app, { wrap, GAMES, startGame }) : null;
 // ---------- Load history (Settings > Verlauf) ----------
 // Reuses the CPU value measured above; players only where known without asking the game (MX Bikes live timing).
 const { create: createHistory, GAME_IDS } = require('./history');
@@ -317,6 +319,7 @@ function shutdown(code = 0) {
   if (quitting) return;
   quitting = true;
   history.flush();
+  discordBot?.stop();
   for (const g of Object.values(GAMES)) g.stop();
   require('./playit').agent.stop();
   setTimeout(() => process.exit(code), 8000).unref();

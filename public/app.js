@@ -1836,6 +1836,7 @@ async function loadSettings() {
   refreshPing();
   loadHistory();
   loadNotify();
+  loadBot();
   let r;
   try { r = await api('/api/settings'); } catch (e) { return setState($('#resState'), e.message, 'bad'); }
   $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. CPU-Kerne 0 = alle Kerne. Gilt ab dem nächsten Start.`;
@@ -1881,6 +1882,37 @@ $('#notForm').addEventListener('click', async e => {
     const r = await post('/api/notify/test', { webhook: $('#notForm').webhook.value.trim() });
     setState($('#notState'), r.ok ? `Testnachricht gesendet (HTTP ${r.status})` : `Discord hat die Nachricht abgelehnt (HTTP ${r.status})`, r.ok ? 'ok' : 'bad');
   } catch (err) { setState($('#notState'), err.message, 'bad'); }
+});
+// ---------- Discord bot (settings; the section stays hidden while the panel runs without MXB_DISCORD_BOT=1) ----------
+const BOT_STATE = { aus: 'Aus', verbindet: 'Verbindet …', bereit: 'Verbunden', fehler: 'Fehler' };
+async function loadBot() {
+  let r;
+  try { r = await api('/api/discord-bot'); } catch { $('#botSection').hidden = true; return; } // 404: feature off
+  const f = $('#botForm');
+  $('#botSection').hidden = false;
+  f.enabled.checked = r.enabled; f.statusPublic.checked = r.statusPublic;
+  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', ');
+  $('#botHint').textContent = r.tokenSet ? `Token gespeichert (${r.tokenHint}). Leer lassen behält ihn.` : 'Noch kein Token gespeichert.';
+  if (!r.installed) setState($('#botState'), 'Das Paket discord.js ist nicht installiert (siehe docs/discord-bot.md).', 'bad');
+  else setState($('#botState'), BOT_STATE[r.state] + (r.error ? `: ${r.error}` : ''), r.state === 'fehler' ? 'bad' : r.state === 'bereit' ? 'ok' : '');
+}
+function botBody() {
+  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value };
+  if (f.token.value.trim()) body.token = f.token.value.trim();
+  return body;
+}
+$('#botForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try { await post('/api/discord-bot', botBody()); e.target.token.value = ''; await loadBot(); setState($('#botState'), 'Gespeichert', 'ok'); }
+  catch (err) { setState($('#botState'), err.message, 'bad'); }
+});
+$('#btnBotTest').addEventListener('click', async () => {
+  setState($('#botState'), 'Verbindet …', '');
+  try {
+    await post('/api/discord-bot', botBody()); $('#botForm').token.value = '';
+    const r = await post('/api/discord-bot/test', {});
+    setState($('#botState'), r.ok ? 'Verbunden, die Befehle sind bei Discord angemeldet' : `Fehler: ${r.error || BOT_STATE[r.state]}`, r.ok ? 'ok' : 'bad');
+  } catch (err) { setState($('#botState'), err.message, 'bad'); }
 });
 // ---------- History charts (settings) ----------
 let histRange = '24h', histData = null;

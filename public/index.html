@@ -451,6 +451,22 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <p class="muted">Webhook anlegen: in Discord Servereinstellungen → Integrationen → Webhooks → Neuer Webhook, den Kanal wählen und die URL kopieren. Meldungen über Beitritte gibt es nur für MX Bikes.</p>
       </form>
 
+      <div id="botSection" hidden>
+        <h2 class="block">Discord-Bot</h2>
+        <p class="muted">Lässt Server per Discord-Befehl ansehen, starten und stoppen (/server, /spieler). Der Token ist ein Geheimnis: gib ihn nicht weiter, das Panel zeigt ihn nach dem Speichern nicht mehr an. Ohne eingetragene Personen oder Rollen darf niemand starten oder stoppen.</p>
+        <form id="botForm" class="cfg narrow">
+          <label class="check"><input type="checkbox" name="enabled"> Bot einschalten</label>
+          <label>Bot-Token <input type="password" name="token" autocomplete="off"></label>
+          <p class="muted" id="botHint"></p>
+          <label>Personen-IDs (Komma getrennt) <input name="allowedUsers" autocomplete="off" placeholder="123456789012345678"></label>
+          <label>Rollen-IDs (Komma getrennt) <input name="allowedRoles" autocomplete="off" placeholder="123456789012345678"></label>
+          <label class="check"><input type="checkbox" name="statusPublic"> Status darf jeder sehen</label>
+          <div class="row"><button class="btn primary">Speichern</button><button class="btn" type="button" id="btnBotTest">Verbinden und testen</button></div>
+          <p class="state" id="botState" role="status"></p>
+          <p class="muted">IDs kopieren: in Discord Einstellungen → Erweitert → Entwicklermodus einschalten, dann Rechtsklick auf die Person oder Rolle → ID kopieren. Wer hier steht, darf Server starten und stoppen. Einrichtung: docs/discord-bot.md.</p>
+        </form>
+      </div>
+
       <h2 class="block">playit-Tunnel</h2>
       <p class="muted">Alle Tunnel, die das Panel in deinem playit-Konto angelegt hat. Eigene Tunnel sind z. B. für Dynmap (TCP 8123), Simple Voice Chat (UDP 24454) oder einen Webserver. Tunnel brauchen keine Portfreigabe im Router. TCP-Tunnel gibt es bei playit.gg nur mit Premium.</p>
       <p class="muted" id="ptPing"></p>
