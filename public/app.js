@@ -583,13 +583,13 @@ $('#btnRawSave').addEventListener('click', async () => {
 // ---------- mxb-mods browser ----------
 const TYPES = { motocross: 'Motocross', supercross: 'Supercross', enduro: 'Enduro', supermoto: 'Supermoto', arenacross: 'Arenacross', freeride: 'Freeride', replicas: 'Nachbauten', compound: 'Compound' };
 const lists = {};
-const browse = { kind: 'track', type: '', q: '', shown: 48, rendered: '' };
+const browse = { kind: 'track', type: '', q: '', shown: 24, rendered: '' };
 let currentItem;
 
 async function loadBrowse(kind) {
   browse.kind = kind;
   browse.type = '';
-  browse.shown = 48;
+  browse.shown = 24;
   browse.rendered = '';
   $('#search').value = browse.q = '';
   document.querySelectorAll('#kindChips .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.kind === kind));
@@ -598,6 +598,7 @@ async function loadBrowse(kind) {
     ? [['', 'Alle'], ...Object.entries(TYPES)].map(([k, n]) => `<button class="chip" data-type="${k}" aria-pressed="${k === ''}">${n}</button>`).join('')
     : '';
   $('#grid').innerHTML = '';
+  $('#btnMore').hidden = true; // else the observer sees it at the top of the empty grid and pages the old list
   if (!lists[kind]) {
     setState($('#browseState'), kind === 'track' ? 'Streckenliste wird von mxb-mods.com geladen. Beim ersten Mal dauert das etwa eine halbe Minute.' : 'Bikes werden von mxb-mods.com geladen …');
     try { lists[kind] = await api(`/api/mxb/${kind}`); }
@@ -625,7 +626,7 @@ function filtered() {
   return bike ? out.map((i, n) => [i, n]).sort((a, b) => clsRank(a[0].cls) - clsRank(b[0].cls) || a[1] - b[1]).map(x => x[0]) : out;
 }
 
-const PAGE = 48;
+const PAGE = 24;
 const card = i => `
     <button class="card" data-id="${esc(i.id)}">
       ${i.image ? `<img src="${esc(i.image)}" alt="" loading="lazy" decoding="async">` : '<div class="noimg"></div>'}
@@ -657,7 +658,7 @@ $('#typeChips').addEventListener('click', e => {
   const t = e.target.dataset.type;
   if (t === undefined) return;
   browse.type = t;
-  browse.shown = 48;
+  browse.shown = 24;
   document.querySelectorAll('#typeChips .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.type === t));
   renderGrid();
 });
@@ -668,11 +669,11 @@ $('#kindChips').addEventListener('click', e => {
 let searchTimer;
 $('#search').addEventListener('input', e => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { browse.q = e.target.value.trim(); browse.shown = 48; renderGrid(); }, 150);
+  searchTimer = setTimeout(() => { browse.q = e.target.value.trim(); browse.shown = 24; renderGrid(); }, 150);
 });
 $('#btnMore').addEventListener('click', showMore);
 // Scrolling near the end loads the next page by itself; the button stays for keyboard users.
-new IntersectionObserver(es => { if (es[0].isIntersecting && !$('#btnMore').hidden) showMore(); }, { rootMargin: '600px' }).observe($('#btnMore'));
+new IntersectionObserver(es => { if (es[0].isIntersecting && !$('#btnMore').hidden) showMore(); }, { rootMargin: '300px' }).observe($('#btnMore'));
 
 const HOSTS = { mega: 'MEGA', mediafire: 'MediaFire', direct: 'Direkter Link', other: 'Anderer Hoster' };
 

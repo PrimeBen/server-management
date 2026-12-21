@@ -450,3 +450,8 @@ button.chip[aria-pressed="true"] { background: var(--text); border-color: var(--
   .mm-item .row-actions { padding-left: 52px; }
 }
 .mods li a.cat { display: inline-block; padding: 6px 0; }
+
+/* Mobile nav: fade on the right edge hints at more items; end padding keeps the last item clear of the fade */
+@media (max-width: 700px) {
+  .nav { padding-inline-end: 40px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+}
