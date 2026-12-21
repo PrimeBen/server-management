@@ -66,6 +66,11 @@ fs.mkdirSync(path.join(data, 'playit'), { recursive: true });
 fs.writeFileSync(path.join(data, 'playit', 'playit.toml'), 'secret_key = "abcdef0123456789"\n');
 fs.writeFileSync(path.join(mcDir, 'server', 'server.properties'), 'motd=Hallo\nmax-players=10\ndifficulty=normal\ngamemode=survival\n');
 fs.writeFileSync(path.join(mcDir, 'mods.json'), JSON.stringify({ AAA: { file: 'lithium-1.0.jar', title: 'Lithium', version: '1.0', versionId: 'v1', hash: 'h', icon: '', description: 'Schneller' } }));
+{ // two hours of load history so the charts draw
+  const now = Date.now(), pts = [];
+  for (let i = 120; i > 0; i--) pts.push([now - i * 60000, 10 + (i * 7) % 60, 2000 + (i * 13) % 900, i > 60 ? 2 : 0, null, i % 5 === 0 ? 3 : 1, null]);
+  fs.writeFileSync(path.join(data, 'history.json'), JSON.stringify({ v: 1, points: pts }));
+}
 const port = 18000 + Math.floor(Math.random() * 2000);
 const env = { ...process.env, MXB_DATA: data, PORT: String(port), PANEL_PASSWORD: PW, SMOKE_FAKE: FAKE };
 execFileSync(process.execPath, [path.join(root, 'server', 'index.js'), '--set-password', PW], { env });
@@ -115,7 +120,7 @@ const CHECK = `(() => {
   return o;
 })()`;
 // clickable things that are safe: nothing that starts a game server, updates the panel or logs out
-const UNSAFE = /mx-bikes|start|stopp|neustart|restart|beenden|abmelden|logout|panel.*aktualis|aktualisieren.*panel|passwort|installier/i;
+const UNSAFE = /mx-bikes|trennen|verbinden|start|stopp|neustart|restart|beenden|abmelden|logout|panel.*aktualis|aktualisieren.*panel|passwort|installier/i;
 const CLICKS = `(async () => {
   const done = [];
   const view = document.querySelector('.view:not([hidden])') || document.body;
@@ -186,7 +191,8 @@ console.log('mods list:', (await txt('#mcMods'))?.replace(/\s+/g, ' ').slice(0, 
 await val('#mmFilter', 'odd'); await wait(300);
 if ((await ev(`document.querySelectorAll('#mmList > *').length`)) !== 1) bad(where, 'filter did not narrow the list');
 await val('#mmFilter', ''); await wait(300);
-// the generic click pass already ran "Alle aktualisieren": the list must show 2.0 with a rollback, and rollback must bring 1.0 back
+await ev(`document.querySelector('#mmAll:not([hidden])')?.click()`); await wait(2500);
+// the generic click pass may already have run "Alle aktualisieren": the list must show 2.0 with a rollback, and rollback must bring 1.0 back
 if (!/Lithium\s*2\.0/.test(await txt('#mmList') || '')) bad(where, 'update-all did not leave Lithium 2.0: ' + await txt('#mmList'));
 await ev(`document.querySelector('[data-mm=rollback]')?.click()`); await wait(2500);
 if (!/Lithium\s*1\.0/.test(await txt('#mmList') || '')) bad(where, 'rollback did not bring 1.0 back: ' + await txt('#mmList') + ' / ' + await txt('#mmState'));

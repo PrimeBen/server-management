@@ -708,11 +708,13 @@ async function updateAll(onProgress = () => {}) {
   const ids = Object.keys(tracked).filter(id => check.data?.[tracked[id].file]?.update && !tracked[id].disabled);
   if (!ids.length) throw new Error('Keine Updates gefunden. Klick zuerst auf „Nach Updates suchen“.');
   const failed = [];
+  const done = [];
   for (const [i, id] of ids.entries()) {
-    try { await installMod(id, p => onProgress((i + p) / ids.length)); } catch (e) { failed.push(`${tracked[id].title}: ${e.message}`); }
+    if (!readTracked()[id]) continue; // removed by hand while this runs: installing it again would bring it back
+    try { await installMod(id, p => onProgress((i + p) / ids.length)); done.push(tracked[id].title); } catch (e) { failed.push(`${tracked[id].title}: ${e.message}`); }
   }
-  if (failed.length) throw new Error(`${ids.length - failed.length} von ${ids.length} aktualisiert. Fehler: ${failed.join('; ')}`);
-  return ids.map(id => tracked[id].title);
+  if (failed.length) throw new Error(`${done.length} von ${ids.length} aktualisiert. Fehler: ${failed.join('; ')}`);
+  return done;
 }
 
 const setEnabled = (id, on) => queued(async () => {
