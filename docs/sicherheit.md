@@ -72,7 +72,7 @@ Weitere Änderungen ohne Fund im engeren Sinn: Das Anmelden nimmt nur Zeichenket
 - **Ein gemeinsames Passwort**, keine Zwei-Faktor-Anmeldung, keine Benutzerrechte, keine Protokollierung, wer was getan hat.
 - Wer das Passwort hat, kann über Mods, hochgeladene Archive und die Spielkonsolen Programme auf dem Server laufen lassen (Java-Mods, Wine). Das ist der Zweck des Panels.
 - `Sec-Fetch-Site` und `Origin` schützen moderne Browser; sehr alte Browser ohne diese Köpfe sind nur durch `SameSite=Strict` und den JSON-Zwang geschützt.
-- Die Host-Liste erlaubt jeden Namen ohne Punkt und Namen auf `.local`, `.lan`, `.home`, `.home.arpa`, `.fritz.box`, `.internal`. Wer eine Domain mit diesen Endungen im öffentlichen DNS betreibt, könnte Rebinding versuchen; die Endungen sind im öffentlichen DNS nicht vergeben.
+- Die Host-Liste erlaubt jeden Namen ohne Punkt und Namen auf `.local`, `.lan`, `.home`, `.home.arpa`, `.fritz.box`, `.internal` und `.ts.net` (Tailscale). Wer eine Domain mit diesen Endungen im öffentlichen DNS betreibt, könnte Rebinding versuchen; die Endungen sind im öffentlichen DNS nicht vergeben.
 - `git pull` holt Code von GitHub in den Ordner, aus dem das Panel läuft. Wer das GitHub-Konto des Projekts übernimmt, kann Code einspielen. Die Update-Seite zeigt vorher die Commit-Titel, der Neustart passiert erst nach dem Klick.
 
 ## Auf dem echten Server testen
