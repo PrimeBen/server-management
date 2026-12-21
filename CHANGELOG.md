@@ -16,6 +16,7 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
 ### Behoben
 
+- MX Bikes: Der Beitritts-Hinweis nannte einen „Direkt verbinden“-Knopf, den das Spiel nicht hat. Jetzt steht dort die Steam-Startoption `-directconnect IP:Port` mit dem Port des playit-Tunnels und dem Befehl `nslookup`, um die IP zu finden (das Spiel nimmt dort keinen Namen und kein Beitrittspasswort).
 - playit.gg: Ein Tunnel ohne Spieltyp (MX Bikes) wird mit einer Beschreibung neu angelegt, wenn playit ihn mit `TunnelTypeRequiresDescription` ablehnt. Das Format stammt aus öffentlichen playit-Clients und ist nicht gegen playit selbst geprüft.
 
 ## 2.1.0 (21.12.2026)

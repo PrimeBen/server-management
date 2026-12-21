@@ -249,7 +249,15 @@ function usePlayit(on) {
   if (!on && s.routerPort != null) store.save({ gamePort: s.routerPort, routerPort: null });
 }
 const password = () => { try { return ini.get(ini.readFile(store.paths.configPath()), 'connection', 'password') || ''; } catch { return ''; } };
-const connectHint = () => 'MX Bikes → Multiplayer → Direkt verbinden (oder im Serverbrowser nach dem Namen suchen).';
+// MX Bikes has no "join by address" button: the game takes -directconnect <IP>:<port> as a Steam launch option, and only an IP,
+// not a name (it closes at once otherwise). It cannot send a password. The server list shows the game's own address, which is not reachable behind playit.
+const connectHint = address => {
+  const m = String(address || '').match(/^(.+):(\d+)$/);
+  const how = 'In Steam: MX Bikes → Eigenschaften → Startoptionen';
+  return m
+    ? `${how}: -directconnect IP:${m[2]}. Die IP (kein Name) von ${m[1]} zeigt die Eingabeaufforderung mit: nslookup ${m[1]}. Das geht nur ohne Beitrittspasswort. Die Serverliste im Spiel zeigt hinter playit eine Adresse, die nicht erreichbar ist.`
+    : `${how}: -directconnect IP:Port (die Adresse des Servers, als IP und nicht als Name). Das geht nur ohne Beitrittspasswort.`;
+};
 
 module.exports = {
   id: 'mxbikes',

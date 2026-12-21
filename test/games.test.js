@@ -89,3 +89,12 @@ test('mxbikes: prepareWine called twice at once runs one setup (C18)', { skip: p
   await Promise.allSettled([a]);
   assert.notStrictEqual(mx.prepareWine().catch(() => {}), a, 'a new call after the end starts again');
 });
+
+test('MX Bikes connect hint: -directconnect with IP and the playit port, no menu button', () => {
+  const mx = require('../server/games/mxbikes');
+  const h = mx.connectHint('abc-def.gl.at.ply.gg:12345');
+  assert.match(h, /-directconnect IP:12345/);
+  assert.match(h, /nslookup abc-def\.gl\.at\.ply\.gg/);
+  assert.doesNotMatch(h, /Direkt verbinden/);
+  assert.match(mx.connectHint(null), /-directconnect IP:Port/);
+});
