@@ -200,3 +200,21 @@ test('Schalter aus: keine Route (404); an: Token wird nie ausgeliefert', async (
     assert.ok(!on.output().includes(TOKEN.slice(8, 40)));
   } finally { await on.stop(); }
 });
+
+test('MX-Admin-Befehle: nur Erlaubte, nur bei laufendem Server, feste Befehle, geprüfte Eingaben', async () => {
+  const sent = [];
+  const m = make({ allowedUsers: [U] }, { admin: async (...a) => { sent.push(a); } });
+  const run = (name, options) => m.b.handle({ type: 'command', user: { id: U }, roles: [], name, sub: '', options });
+  const other = make({}, { admin: async () => { sent.push('nope'); } });
+  other.running.add('mxbikes');
+  assert.strictEqual((await other.b.handle({ type: 'command', user: { id: U }, roles: [], name: 'kick', sub: '', options: { fahrer: '7' } })).ephemeral, true);
+  assert.match((await run('session', { sitzung: 'race1' })).content, /läuft nicht/);
+  m.running.add('mxbikes');
+  m.tick(6000); assert.match((await run('session', { sitzung: 'race1' })).content, /Session race1 wird gestartet/);
+  m.tick(6000); assert.match((await run('session', { sitzung: 'evil; rm' })).content, /nicht verstanden/);
+  m.tick(6000); assert.match((await run('kick', { fahrer: '12' })).content, /#12/);
+  m.tick(6000); assert.match((await run('kick', { fahrer: '12 !admin' })).content, /nicht verstanden/);
+  m.tick(6000); assert.match((await run('nachricht', { text: '!restart' })).content, /nicht verstanden/);
+  m.tick(6000); assert.match((await run('nachricht', { text: 'Hallo\nwelt' })).content, /Nachricht gesendet/);
+  assert.deepStrictEqual(sent, [['session', 'race1'], ['kick', '12'], ['message', 'Hallo welt']]);
+});

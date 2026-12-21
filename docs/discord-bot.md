@@ -13,8 +13,11 @@ Der Bot lässt Leute auf deinem Discord-Server die Spielserver ansehen, starten 
 | `/server start <spiel>` | nur Erlaubte | startet den Server |
 | `/server stop <spiel>` | nur Erlaubte | fragt mit den Knöpfen „Ja, stoppen“ und „Abbrechen“ nach |
 | `/server restart <spiel>` | nur Erlaubte | stoppt, wartet, startet |
+| `/session <sitzung>` | nur Erlaubte | MX Bikes: startet die Session (`!start …`), Server muss laufen |
+| `/kick <fahrer>` | nur Erlaubte | MX Bikes: wirft den Fahrer mit dieser Startnummer raus (Nummern stehen in `/spieler`) |
+| `/nachricht <text>` | nur Erlaubte | MX Bikes: Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
 
-Der Bot führt nie freie Konsolenbefehle aus und erwähnt niemanden. Pro Person gilt eine Wartezeit von 5 Sekunden, insgesamt höchstens 10 Starts, Stopps und Neustarts pro Minute, und pro Spiel läuft immer nur eine Aktion.
+Die MX-Befehle senden immer genau einen festen Befehl mit geprüften Werten. Der Bot führt nie freie Konsolenbefehle aus und erwähnt niemanden. Pro Person gilt eine Wartezeit von 5 Sekunden, insgesamt höchstens 10 Starts, Stopps und Neustarts pro Minute, und pro Spiel läuft immer nur eine Aktion.
 
 ## Einrichten
 

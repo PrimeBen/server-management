@@ -5,6 +5,7 @@
 const store = require('./store');
 const { clean } = require('./notify');
 
+const SESSIONS = ['practice', 'pre-qualify', 'qualifypractice', 'qualify', 'warmup', 'race1', 'race2'];
 const SNOWFLAKE = /^\d{17,20}$/;
 const TOKEN_RE = /^[\w-]{20,}\.[\w-]{4,12}\.[\w-]{20,}$/; // loose: three base64url-ish parts
 const validToken = t => typeof t === 'string' && t.length >= 50 && t.length <= 100 && TOKEN_RE.test(t);
@@ -48,7 +49,7 @@ const span = ms => {
 
 // games: { id: { name } }; status(id) -> { running, since, players: number|null, riders: string[]|null };
 // config(): current config (read per call, so saved changes apply at once).
-function createBot({ games, startGame, stopGame, status, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
+function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
   const gameIds = Object.keys(games);
   const last = new Map(), busy = new Set();
   let actions = [];
@@ -62,6 +63,9 @@ function createBot({ games, startGame, stopGame, status, config: getConfig = con
         sub('stop', 'Server stoppen', [spiel]), sub('restart', 'Server neu starten', [spiel]),
       ] },
       { name: 'spieler', description: 'Wer fährt gerade (nur MX Bikes)', options: [spiel] },
+      { name: 'session', description: 'MX Bikes: Session starten', options: [{ type: 3, name: 'sitzung', description: 'Welche Session', required: true, choices: SESSIONS.map(s => ({ name: s, value: s })) }] },
+      { name: 'kick', description: 'MX Bikes: Fahrer rauswerfen (Nummer aus /spieler)', options: [{ type: 3, name: 'fahrer', description: 'Startnummer', required: true }] },
+      { name: 'nachricht', description: 'MX Bikes: Nachricht an alle im Server-Chat', options: [{ type: 3, name: 'text', description: 'Text, höchstens 120 Zeichen', required: true }] },
     ];
   };
 
@@ -146,6 +150,23 @@ function createBot({ games, startGame, stopGame, status, config: getConfig = con
       const names = s.riders.slice(0, 25).map(n => clean(n)).join(', ');
       return say(s.riders.length ? `${label(id)}: ${s.riders.length} Fahrer: ${names}` : `${label(id)}: gerade fährt niemand`);
     }
+    if (['session', 'kick', 'nachricht'].includes(i.name)) { // MX Bikes admin commands: only the allowed ones, one fixed command each
+      if (!allowed(i)) return deny('Das darfst du nicht.');
+      if (!status('mxbikes')?.running) return deny(`${label('mxbikes')} läuft nicht.`);
+      const o = i.options || {};
+      let text;
+      if (i.name === 'session') text = SESSIONS.includes(o.sitzung) && ['session', o.sitzung];
+      else if (i.name === 'kick') text = /^\d{1,4}$/.test(String(o.fahrer)) && ['kick', String(o.fahrer)];
+      else {
+        const t = String(o.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+        text = t && !t.startsWith('!') && ['message', t];
+      }
+      if (!text) return deny('Das habe ich nicht verstanden. Bei /kick die Startnummer aus /spieler, bei /nachricht kein „!“ am Anfang.');
+      const c = capped(); if (c) return c;
+      log(`[Panel] Discord-Bot: ${i.user.id} ${i.name} ${text[1]}`);
+      try { await admin(...text); } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
+      return say(i.name === 'session' ? `Session ${text[1]} wird gestartet.` : i.name === 'kick' ? `Fahrer #${text[1]} wird rausgeworfen.` : 'Nachricht gesendet.');
+    }
     if (i.name !== 'server') return deny('Unbekannter Befehl.');
     if (i.sub === 'status') return canSee(i) ? say(gameIds.map(line).join('\n')) : deny('Das darfst du nicht.');
     if (!['start', 'stop', 'restart'].includes(i.sub)) return deny('Unbekannter Befehl.');
@@ -222,10 +243,11 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, { name: g.name }]));
   const status = id => {
     const g = GAMES[id], s = g.proc.status(), live = id === 'mxbikes' && s.running ? g.liveState?.() : null;
-    const riders = live?.connected ? Object.values(live.riders).filter(r => !/^#\d+$/.test(r.name)).map(r => r.name) : null;
+    const riders = live?.connected ? Object.values(live.riders).filter(r => !/^#\d+$/.test(r.name)).map(r => `${r.name} (#${r.num})`) : null;
     return { running: !!s.running, since: s.since, players: riders ? riders.length : null, riders: id === 'mxbikes' ? riders || [] : null };
   };
-  const bot = createBot({ games, startGame, stopGame: async id => GAMES[id].stop(), status });
+  const adminCmd = (action, v) => ({ session: `!start ${v}`, kick: `!kick #${v}`, message: v })[action];
+  const bot = createBot({ games, startGame, stopGame: async id => GAMES[id].stop(), status, admin: (action, v) => GAMES.mxbikes.command(adminCmd(action, v)) });
   const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands() });
   const installed = () => transport.installed();
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));
