@@ -107,6 +107,7 @@ test('MX Bikes Beitreten.bat: steam URL with IP and playit port, name looked up,
   assert.match(bat, /^@echo off\r\n/);
   assert.ok(bat.includes('start "" "steam://run/655500//-directconnect%%20147.185.221.20:12345/"'), 'a batch file needs %% for a literal %');
   assert.match(await mx.joinFile('localhost:5000'), /-directconnect%%20(127\.0\.0\.1|\d+\.\d+\.\d+\.\d+):5000/); // a name is turned into its IP
+  assert.equal(await mx.joinUrl('147.185.221.20:12345'), 'steam://run/655500//-directconnect%20147.185.221.20:12345/'); // one % for a browser, two in the .bat
   await assert.rejects(() => mx.joinFile(''), /öffentliche Adresse/);
   await assert.rejects(() => mx.joinFile('kein-name.invalid:5000'), /nachschlagen/);
   fs.writeFileSync(path.join(gameDir, 'dedicated.ini'), '[connection]\nname = X\npassword = geheim\n');

@@ -467,7 +467,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     ].filter(Boolean).join('\n');
     const bad = checks.find(c => !c.ok);
     const verdict = bad ? `${bad.name}${bad.note ? `: ${bad.note}` : ''}` : 'Alles in Ordnung';
-    return { checks, share, address, join, verdict, joinFile: !!g.joinFile && !!address && !!playit.gameInfo(g.id).on }; // in router mode the game list works and the file would be refused
+    return { checks, share, address, join, verdict, joinFile: !!g.joinFile && !!address && !!playit.gameInfo(g.id).on,
+      joinUrl: g.joinUrl && address && playit.gameInfo(g.id).on ? await g.joinUrl(address).catch(() => '') : '' }; // in router mode the game list works and the file would be refused
   }));
 
   // MX Bikes: Beitreten.bat with the playit address as IP (the in-game server list cannot reach a server behind a tunnel)

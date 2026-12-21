@@ -1863,6 +1863,8 @@ async function runCheck(id, el) {
     el.innerHTML = `<ul class="checks">${r.checks.map(c => `<li class="${c.ok ? 'ok' : ''}">${esc(c.name)}${!c.ok && c.note ? ` <span class="muted">– ${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>
       ${r.join ? `<p><a class="btn primary" href="${esc(safeUrl(r.join))}" target="_blank" rel="noopener">Im Content Manager beitreten</a></p>` : ''}
       ${r.joinFile ? `<p><a class="btn primary" href="/api/g/${esc(id)}/join-file" download>Beitreten.bat für Freunde herunterladen</a> <span class="muted">Doppelklick startet MX Bikes über Steam und verbindet mit dem Server. MX Bikes vorher beenden.</span></p>` : ''}
+      ${/^steam:\/\/run\/655500\/\//.test(r.joinUrl || '') ? `<p class="muted">Blockiert der Browser die .bat-Datei (oft bei einer Seite ohne https)? Dann den Link kopieren und in die Adresszeile eines Browsers einfügen. Steam öffnet sich und startet das Spiel.</p>
+      <p><span class="addr">${esc(r.joinUrl)}</span> <button class="btn small" type="button" data-copy-text="${esc(r.joinUrl)}">Link kopieren</button></p>` : ''}
       <p class="${r.verdict === 'Alles in Ordnung' ? '' : 'err'}">${esc(r.verdict)}</p>
       <p class="muted">Zum Weiterschicken an deine Freunde:</p>
       <textarea rows="4" readonly>${esc(r.share)}</textarea>
