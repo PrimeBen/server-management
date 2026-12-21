@@ -112,6 +112,7 @@ async function main() {
     const gear = await ev(`document.querySelector('#gear').getAttribute('aria-current')`);
     console.log(`     #${r.padEnd(24)} -> view=${v} hash=${h} nav-current=${cur} gear=${JSON.stringify(gear)}`);
     check(v.split(',').length === 1, `route #${r}: exactly one view visible`, v);
+    check((gear === 'page') === (r === 'settings'), `route #${r}: gear aria-current only on settings`, JSON.stringify(gear));
   }
   // direct loads
   for (const r of ['g/assetto/content', 'g/minecraft/world', 'settings']) {
