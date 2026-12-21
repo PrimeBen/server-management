@@ -465,6 +465,10 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <div class="row"><button class="btn" type="button" id="btnLogoutOthers">Alle anderen abmelden</button></div>
       <p class="state" id="sessState" role="status"></p>
 
+      <h2 class="block">Logs</h2>
+      <p class="muted">Eine Textdatei mit der Konsole des Panels und der Spiele (die letzten Zeilen), zum Weiterschicken bei Problemen. Passwörter und Schlüssel sind geschwärzt. Spielernamen und IP-Adressen aus den Server-Logs stehen aber drin, schick sie also nur an Leute, denen du das zutraust.</p>
+      <div class="row"><a class="btn" href="/api/logs" download>Logs herunterladen (.txt)</a></div>
+
       <h2 class="block">Benachrichtigungen</h2>
       <p class="muted">Schickt kurze Meldungen in einen Discord-Kanal. Wer die Webhook-URL kennt, kann in diesen Kanal schreiben: gib sie nicht weiter. Das Panel zeigt sie nach dem Speichern nicht mehr an.</p>
       <form id="notForm" class="cfg narrow">

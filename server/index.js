@@ -7,6 +7,7 @@ const { promisify } = require('util');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 const express = require('express');
+const logs = require('./logs'); // before the other modules: it records what they print
 const store = require('./store');
 const { safeName } = require('./download');
 const security = require('./security');
@@ -266,6 +267,12 @@ app.get('/api/system', wrap(() => {
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
 // Discord bot: prepared but OFF. The one switch is the environment variable MXB_DISCORD_BOT=1 (docs/discord-bot.md); without it nothing is loaded.
+app.get('/api/logs', (req, res) => {
+  const name = `panel-logs-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+  res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' })
+    .send(logs.report({ version: require('../package.json').version, games: GAMES }));
+});
+
 const discordBot = process.env.MXB_DISCORD_BOT === '1' ? require('./discord-bot').wire(app, { wrap, GAMES, startGame }) : null;
 // ---------- Load history (Settings > Verlauf) ----------
 // Reuses the CPU value measured above; players only where known without asking the game (MX Bikes live timing).
