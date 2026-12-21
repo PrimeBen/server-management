@@ -356,12 +356,12 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* Minecraft: Welt & Regeln */
 .world { display: grid; gap: 12px; max-width: 1100px; }
 .world h2 { margin: 12px 0 0; }
-.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .wgrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .wcard { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); min-width: 0; align-content: start; }
 .wcard.wide { grid-column: 1 / -1; }
-.wrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.wlabel { overflow-wrap: anywhere; }
+.wrow { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+.wlabel { overflow-wrap: break-word; }
 .wraw { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .wtog { width: 40px; height: 28px; border-radius: var(--r); border: 1px solid var(--line-strong); background: transparent; color: var(--bad); cursor: pointer; flex: none; }
 .wtog.on { color: var(--ok); }

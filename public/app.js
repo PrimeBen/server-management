@@ -255,10 +255,10 @@ const views = {
 const OLD_HASHES = { tracks: 'mods', bikes: 'mods', results: 'live' }; // links from earlier versions
 function route() {
   let key = location.hash.slice(1);
-  const g = key.match(/^g\/(\w+)(?:\/(overview|settings|content|backups))?\/?$/);
+  const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups))?\/?$/);
   if (g && games.some(x => x.id === g[1])) {
     let sec = g[2] || 'overview';
-    if (sec === 'backups' && g[1] !== 'minecraft') sec = 'overview';
+    if ((sec === 'backups' || sec === 'world') && g[1] !== 'minecraft') sec = 'overview';
     const want = `#g/${g[1]}/${sec}`;
     if (location.hash !== want) history.replaceState(null, '', want);
     return routeGame(g[1], sec);
