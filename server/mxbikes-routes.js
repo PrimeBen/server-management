@@ -249,8 +249,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   });
 
 
+  // a list from the page: anything else would end in "map is not a function"
+  const stringList = v => { if (v !== undefined && !Array.isArray(v)) throw new Error('Erwartet wird eine Liste'); return (v || []).map(String); };
   app.post('/api/rotation', wrap(req => {
-    const tracks = (req.body?.tracks || []).map(String);
+    const tracks = stringList(req.body?.tracks);
     const cfg = readConfig();
     ini.setRotation(cfg, tracks);
     writeConfig(cfg);
@@ -258,7 +260,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
 
   app.post('/api/bikes/allowed', wrap(req => {
     const cfg = readConfig();
-    ini.set(cfg, 'event', 'allowed_bikes', (req.body?.bikes || []).map(String).join('/'));
+    ini.set(cfg, 'event', 'allowed_bikes', stringList(req.body?.bikes).join('/'));
     if (req.body?.category !== undefined) ini.set(cfg, 'event', 'category', String(req.body.category));
     writeConfig(cfg);
   }));
