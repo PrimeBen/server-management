@@ -1251,8 +1251,8 @@ $('#gCmdForm').addEventListener('submit', async e => {
 
 function renderSettings(fields, installed) {
   const f = $('#gSettings');
-  if (!installed && !fields.length) { f.innerHTML = '<p class="muted">Installier den Server zuerst unter „Übersicht“.</p>'; return; }
   if (currentGame === 'minecraft') fields = fields.filter(x => x.key !== 'mcVersion'); // the pickers (Übersicht before, here after the install) replace the text field
+  if (!installed && !fields.length) { f.innerHTML = '<p class="muted">Installier den Server zuerst unter „Übersicht“. Dort wählst du auch die Version.</p>'; return; }
   f.innerHTML = fields.map(x => {
     const id = `gs-${x.key}`;
     const hint = x.hint ? `<span class="muted">${esc(x.hint)}</span>` : '';
