@@ -91,3 +91,26 @@ Diese Punkte konnten hier (Windows, ohne Wine, Java, systemd) nicht ausprobiert 
 10. **Reverse-Proxy mit HTTPS** (falls benutzt): `MXB_TRUST_PROXY=1` und `MXB_ALLOWED_HOSTS=<öffentlicher Name>` per `sudo systemctl edit mxb-panel`, im Proxy `proxy_set_header Host $host;` und `X-Forwarded-Proto`. Anmelden, Seite neu laden, Einstellung speichern: das Cookie muss `Secure` tragen, kein 403.
 11. **Tailscale:** Panel über den MagicDNS-Namen (`….ts.net`) und über die 100.x-Adresse öffnen.
 12. **root:** `install.sh` als reiner root-Benutzer bricht jetzt ab; mit `ALLOW_ROOT=1` geht es weiter.
+
+## V2.1: erneute Prüfung
+
+Geprüft wurde alles seit v2.0.0 (`git diff v2.0.0..HEAD`) und ob die Maßnahmen von oben noch greifen. Die Angriffe stehen als Tests in `test/sicherheit-v21.test.js` (Panel auf zufälligem Port mit eigenem Datenordner, nichts geht nach draußen).
+
+**Was nachgestellt wurde, alles ohne Fund (kein Code geändert):**
+
+- **Routen:** Alle `/api`-Routen werden aus dem Quelltext gelesen (über 100). Ohne Anmeldung antwortet jede mit 401 (außer Login, Logout, `me`), jede ändernde Route lehnt `Sec-Fetch-Site: cross-site`, einen fremden `Origin` und `text/plain` ab. Das gilt auch für die neuen Routen (Aufgaben löschen, Tunnel, Standort, Welt, Mods, Bot).
+- **Geheimnisse:** Im Datenordner wurden Bot-Token, Webhook-URL und playit-Schlüssel abgelegt. Keine GET-Antwort, auch nicht die des Bots nach dem Speichern, und keine Zeile auf stderr enthält sie oder das Sitzungs-Cookie. `git log -p` und `npm audit --omit=dev` sind sauber, `package.json` und Lockfile sind seit v2.0.0 unverändert (keine neue Abhängigkeit; `discord.js` wird nur geladen, wenn es jemand selbst installiert).
+- **Discord-Bot:** Ohne `MXB_DISCORD_BOT=1` wird das Modul nicht geladen: die Routen antworten 404, es gibt keine Timer. Berechtigung: leere Listen heißen niemand, die Benutzer-ID kommt nur aus der Interaktion, der Stopp-Knopf gehört der Person, die ihn ausgelöst hat.
+- **Welt & Regeln:** Der NBT-Leser lehnt zu tiefe Verschachtelung, riesige Längen, negative Längen und Gzip-Bomben (Grenze 64 MB) mit einem Fehler ab. Datapack-Namen mit `"`, Zeilenumbruch, `\` oder NUL werden abgelehnt (Muster plus Abgleich mit den Namen aus der Datei), Spielregeln nur aus der festen Liste mit Wert `true`/`false` oder Ganzzahl, `__proto__` und Zeilenumbrüche scheitern.
+- **Mods:** Dateiname aus Modrinth und aus ZIPs läuft durch `safeFile` (`..`, `\`, Zeilenumbruch, Unicode werden zu `_`), Download-Adresse nur Modrinth über https mit Prüfsumme (unverändert), Bild-Adressen und Texte aus Modrinth gehen überall durch `esc()`, Versionsziel muss in Fabrics Liste stehen, Suche nimmt nur Kategorien und Sortierungen aus Listen. ZIP-Annahme geht über `files.extract` (Symlinks, `..`, Bomben, siehe Nr. 4).
+- **Update:** `sameRepo` lehnt Zugangsdaten in der URL, fremde Ports, Zusätze (`.git/x`, `?`, `#`), `http://` und doppeltes `.git` ab; `merge --ff-only` statt `pull`, `npm install --ignore-scripts` bleibt.
+- **playit, Betriebssystem:** Tunnelname `[A-Za-z0-9-]{1,24}`, Protokoll und Standort aus festen Listen, Panel-Port und SSH nicht freigebbar. Der Ping verbindet nur zu `api.playit.gg` und einem Host aus playits eigener Antwort. `/proc` wird nur über Ziffern-Ordner gelesen, die Prozess-ID kommt aus dem eigenen Kindprozess. `nice`/`ionice` bekommen feste Programmnamen, die Dateinamen stehen hinter `bsdtar`. Der sysctl-Block in `install.sh` schreibt feste Schlüssel, keine Eingabe.
+
+**Restrisiken (neu):**
+
+- Eigene playit-Tunnel dürfen jeden lokalen Port außer Panel und SSH ins Internet stellen (auch z. B. RCON, falls eingeschaltet). Das ist der Zweck der Funktion und nur mit dem Panel-Passwort möglich.
+- Der Relay-Host für den Ping stammt aus playits Antwort bzw. `playit/state.json`; wer eine von beiden fälscht, kann nur Verbindungszeiten zu einem Hostnamen messen lassen.
+- Der Discord-Bot zeigt Status und Fahrernamen standardmäßig jedem, der ihn in einem Server hat (`statusPublic`, abschaltbar). Ein öffentlicher Bot kann von anderen auf deren Server eingeladen werden: im Developer-Portal „Public Bot“ ausschalten. Ein Stopp-Knopf bleibt bis zum Ablauf der Nachricht gültig.
+- Das PC-Programm `ac-server-inhalt.cmd` legt die Dateiliste fest unter `%TEMP%` ab (läuft nur auf dem eigenen PC).
+
+**Auf dem echten Server testen:** Bot-Schalter an/aus (`systemctl edit mxb-panel`, `MXB_DISCORD_BOT=1`) und prüfen, dass `/api/discord-bot` ohne den Schalter 404 liefert; `ls -l data/panel.json*` zeigt `-rw-------`; ein Minecraft-Server mit einer Welt mit Leerzeichen im Datapack-Namen (`datapack disable "…"` in der Konsole); Update-Seite mit abweichendem `origin`.
