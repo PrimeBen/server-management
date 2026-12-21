@@ -1075,6 +1075,7 @@ async function loadSystem() {
     setHTML($('#sys'), `
       <dt>CPU</dt><dd>${Math.round(s.cpu * 100)} %</dd>
       <dt>RAM</dt><dd>${gb(s.memTotal - s.memFree)} / ${gb(s.memTotal)} GB</dd>
+      ${s.games?.[currentGame] ? `<dt>Server</dt><dd>${s.games[currentGame].cpu == null ? '' : `${s.games[currentGame].cpu} % CPU, `}${gb(s.games[currentGame].rssMb * 1048576)} GB RAM</dd>` : ''}
       ${s.disk ? `<dt>Speicher frei</dt><dd>${gb(s.disk.free)} GB</dd>` : ''}
       ${(s.problems || []).map(p => `<dt>Achtung</dt><dd class="err">${esc(p)}</dd>`).join('')}`);
   } catch {}

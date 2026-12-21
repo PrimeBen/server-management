@@ -29,8 +29,11 @@ const wineserverBin = () => ['wineserver', 'wineserver-stable', '/usr/lib/wine/w
 
 // WINEDEBUG=-all: Wine's debug output would otherwise flood the console and cost CPU.
 // winemenubuilder off: no desktop/menu entries for a headless server.
+// WINE_TUNING: set to {} to turn off. esync/fsync replace wineserver round trips for locks (used only if the
+// kernel/Wine supports them, otherwise ignored); a value already in the panel's environment wins.
+const WINE_TUNING = { WINEESYNC: '1', WINEFSYNC: '1' };
 function wineEnv() {
-  return { ...process.env, WINEPREFIX: store.paths.winePrefix, WINEDEBUG: '-all', WINEDLLOVERRIDES: 'mscoree,mshtml=;winemenubuilder.exe=d' };
+  return { ...WINE_TUNING, ...process.env, WINEPREFIX: store.paths.winePrefix, WINEDEBUG: '-all', WINEDLLOVERRIDES: 'mscoree,mshtml=;winemenubuilder.exe=d' };
 }
 
 // The game reads mods either next to the exe or from Documents\PiBoSo\MX Bikes; point the second to the first.

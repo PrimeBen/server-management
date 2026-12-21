@@ -93,10 +93,37 @@ TimeoutStopSec=90
 # the panel folder may be under /home).
 NoNewPrivileges=true
 ProtectSystem=full
+# Many sockets/files for Minecraft and AssettoServer; Wine's esync needs a high open-file limit too.
+LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target
 EOF
+# Network settings for game traffic (UDP/TCP buffers, BBR where the kernel has it). Skip: TUNE_NETWORK=0 sudo -E ./install.sh
+# Undo: sudo rm /etc/sysctl.d/99-server-management.conf && sudo sysctl --system
+SYSCTL_FILE=/etc/sysctl.d/99-server-management.conf
+if [ "${TUNE_NETWORK:-1}" = "0" ]; then
+  echo "== Netzwerk-Tuning übersprungen (TUNE_NETWORK=0) =="
+else
+  echo "== Netzwerk für Spieleverkehr einstellen =="
+  {
+    echo "# Server Management: written by install.sh. Remove this file and run 'sysctl --system' to undo."
+    echo "net.core.rmem_max=4194304"
+    echo "net.core.wmem_max=4194304"
+    echo "net.core.rmem_default=1048576"
+    echo "net.core.wmem_default=1048576"
+    echo "net.core.netdev_max_backlog=4096"
+    echo "net.ipv4.tcp_slow_start_after_idle=0"
+    echo "net.ipv4.tcp_fastopen=3"
+    if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+      echo "net.core.default_qdisc=fq"
+      echo "net.ipv4.tcp_congestion_control=bbr"
+    fi
+  } > "$SYSCTL_FILE"
+  sysctl --system >/dev/null 2>&1 || echo "Hinweis: sysctl konnte die Werte nicht laden (Container?). Das Panel läuft trotzdem."
+  echo "Gespeichert in $SYSCTL_FILE. Rückgängig: sudo rm $SYSCTL_FILE && sudo sysctl --system"
+fi
+
 systemctl daemon-reload
 systemctl enable mxb-panel
 systemctl restart mxb-panel

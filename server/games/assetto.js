@@ -267,11 +267,15 @@ function start() {
   proc.start(...resources.wrap('assetto', path.join(dir(), BIN), [], proc.push), {
     cwd: dir(),
     env: {
-      ...process.env, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1',
+      ...DOTNET_TUNING, ...process.env, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1',
       ...(ramMb ? { DOTNET_GCHeapHardLimit: '0x' + (ramMb * 1048576).toString(16) } : {}),
     },
   });
 }
+
+// DOTNET_TUNING ({} turns it off; the panel's own environment wins): workstation GC without the extra background GC
+// thread and no PGO instrumentation overhead, for a small server on few cores. Unmeasured, see docs/laufzeit.md.
+const DOTNET_TUNING = { DOTNET_gcServer: '0', DOTNET_gcConcurrent: '0', DOTNET_TieredPGO: '0' };
 
 const stop = () => proc.stop();
 
