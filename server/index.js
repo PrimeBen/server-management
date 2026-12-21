@@ -251,9 +251,12 @@ setInterval(() => {
   lastCpu = now;
 }, 5000).unref();
 app.get('/api/system', wrap(() => {
+  // CPU/RAM of each running game server (null where /proc is missing); the page polls this anyway
+  const games = {};
+  for (const [id, g] of Object.entries(GAMES)) { const u = g.proc.status().running && require('./procstat').usage(g.proc.pid()); if (u) games[id] = u; }
   let disk = null;
   try { const st = fs.statfsSync(store.paths.data); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
-  return { cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime(), problems: store.problems.map(p => p.msg) };
+  return { games, cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime(), problems: store.problems.map(p => p.msg) };
 }));
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });

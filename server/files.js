@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const resources = require('./resources');
 
 const TRACK_CATEGORIES = ['motocross', 'supercross', 'enduro', 'supermoto'];
 const ARCHIVE = /\.(zip|rar|7z)$/i;
@@ -11,7 +12,7 @@ const ARCHIVE = /\.(zip|rar|7z)$/i;
 const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'bsdtar';
 
 const run = (args, opts = {}) => new Promise((resolve, reject) =>
-  execFile(TAR, args, { maxBuffer: 1 << 28, ...opts }, (err, out, stderr) => (err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve(String(out)))));
+  execFile(...resources.lowPriority(TAR, args), { maxBuffer: 1 << 28, ...opts }, (err, out, stderr) => (err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve(String(out)))));
 const refuse = why => new Error(`Entpacken abgelehnt: ${why}`);
 
 // Unpacking an archive from the internet or an upload. Before anything is written the list is checked (paths that
@@ -39,7 +40,7 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
   if (total > limits.maxBytes || total > free - limits.reserve) throw refuse(`Entpackt wären es ${(total / 1e9).toFixed(1)} GB, so viel Platz ist nicht frei`);
 
   await new Promise((resolve, reject) => {
-    const child = execFile(TAR, ['-xf', archive, '-C', dest], { maxBuffer: 1 << 24 }, (err, _out, stderr) => {
+    const child = execFile(...resources.lowPriority(TAR, ['-xf', archive, '-C', dest]), { maxBuffer: 1 << 24 }, (err, _out, stderr) => {
       clearInterval(watch);
       if (full) reject(refuse('Der Speicherplatz wäre voll geworden (das Archiv ist größer entpackt, als es angibt)'));
       else err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve();

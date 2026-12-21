@@ -341,11 +341,27 @@ function start() {
   const mem = resources.get('minecraft').ramMb || defaultMemory();
   stopping = false;
   proc.push(`[Panel] Starte Minecraft ${state().mcVersion} mit ${mem} MB RAM. Beim ersten Start lädt Fabric den Server nach, das dauert etwas.`);
-  proc.start(...resources.wrap('minecraft', javaBin(state().javaMajor), [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS, '-jar', JAR, 'nogui'], proc.push), { cwd: serverDir() });
+  proc.start(...resources.wrap('minecraft', javaBin(state().javaMajor), [...jvmArgs(mem, !!resources.get('minecraft').ramMb), '-jar', JAR, 'nogui'], proc.push), { cwd: serverDir() });
 }
 
-// G1 with short pauses (core of Aikar's flags; only options that exist in Java 17 to 25, an unknown one
-// would stop the JVM from starting). Explicit, because with 1-2 pinned cores the JVM would pick SerialGC.
+// Runtime tuning, all in one place: set JVM_TUNING to false to go back to the plain flags (G1 + short pauses).
+// G1 is kept: generational ZGC (Java 21+) needs more RAM/CPU headroom and has no clear gain at 2-20 players.
+// Only options that exist in Java 17 to 25 (an unknown one would stop the JVM from starting).
+const JVM_TUNING = true;
+// Aikar's G1 set for heaps under 12 GB (https://docs.papermc.io/paper/aikars-flags); experimental flags need the unlock first.
+const JVM_AIKAR = ['-XX:+UnlockExperimentalVMOptions', '-XX:G1NewSizePercent=30', '-XX:G1MaxNewSizePercent=40', '-XX:G1HeapRegionSize=8M',
+  '-XX:G1ReservePercent=20', '-XX:G1HeapWastePercent=5', '-XX:G1MixedGCCountTarget=4', '-XX:InitiatingHeapOccupancyPercent=15',
+  '-XX:G1MixedGCLiveThresholdPercent=90', '-XX:G1RSetUpdatingPauseTimePercent=5', '-XX:SurvivorRatio=32', '-XX:MaxTenuringThreshold=1'];
+
+// mem MB; limited: the user set a RAM limit (then the heap is fixed at that size, no resizing while playing).
+// Without tuning (or without a limit) -Xms stays 1 GB. -Xmx never goes above total RAM minus 1 GB (room for the OS and Wine/other games).
+// AlwaysPreTouch (heap memory is taken at start, no page faults later) only if it is at most half of the free RAM.
+function jvmArgs(mem, limited, { total = os.totalmem(), free = os.freemem(), tuning = JVM_TUNING } = {}) {
+  mem = Math.max(512, Math.min(mem, Math.floor(total / 1048576) - 1024));
+  if (!tuning) return [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS];
+  const pre = mem * 1048576 <= free / 2 ? ['-XX:+AlwaysPreTouch'] : [];
+  return [`-Xms${limited ? mem : Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...JVM_FLAGS, ...JVM_AIKAR, ...pre];
+}
 const JVM_FLAGS = ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200', '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem'];
 
 // Saving a big world can take a while; signals only after a minute.
@@ -853,7 +869,7 @@ function backupPath(name) {
 }
 
 const tar = args => new Promise((resolve, reject) =>
-  execFile(files.TAR, args, { maxBuffer: 1 << 24 }, err => err ? reject(new Error(`Backup fehlgeschlagen: ${err.message}`)) : resolve()));
+  execFile(...resources.lowPriority(files.TAR, args), { maxBuffer: 1 << 24 }, err => err ? reject(new Error(`Backup fehlgeschlagen: ${err.message}`)) : resolve()));
 
 // Waits for "Saved the game" after save-all, at most 15 s.
 function flushWorld() {
@@ -997,5 +1013,5 @@ module.exports = {
   mods: { view: modsView, check: checkMods, updateAll, setEnabled, rollback: rollbackMod },
   version: { list: versions, preview },
   // for tests
-  api, limits, _internal: { hint, dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
+  api, limits, _internal: { hint, dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS, jvmArgs },
 };

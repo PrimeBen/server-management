@@ -134,7 +134,7 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
     proc.stdin.write(text + '\n');
   }
 
-  return { events, log, push, start, stop, write, status, wasStopped: () => stopRequested };
+  return { events, log, push, start, stop, write, status, pid: () => proc?.pid || 0, wasStopped: () => stopRequested };
 }
 
 module.exports = { createProc, readLines, killOrphan, orphansGone };

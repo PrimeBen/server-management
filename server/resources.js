@@ -55,4 +55,15 @@ function wrap(id, cmd, args, push = () => {}) {
   return ['taskset', ['-c', list, cmd, ...args]];
 }
 
-module.exports = { get, set, wrap, cpus, totalMb, coreList };
+// Panel helpers (backup, unpacking) must not take CPU or disk from a running game: [cmd, args] behind nice and ionice
+// (idle I/O class), whichever of the two exists. Windows and a Linux without them: unchanged.
+const binDir = name => ['/usr/bin', '/bin', '/usr/sbin', '/sbin'].find(d => fs.existsSync(`${d}/${name}`));
+function lowPriority(cmd, args, { linux = process.platform === 'linux', has = binDir } = {}) {
+  if (!linux) return [cmd, args];
+  const pre = [];
+  if (has('ionice')) pre.push('ionice', '-c3');
+  if (has('nice')) pre.push('nice', '-n', '10');
+  return pre.length ? [pre[0], [...pre.slice(1), cmd, ...args]] : [cmd, args];
+}
+
+module.exports = { get, set, wrap, lowPriority, cpus, totalMb, coreList };
