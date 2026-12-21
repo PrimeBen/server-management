@@ -445,3 +445,8 @@ button.chip[aria-pressed="true"] { background: var(--text); border-color: var(--
   .shell { grid-auto-rows: min-content; align-content: start; }
   .content { padding-bottom: 80px; }
 }
+@media (max-width: 700px) {
+  .console { height: 320px; }
+  .mm-item .row-actions { padding-left: 52px; }
+}
+.mods li a.cat { display: inline-block; padding: 6px 0; }
