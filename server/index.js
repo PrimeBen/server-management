@@ -282,6 +282,7 @@ app.get('/api/history', async (req, res) => {
 });
 
 require('./mxbikes-routes')(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable });
+require('./playit-routes')(app, { wrap });
 
 // ---------- General settings (gear, bottom right) ----------
 app.post('/api/settings/password', wrap(async (req, res) => {

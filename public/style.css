@@ -374,3 +374,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 .wbar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); display: flex; align-items: center; gap: 12px; }
 @media (max-width: 900px) { .wgrid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .wgrid.three { grid-template-columns: 1fr; } }
+
+/* playit: eigene Tunnel und Ping */
+.pt-list .pt-name { min-width: 160px; font-weight: 600; }
+.pt-list li > .btn:last-child { margin-left: auto; }

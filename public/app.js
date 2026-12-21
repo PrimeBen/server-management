@@ -1299,7 +1299,7 @@ function playitBlock(p, id, info) {
   }
   const agent = p.agent?.running ? 'Agent läuft' : p.agentStarting ? 'Agent startet …' : 'Agent läuft nicht';
   const mine = c?.state === 'fertig' && c.game === id && !addrs.length ? c.error : '';
-  return `<p class="playit-status"><i class="dot${p.agent?.running && !p.revoked ? ' on' : ''}"></i>Verbunden mit playit.gg · ${agent} · ${p.tunnels} Tunnel</p>
+  return `<p class="playit-status"><i class="dot${p.agent?.running && !p.revoked ? ' on' : ''}"></i>Verbunden mit playit.gg · ${agent} · ${p.tunnels} Tunnel<span data-ping></span></p>
     ${p.revoked ? '<p class="err">Der playit-Schlüssel gilt nicht mehr, z. B. weil der Agent im playit-Konto gelöscht wurde.</p><div class="row"><button class="btn primary" data-relink="' + id + '">Trennen und neu verbinden</button></div>' : ''}
     ${p.agentError ? `<p class="err">${esc(p.agentError)}</p>` : ''}
     ${p.agentLog?.length ? `<details><summary>Log des playit-Agenten</summary><pre class="console">${esc(p.agentLog.join('\n'))}</pre></details>` : ''}
@@ -1347,6 +1347,8 @@ async function renderReach(fresh) {
       </div>`);
   }
   tickClaim();
+  showPing();
+  if (p.linked) pingTimer ||= setInterval(pingTick, 30000);
   if (claimRunning(p.claim)) pollClaim();
   // Claim just finished: the game page shows the new public address and port.
   if (claimRunning(was) && !claimRunning(p.claim) && p.claim?.game) {
@@ -1366,7 +1368,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
   try {
-    if (b.dataset.check) return void runCheck(b.dataset.check, el.querySelector('.check-result'));
+    if (b.dataset.check) { refreshPing(true); return void runCheck(b.dataset.check, el.querySelector('.check-result')); }
     if (b.hasAttribute('data-copy')) {
       await copyText(el.querySelector('.check-result textarea').value);
       b.textContent = 'Kopiert';
@@ -1560,6 +1562,8 @@ $('#gLineup').addEventListener('submit', async e => {
 // ---------- General settings (gear) ----------
 const RAM_ZERO = { minecraft: '0 = automatisch: 40 % des RAMs, höchstens 4 GB', assetto: '0 = keine Grenze' };
 async function loadSettings() {
+  loadTunnels();
+  refreshPing();
   loadHistory();
   loadNotify();
   let r;
@@ -1839,4 +1843,70 @@ $('#gWorld').addEventListener('click', async e => {
       loadWorld();
     } catch (err) { setState($('#wState'), err.message, 'bad'); }
   }
+});
+
+// ---------- playit: ping and custom tunnels (settings) ----------
+let pingData = null, pingTimer = null;
+const pingWord = ms => (ms < 60 ? 'gut' : ms < 120 ? 'ok' : 'hoch');
+function pingText() {
+  if (!pingData) return '';
+  const { api: a, relay, relayHost, relayNote } = pingData;
+  let t = a === null ? 'Ping zu playit.gg: keine Antwort' : `Ping zu playit.gg: ${a} ms, ${pingWord(a)}`;
+  if (relayHost) t += relay === null ? ` · ${relayHost}: keine Antwort` : ` · ${relayHost}: ${relay} ms, ${pingWord(relay)}`;
+  else if (relayNote) t += ` · Relay: ${relayNote}`;
+  return t;
+}
+function showPing() {
+  const t = pingText();
+  document.querySelectorAll('[data-ping]').forEach(el => { el.textContent = t ? ` · ${t}` : ''; el.title = 'Verbindungszeit vom Server zu playit.gg, nicht der Ping der Spieler'; });
+  const s = $('#ptPing');
+  if (s) s.textContent = t ? `${t}. Gemessen wird die Verbindungszeit vom Server zu playit.gg, nicht der Ping der Spieler.` : '';
+}
+async function refreshPing(fresh) {
+  try { pingData = await api('/api/playit/ping' + (fresh ? '?fresh=1' : '')); showPing(); } catch {}
+}
+// Only while a view with the playit block is on screen; otherwise the timer stops.
+function pingTick() {
+  const seen = !document.hidden && (!$('#view-settings').hidden || [...document.querySelectorAll('[data-reach]')].some(e => e.offsetParent));
+  if (!seen) { clearInterval(pingTimer); pingTimer = null; return; }
+  refreshPing();
+}
+const PT_GAME = { mxbikes: 'MX Bikes', minecraft: 'Minecraft', assetto: 'Assetto Corsa' };
+const PT_PROTO = { tcp: 'TCP', udp: 'UDP', both: 'TCP+UDP' };
+async function loadTunnels() {
+  if (!pingTimer) pingTimer = setInterval(pingTick, 30000);
+  let r;
+  try { r = await api('/api/playit/tunnels'); } catch (e) { return setState($('#ptState'), e.message, 'bad'); }
+  $('#ptForm').hidden = !r.linked;
+  if (!r.linked) return setHTML($('#ptList'), '<p class="muted">playit.gg ist noch nicht verbunden. Verbinde es auf der Seite eines Spiels unter „Erreichbarkeit“.</p>');
+  setHTML($('#ptList'), r.tunnels.length ? `<ul class="addr-list pt-list">${r.tunnels.map(t => {
+    const label = t.kind === 'game' ? `${esc(PT_GAME[t.game] || t.game)} (vom Panel)` : `${esc(t.name)}${t.proto ? ` · ${PT_PROTO[t.proto]} ${t.port}` : ''}`;
+    const addr = t.address ? `<span class="addr">${esc(t.address)}</span><button class="btn small" type="button" data-pt-copy="${esc(t.address)}">Kopieren</button>`
+      : `<span class="muted">${esc(t.error || t.disabled || (t.pending ? 'wartet auf eine Adresse …' : 'noch keine Adresse'))}</span>`;
+    const del = t.kind === 'custom' ? `<button class="btn small" type="button" data-pt-del="${esc(t.name)}">Löschen</button>` : '';
+    return `<li><span class="pt-name">${label}</span>${addr}${del}</li>`;
+  }).join('')}</ul>` : '<p class="muted">Noch keine Tunnel.</p>');
+}
+$('#ptForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, b = f.querySelector('button');
+  b.disabled = true;
+  setState($('#ptState'), 'Tunnel wird angelegt …');
+  try {
+    const r = await post('/api/playit/tunnels', { name: f.name.value.trim(), proto: f.proto.value, port: Number(f.port.value) });
+    f.reset();
+    setState($('#ptState'), `Tunnel angelegt: ${r.address}`, 'ok');
+  } catch (err) { setState($('#ptState'), err.message, 'bad'); }
+  b.disabled = false;
+  loadTunnels();
+});
+$('#ptList').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.ptCopy) { await copyText(b.dataset.ptCopy); b.textContent = 'Kopiert'; return; }
+  if (!b.dataset.ptDel || !confirm(`Tunnel „${b.dataset.ptDel}“ löschen? Die Adresse ist danach weg.`)) return;
+  b.disabled = true;
+  try { await api(`/api/playit/tunnels/${encodeURIComponent(b.dataset.ptDel)}`, { method: 'DELETE' }); setState($('#ptState'), 'Tunnel gelöscht', 'ok'); }
+  catch (err) { setState($('#ptState'), err.message, 'bad'); }
+  loadTunnels();
 });

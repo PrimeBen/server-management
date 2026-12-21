@@ -288,3 +288,51 @@ setTimeout(() => process.exit(3), a[2] === 'bad' ? 0 : 150);`);
     await playit.reset();
   }
 });
+
+test('playit: custom tunnels are validated, created on localhost, listed, re-created when missing, removed and reset', async () => {
+  const f = await fakeApi();
+  try {
+    fs.mkdirSync(path.dirname(claimFile), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(claimFile), 'playit.toml'), 'secret_key = "abc123"\n');
+    await assert.rejects(playit.customAdd({ name: 'a b', proto: 'udp', port: 24454 }), /Buchstaben/);
+    await assert.rejects(playit.customAdd({ name: 'x', proto: 'icmp', port: 24454 }), /Protokoll/);
+    await assert.rejects(playit.customAdd({ name: 'x', proto: 'udp', port: 22 }), /reserviert/);
+    await assert.rejects(playit.customAdd({ name: 'x', proto: 'udp', port: 70000 }), /Port/);
+    const v = await playit.customAdd({ name: 'voice', proto: 'udp', port: 24454 });
+    assert.match(v.address, /ply\.gg:\d+$/);
+    const c = f.calls.find(x => x.path === '/tunnels/create');
+    assert.equal(c.body.name, 'panel-custom-voice');
+    assert.equal(c.body.origin.data.local_ip, '127.0.0.1');
+    assert.equal(c.body.origin.data.local_port, 24454);
+    await assert.rejects(playit.customAdd({ name: 'VOICE', proto: 'udp', port: 1 }), /gibt es schon/);
+    await assert.rejects(playit.customAdd({ name: 'map', proto: 'tcp', port: 8123 }), /Premium/);
+    assert.equal(fs.existsSync(stateFileOf()) && JSON.parse(fs.readFileSync(stateFileOf(), 'utf8')).custom.length, 1, 'failed tunnel is not kept');
+    await playit.ensureTunnels('mxbikes', UDP);
+    let l = await playit.tunnelList();
+    assert.deepEqual(l.tunnels.map(t => [t.kind, t.name]).sort(), [['custom', 'voice'], ['game', 'panel-mxbikes-game']]);
+    // deleted in the playit account: listing creates it again
+    f.tunnels.splice(f.tunnels.findIndex(t => t.name === 'panel-custom-voice'), 1);
+    l = await playit.tunnelList();
+    assert.equal(f.calls.filter(x => x.path === '/tunnels/create' && x.body.name === 'panel-custom-voice').length, 2);
+    assert.ok(l.tunnels.some(t => t.name === 'voice'));
+    await playit.customRemove('voice');
+    assert.equal(f.tunnels.some(t => t.name === 'panel-custom-voice'), false);
+    await assert.rejects(playit.customRemove('voice'), /gibt es nicht/);
+    await playit.customAdd({ name: 'again', proto: 'udp', port: 5000 });
+    await playit.reset();
+    assert.equal(f.tunnels.length, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(stateFileOf(), 'utf8')).custom, []);
+  } finally { f.server.close(); }
+});
+const stateFileOf = () => path.join(process.env.MXB_DATA, 'playit', 'state.json');
+
+test('playit: ping measures TCP connect time, caches for 15 s, says why the relay is skipped', async () => {
+  const f = await fakeApi();
+  try {
+    const p = await playit.pingPlayit(); // fake API is a local TCP server
+    assert.ok(p.api >= 0 && p.api < 2000);
+    assert.equal(p.relay, null);
+    assert.match(p.relayNote, /Agent läuft nicht|nur für TCP/);
+    assert.equal(await playit.pingPlayit(), p, 'cached');
+  } finally { f.server.close(); }
+});

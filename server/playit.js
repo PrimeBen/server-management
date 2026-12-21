@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
 const EventEmitter = require('events');
 const store = require('./store');
 const { createProc } = require('./proc');
@@ -214,7 +215,7 @@ async function reset() {
   }
   agent.stop();
   fs.rmSync(secretFile(), { force: true });
-  saveState({ games: {} });
+  saveState({ games: {}, custom: [] });
   revoked = false;
   agentError = '';
   crashes = [];
@@ -367,31 +368,37 @@ function ensureTunnels(game, specs) {
   return ensuring[game];
 }
 
+const nameOf = (game, s) => s.name || tunnelName(game, s.key);
+function makeTunnel(run, name, s, wait) {
+  const create = () => api('/tunnels/create', {
+    name,
+    tunnel_type: s.tunnelType || null,
+    port_type: s.portType,
+    port_count: 1,
+    origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: s.localPort ?? null } },
+    enabled: true,
+    alloc: null,
+    firewall_id: null,
+    proxy_protocol: null,
+  });
+  return wait ? untilAgentOnline(create) : create();
+}
+
 async function createTunnels(game, specs) {
   if (!secret()) throw new Error('playit ist noch nicht verbunden');
   let run = await api('/v1/agents/rundata');
   if (run.permissions && run.permissions.is_self_managed === false) throw new Error(MESSAGES.AgentNotSelfManaged);
   for (const s of specs) {
-    const name = tunnelName(game, s.key);
+    const name = nameOf(game, s);
     if ([...run.tunnels, ...run.pending].some(t => t.name === name)) continue;
-    await untilAgentOnline(() => api('/tunnels/create', {
-      name,
-      tunnel_type: s.tunnelType || null,
-      port_type: s.portType,
-      port_count: 1,
-      origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: s.localPort ?? null } },
-      enabled: true,
-      alloc: null,
-      firewall_id: null,
-      proxy_protocol: null,
-    }));
+    await makeTunnel(run, name, s, true);
   }
   // New tunnels get their address after a few seconds.
   const out = {};
   for (let i = 0; i < 15; i++) {
     run = await api('/v1/agents/rundata');
     for (const s of specs) {
-      const t = run.tunnels.find(x => x.name === tunnelName(game, s.key));
+      const t = run.tunnels.find(x => x.name === nameOf(game, s));
       if (t?.disabled_reason) throw new Error(`playit.gg hat den Tunnel abgeschaltet: ${t.disabled_reason}`);
       if (t?.display_address) out[s.key] = { address: t.display_address, port: portOf(t.display_address) };
     }
@@ -401,6 +408,7 @@ async function createTunnels(game, specs) {
     await sleep(pollMs());
   }
   if (!specs.every(s => out[s.key])) throw new Error('playit.gg hat noch keine Adresse vergeben. Versuch es gleich noch mal.');
+  if (game === 'custom') return out; // custom tunnels are kept in state.custom by customAdd
   const st = state();
   st.games[game] = { ...st.games[game], on: true, ports: out };
   saveState(st);
@@ -434,9 +442,139 @@ function status() {
   };
 }
 
+// ---------- Custom tunnels (Dynmap, voice chat, web server ...), defined by the user ----------
+// state.custom: [{ name, proto: tcp|udp|both, port }]; the tunnel in the account is `panel-custom-<name>`.
+// Always points at 127.0.0.1. Tunnels need no router port.
+const PORT_TYPE = { tcp: 'tcp', udp: 'udp', both: 'both' };
+let customLock = Promise.resolve(); // adds and removals one after the other
+let customBusy = 0;
+const serial = fn => { customBusy++; const r = customLock.then(fn); customLock = r.catch(() => {}).then(() => { customBusy--; }); return r; };
+const customName = n => `panel-custom-${n}`;
+const customs = () => state().custom || [];
+const saveCustom = list => { const st = state(); st.custom = list; saveState(st); };
+
+function checkCustom({ name, proto, port }) {
+  if (!/^[A-Za-z0-9-]{1,24}$/.test(String(name))) throw new Error('Der Name darf nur aus Buchstaben, Ziffern und Bindestrich bestehen (1 bis 24 Zeichen).');
+  if (!Object.hasOwn(PORT_TYPE, proto)) throw new Error('Protokoll: TCP, UDP oder TCP+UDP.');
+  const n = Number(port), panel = Number(process.env.PORT) || store.get().panelPort;
+  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Der Port muss zwischen 1 und 65535 liegen.');
+  if (n === panel || n === 22) throw new Error(`Port ${n} ist für das Panel${n === 22 ? ' (SSH)' : ''} reserviert und kann nicht freigegeben werden.`);
+  return { name: String(name), proto, port: n };
+}
+
+async function deleteByName(name) {
+  const run = await api('/v1/agents/rundata');
+  for (const t of [...run.tunnels, ...run.pending]) if (t.name === name && t.id) await api('/tunnels/delete', { tunnel_id: t.id });
+}
+
+function customAdd(input) {
+  return serial(async () => {
+    const def = checkCustom(input);
+    if (!secret()) throw new Error('playit ist noch nicht verbunden');
+    if (customs().some(c => c.name.toLowerCase() === def.name.toLowerCase())) throw new Error(`Einen Tunnel „${def.name}“ gibt es schon.`);
+    saveCustom([...customs(), def]);
+    try {
+      const out = await createTunnels('custom', [{ key: def.name, name: customName(def.name), portType: PORT_TYPE[def.proto], tunnelType: null, localPort: def.port }]);
+      const address = out[def.name].address;
+      saveCustom(customs().map(c => c.name === def.name ? { ...c, address } : c));
+      changed();
+      return { ...def, address };
+    } catch (e) {
+      if (!e.message.startsWith('playit.gg hat noch keine Adresse')) { // else it exists and gets its address later
+        saveCustom(customs().filter(c => c.name !== def.name));
+        await deleteByName(customName(def.name)).catch(() => {});
+      }
+      if (e.reason && !MESSAGES[e.reason]) { // unknown reason from playit (tunnel limit, ...): log it, show plain text
+        console.warn(`[Panel] playit: Tunnel „${def.name}“ abgelehnt: ${e.message}`);
+        throw new Error('playit.gg hat den Tunnel abgelehnt, vermutlich wegen des Tunnel-Limits deines Kontos. Lösche nicht benötigte Tunnel oder sieh im playit-Konto nach. Details stehen im Panel-Log.');
+      }
+      throw e;
+    }
+  });
+}
+
+function customRemove(name) {
+  return serial(async () => {
+    const list = customs(), def = list.find(c => c.name === name);
+    if (!def) throw new Error('Diesen Tunnel gibt es nicht.');
+    if (secret() && !revoked) await deleteByName(customName(name));
+    saveCustom(list.filter(c => c !== def));
+    changed();
+  });
+}
+
+// All tunnels of the account that the panel made: game tunnels (read-only) and custom ones.
+// Custom ones that are missing from the account (deleted there, new account) are created again.
+async function tunnelList() {
+  const defs = customs();
+  if (!secret() || revoked) return { linked: !!secret(), tunnels: [], defs };
+  let run = await api('/v1/agents/rundata');
+  const errors = {};
+  let made = false;
+  for (const d of customBusy ? [] : defs) { // not while an add or removal runs
+    const name = customName(d.name);
+    if ([...run.tunnels, ...run.pending].some(t => t.name === name)) continue;
+    try { await makeTunnel(run, name, { portType: PORT_TYPE[d.proto], localPort: d.port }, false); made = true; } catch (e) { errors[d.name] = e.message; }
+  }
+  if (made) run = await api('/v1/agents/rundata');
+  const out = [];
+  const seen = new Map(run.tunnels.map(t => [t.name, t.display_address]));
+  if (defs.some(d => seen.get(customName(d.name)) && seen.get(customName(d.name)) !== d.address)) {
+    saveCustom(defs.map(d => ({ ...d, address: seen.get(customName(d.name)) || d.address })));
+  }
+  for (const t of [...run.tunnels, ...run.pending.map(p => ({ ...p, pending: true }))]) {
+    const n = String(t.name);
+    if (!n.startsWith('panel-')) continue;
+    const base = { id: t.id, address: t.display_address || '', pending: !!t.pending, disabled: t.disabled_reason || '' };
+    if (n.startsWith('panel-custom-')) {
+      const d = defs.find(c => customName(c.name) === n);
+      out.push({ ...base, kind: 'custom', name: d?.name || n.slice(13), proto: d?.proto, port: d?.port, known: !!d });
+    } else out.push({ ...base, kind: 'game', game: n.split('-')[1], name: n });
+  }
+  for (const d of defs) if (errors[d.name]) out.push({ kind: 'custom', name: d.name, proto: d.proto, port: d.port, address: '', known: true, error: errors[d.name] });
+  return { linked: true, tunnels: out };
+}
+
+// ---------- Ping: TCP connect time from this server to playit ----------
+const connectMs = (host, port, ms = 2000) => new Promise(resolve => {
+  const t0 = process.hrtime.bigint();
+  const sock = net.connect({ host, port });
+  const done = v => { sock.destroy(); resolve(v); };
+  sock.setTimeout(ms, () => done(null));
+  sock.on('connect', () => done(Number(process.hrtime.bigint() - t0) / 1e6));
+  sock.on('error', () => done(null));
+});
+async function median3(host, port) {
+  const v = (await Promise.all([1, 2, 3].map(() => connectMs(host, port)))).filter(x => x !== null).sort((a, b) => a - b);
+  return v.length ? Math.round(v[(v.length - 1) >> 1]) : null;
+}
+let pingCache = null, pingJob = null;
+function pingPlayit(fresh) {
+  if (!fresh && pingCache && Date.now() - pingCache.at < 15000) return Promise.resolve(pingCache.value);
+  pingJob ||= measurePing().then(value => { pingCache = { at: Date.now(), value }; return value; }).finally(() => { pingJob = null; });
+  return pingJob;
+}
+async function measurePing() {
+  const u = new URL(cfg.api);
+  const value = { api: null, relay: null, relayHost: '', relayNote: '' };
+  // a relay host: TCP tunnels of the panel (custom tcp/both, Minecraft) with a hostname address
+  const st = state(), addrs = [];
+  for (const d of customs()) if (d.proto !== 'udp') addrs.push(d.address);
+  for (const p of Object.values(st.games.minecraft?.ports || {})) addrs.push(p.address);
+  const addr = addrs.find(a => a && !net.isIP(String(a).replace(/:\d+$/, '')) && portOf(a));
+  const jobs = [median3(u.hostname, Number(u.port) || 443)];
+  if (agent.status().running && addr) {
+    value.relayHost = addr.replace(/:\d+$/, '');
+    jobs.push(median3(value.relayHost, portOf(addr)));
+  } else value.relayNote = agent.status().running ? 'nur für TCP-Tunnel messbar' : 'Agent läuft nicht';
+  [value.api, value.relay] = await Promise.all(jobs);
+  return value;
+}
+
 const onLinked = fn => { afterLink = fn; };
 
 module.exports = {
   cfg, api, startClaim, cancelClaim, resumeClaim, onLinked, reset, startAgent, download,
   ensureTunnels, disableGame, gameInfo, status, agent, events, portOf,
+  customAdd, customRemove, tunnelList, pingPlayit,
 };
