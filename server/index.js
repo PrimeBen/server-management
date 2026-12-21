@@ -202,6 +202,7 @@ app.get('/api/events', (req, res) => {
   if (clients.size >= MAX_EVENT_CLIENTS) return res.status(429).json({ error: 'Zu viele offene Panel-Fenster. Schließ ein paar Tabs.' });
   // X-Accel-Buffering: nginx in front would otherwise hold the events back
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.socket?.setNoDelay(true); // small SSE writes go out at once
   // games: status of every game, so a reconnect also corrects Minecraft and Assetto Corsa
   const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, g.proc.status()]));
   flushPending(); // lines still waiting are already in the log below: the new client must not get them twice

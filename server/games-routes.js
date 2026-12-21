@@ -395,6 +395,10 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     if (info.on) {
       const agentOk = playit.status().agent.running;
       add('playit-Agent läuft', agentOk, agentOk ? '' : 'Den Server einmal stoppen und starten.');
+      if (agentOk) {
+        const pg = await playit.pingPlayit(true).catch(() => null);
+        if (pg) add(`Verbindung zu playit.gg${pg.api === null ? '' : ` (${pg.api} ms, Schwankung ${pg.jitter} ms, Verluste ${pg.loss} %)`}`, pg.level !== 'hoch' && pg.api !== null, pg.api === null ? 'playit.gg ist vom Server aus nicht erreichbar. Prüf die Internetverbindung des Servers.' : pg.hint);
+      }
       try {
         const run = await playit.api('/v1/agents/rundata');
         const mine = run.tunnels.filter(t => t.name.startsWith(`panel-${id}-`));
@@ -426,7 +430,9 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       hint,
       needs,
     ].filter(Boolean).join('\n');
-    return { checks, share, address, join };
+    const bad = checks.find(c => !c.ok);
+    const verdict = bad ? `${bad.name}${bad.note ? `: ${bad.note}` : ''}` : 'Alles in Ordnung';
+    return { checks, share, address, join, verdict };
   }));
 
   playit.onLinked(id => reach(id, 'playit')); // right after the claim: tunnels for the game the user linked from

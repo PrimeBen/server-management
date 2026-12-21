@@ -43,11 +43,12 @@ function fakeApi(opts = {}) {
         await new Promise(r => setTimeout(r, 5)); // let concurrent callers overlap
         // pending tunnels get their address on the next poll
         while (pending.length) { const p = pending.shift(); tunnels.push({ id: p.id, name: p.name, display_address: `ab-cd.gl.at.ply.gg:${40000 + tunnels.length}` }); }
-        return ok({ agent_id: 'agent-1', tunnels, pending: [], permissions: { is_self_managed: true } });
+        return ok({ agent_id: 'agent-1', tunnels, pending: [], permissions: { is_self_managed: true }, account_features: { regional_tunnels: !!opts.regional } });
       }
       if (req.url === '/tunnels/create') {
         if (tooOld === Infinity || tooOld-- > 0) return fail('AgentVersionTooOld');
         if (b.port_type !== 'udp' && !b.tunnel_type) return fail('RequiresPlayitPremium');
+        if (b.alloc && opts.badRegion === b.alloc.details?.region) return fail('RegionNotAvailable');
         pending.push({ id: 'tunnel-' + calls.length, name: b.name });
         return ok({ id: 'tunnel-' + calls.length });
       }
@@ -334,5 +335,35 @@ test('playit: ping measures TCP connect time, caches for 15 s, says why the rela
     assert.equal(p.relay, null);
     assert.match(p.relayNote, /Agent läuft nicht|nur für TCP/);
     assert.equal(await playit.pingPlayit(), p, 'cached');
+    assert.equal(p.loss, 0);
+    assert.ok(p.jitter >= 0 && ['gut', 'ok', 'hoch'].includes(p.level));
   } finally { f.server.close(); }
+});
+
+test('playit: region is sent only when the account may pick one; a refused region falls back to automatic once', async () => {
+  const udp = (key, name) => [{ key, name, portType: 'udp', tunnelType: null, localPort: 1000 }];
+  const allocs = f => f.calls.filter(c => c.path === '/tunnels/create').map(c => c.body.alloc);
+  fs.mkdirSync(path.join(process.env.MXB_DATA, 'playit'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.MXB_DATA, 'playit', 'playit.toml'), 'secret_key = "abc123"\n');
+  assert.throws(() => playit.setRegion('mars'), /Standort/);
+  playit.setRegion('germany');
+  let f = await fakeApi({ regional: false });
+  try {
+    await playit.ensureTunnels('custom', udp('a', 'panel-custom-a'));
+    assert.deepEqual(allocs(f), [null], 'free account: no alloc');
+    assert.equal(playit.status().regional, false);
+  } finally { f.server.close(); }
+  f = await fakeApi({ regional: true });
+  try {
+    await playit.ensureTunnels('custom', udp('b', 'panel-custom-b'));
+    assert.deepEqual(allocs(f), [{ type: 'region', details: { region: 'germany' } }]);
+    assert.equal(playit.status().regional, true);
+  } finally { f.server.close(); }
+  f = await fakeApi({ regional: true, badRegion: 'germany' });
+  try {
+    await playit.ensureTunnels('custom', udp('c', 'panel-custom-c'));
+    assert.deepEqual(allocs(f), [{ type: 'region', details: { region: 'germany' } }, null]);
+    assert.match(playit.status().regionNote, /Deutschland.*automatisch/);
+  } finally { f.server.close(); }
+  playit.setRegion('');
 });

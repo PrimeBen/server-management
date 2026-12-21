@@ -453,6 +453,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <h2 class="block">playit-Tunnel</h2>
       <p class="muted">Alle Tunnel, die das Panel in deinem playit-Konto angelegt hat. Eigene Tunnel sind z. B. für Dynmap (TCP 8123), Simple Voice Chat (UDP 24454) oder einen Webserver. Tunnel brauchen keine Portfreigabe im Router. TCP-Tunnel gibt es bei playit.gg nur mit Premium.</p>
       <p class="muted" id="ptPing"></p>
+      <div id="ptRegion"></div>
       <div id="ptList"></div>
       <form id="ptForm" class="cfg narrow" hidden>
         <label>Name <input name="name" maxlength="24" pattern="[A-Za-z0-9\-]{1,24}" placeholder="dynmap" required></label>

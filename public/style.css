@@ -402,3 +402,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* Versionswahl: Checkbox in .row nicht auf 200px aufziehen */
 .row label.check { flex: none; white-space: nowrap; }
 .row label.check input[type="checkbox"] { flex: none; width: auto; }
+
+/* playit: Standortwahl */
+.region-pick { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+.region-pick select { width: auto; }

@@ -1444,6 +1444,18 @@ function tickClaim() {
     s.textContent = `seit ${mmss(now - c.since)}` + (c.state === 'wartet' ? ` · Link gilt noch ${Math.max(0, Math.ceil((c.expires - now) / 60e3))} Min.` : '');
   }
 }
+// ---- playit location: only when the account may pick one (regional_tunnels) ----
+function regionHTML(p) {
+  if (!p.regional) return '';
+  const opts = ['', ...Object.keys(p.regions || {})].map(k => `<option value="${esc(k)}"${k === p.region ? ' selected' : ''}>${esc(k ? p.regions[k] : 'Automatisch')}</option>`).join('');
+  return `<label class="region-pick">Standort <select data-region>${opts}</select></label>
+    <p class="muted">Gilt für neu angelegte Tunnel. Vorhandene bleiben, wo sie sind.</p>${p.regionNote ? `<p class="err">${esc(p.regionNote)}</p>` : ''}`;
+}
+document.addEventListener('change', async e => {
+  if (!e.target.matches('[data-region]')) return;
+  try { await post('/api/playit/region', { region: e.target.value }); } catch (err) { alert(err.message); }
+  if ($('#ptRegion')) loadTunnels(); else renderReach(true);
+});
 function playitBlock(p, id, info) {
   const c = p.claim;
   const addrs = Object.values(info?.on ? info.ports || {} : {}).map(x => x.address);
@@ -1485,6 +1497,7 @@ function playitBlock(p, id, info) {
     ${mine ? `<p class="err">${esc(mine)}</p>` : ''}
     ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Der Port hat sich geändert. Starte den Server neu.</p>' : ''}
     ${addrs.length ? `<ul class="addr-list">${addrs.map(a => `<li><span class="addr">${esc(a)}</span><button class="btn small" data-copy-text="${esc(a)}">Kopieren</button></li>`).join('')}</ul>` : ''}
+    ${regionHTML(p)}
     <div class="row">
       <button class="btn${addrs.length ? '' : ' primary'}" data-mode="playit" data-id="${id}">${addrs.length ? 'Tunnel prüfen' : 'Über playit.gg'}</button>
       <button class="btn" data-mode="router" data-id="${id}">Über den Router</button>
@@ -1679,6 +1692,7 @@ async function runCheck(id, el) {
     const r = await api(`/api/g/${id}/check`);
     el.innerHTML = `<ul class="checks">${r.checks.map(c => `<li class="${c.ok ? 'ok' : ''}">${esc(c.name)}${!c.ok && c.note ? ` <span class="muted">– ${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>
       ${r.join ? `<p><a class="btn primary" href="${esc(safeUrl(r.join))}" target="_blank" rel="noopener">Im Content Manager beitreten</a></p>` : ''}
+      <p class="${r.verdict === 'Alles in Ordnung' ? '' : 'err'}">${esc(r.verdict)}</p>
       <p class="muted">Zum Weiterschicken an deine Freunde:</p>
       <textarea rows="4" readonly>${esc(r.share)}</textarea>
       <button class="btn small" type="button" data-copy>Kopieren</button>`;
@@ -2027,8 +2041,8 @@ let pingData = null, pingTimer = null;
 const pingWord = ms => (ms < 60 ? 'gut' : ms < 120 ? 'ok' : 'hoch');
 function pingText() {
   if (!pingData) return '';
-  const { api: a, relay, relayHost, relayNote } = pingData;
-  let t = a === null ? 'Ping zu playit.gg: keine Antwort' : `Ping zu playit.gg: ${a} ms, ${pingWord(a)}`;
+  const { api: a, jitter, loss, level, relay, relayHost, relayNote } = pingData;
+  let t = a === null ? 'Ping zu playit.gg: keine Antwort' : `Ping ${a} ms, Schwankung ${jitter} ms, Verluste ${loss} % (${level})`;
   if (relayHost) t += relay === null ? ` · ${relayHost}: keine Antwort` : ` · ${relayHost}: ${relay} ms, ${pingWord(relay)}`;
   else if (relayNote) t += ` · Relay: ${relayNote}`;
   return t;
@@ -2037,7 +2051,7 @@ function showPing() {
   const t = pingText();
   document.querySelectorAll('[data-ping]').forEach(el => { el.textContent = t ? ` · ${t}` : ''; el.title = 'Verbindungszeit vom Server zu playit.gg, nicht der Ping der Spieler'; });
   const s = $('#ptPing');
-  if (s) s.textContent = t ? `${t}. Gemessen wird die Verbindungszeit vom Server zu playit.gg, nicht der Ping der Spieler.` : '';
+  if (s) s.textContent = t ? `${t}. Gemessen wird die Verbindungszeit vom Server zu playit.gg, nicht der Ping der Spieler.${pingData?.hint ? ' ' + pingData.hint : ''}` : '';
 }
 async function refreshPing(fresh) {
   try { pingData = await api('/api/playit/ping' + (fresh ? '?fresh=1' : '')); showPing(); } catch {}
@@ -2055,6 +2069,7 @@ async function loadTunnels() {
   let r;
   try { r = await api('/api/playit/tunnels'); } catch (e) { return setState($('#ptState'), e.message, 'bad'); }
   $('#ptForm').hidden = !r.linked;
+  setHTML($('#ptRegion'), r.linked ? regionHTML(r) : '');
   if (!r.linked) return setHTML($('#ptList'), '<p class="muted">playit.gg ist noch nicht verbunden. Verbinde es auf der Seite eines Spiels unter „Erreichbarkeit“.</p>');
   setHTML($('#ptList'), r.tunnels.length ? `<ul class="addr-list pt-list">${r.tunnels.map(t => {
     const label = t.kind === 'game' ? `${esc(PT_GAME[t.game] || t.game)} (vom Panel)` : `${esc(t.name)}${t.proto ? ` · ${PT_PROTO[t.proto]} ${t.port}` : ''}`;
