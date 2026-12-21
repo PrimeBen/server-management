@@ -436,6 +436,15 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       const wrong = g.tunnels().filter(t => t.localPort == null).map(t => info.ports?.[t.key]?.port).filter(p => p && !have.has(p));
       add('Server nutzt den Port des Tunnels', !wrong.length, wrong.length
         ? `Der Tunnel leitet auf Port ${wrong.join(', ')}, der Server ist auf einen anderen eingestellt. Klick unter „Erreichbarkeit“ auf „Tunnel prüfen“ und starte den Server danach neu.` : '');
+      // Content Manager reads the server info over HTTP at the same IP as the game: do what it does, through the public address
+      const http = info.ports?.http?.address, game = info.ports?.game?.address;
+      if (running && http && game) {
+        const ip = h => require('dns').promises.lookup(String(h).replace(/:\d+$/, ''), { family: 4 }).then(r => r.address, () => '');
+        const [a, b] = await Promise.all([ip(game), ip(http)]);
+        if (a && b) add('HTTP- und Spiel-Tunnel haben dieselbe IP', a === b, a === b ? '' : `Spiel: ${a}, HTTP: ${b}. Der Link für Content Manager braucht eine IP für beides. Hol die Tunnel unter „Erreichbarkeit“ neu.`);
+        const r = await fetch(`http://${http}/INFO`, { signal: AbortSignal.timeout(6000) }).then(x => x.ok ? 'ok' : `Antwort ${x.status}`).catch(e => e.name === 'TimeoutError' ? 'Keine Antwort (Zeitlimit)' : e.message);
+        add('Content Manager kann die Server-Infos abrufen', r === 'ok', r === 'ok' ? '' : `${r}. Prüf, ob der HTTP-Tunnel bei playit.gg besteht (TCP braucht Premium) und der Server auf dem Tunnel-Port läuft.`);
+      }
     } else if (process.platform !== 'win32') {
       // Without playit: ask the router (read only) whether the port is forwarded here; a private address means CGNAT.
       try {
