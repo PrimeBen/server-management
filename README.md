@@ -165,6 +165,10 @@ Einstellungen für den Dienst (`MXB_…`) trägst du mit `sudo systemctl edit mx
 - Das Update im Panel ist bisher nur mit Test-Repositories getestet, noch nicht als Dienst auf einem echten Server. Klappt es nicht, aktualisiere von Hand wie unter „Aktualisieren“ beschrieben.
 - Für `allowed_bikes` nimmt das Panel den Dateinamen des Bikes. Weicht die interne ID davon ab, trag sie unter „Server“ in der Konfigurationsdatei von Hand ein.
 
+## Discord-Bot (vorbereitet)
+
+Ein Bot, mit dem Leute auf deinem Discord-Server per `/server status`, `/server start`, `/server stop` (mit Rückfrage), `/server restart` und `/spieler` die Spielserver steuern. Er ist fertig, aber ausgeschaltet: ohne `MXB_DISCORD_BOT=1` lädt das Panel ihn nicht und zeigt nichts davon. Die Anbindung an Discord ist noch **nicht** mit echtem Discord getestet. Einrichtung Schritt für Schritt, Sicherheit und Einschalten: [docs/discord-bot.md](docs/discord-bot.md).
+
 ## App aufs Handy (vorbereitet)
 
 Das Panel lässt sich als App auf den Startbildschirm legen. Das ist ausgeschaltet und ändert nichts, solange du es nicht einschaltest:
