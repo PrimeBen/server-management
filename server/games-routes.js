@@ -458,8 +458,19 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     ].filter(Boolean).join('\n');
     const bad = checks.find(c => !c.ok);
     const verdict = bad ? `${bad.name}${bad.note ? `: ${bad.note}` : ''}` : 'Alles in Ordnung';
-    return { checks, share, address, join, verdict };
+    return { checks, share, address, join, verdict, joinFile: !!g.joinFile && !!address };
   }));
+
+  // MX Bikes: Beitreten.bat with the playit address as IP (the in-game server list cannot reach a server behind a tunnel)
+  app.get('/api/g/:id/join-file', async (req, res) => {
+    try {
+      const g = get(req.params.id);
+      if (!g.joinFile) throw new Error('Gibt es für dieses Spiel nicht');
+      const info = playit.gameInfo(g.id);
+      const text = await g.joinFile(info.on ? Object.values(info.ports || {})[0]?.address : '');
+      res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="Beitreten.bat"' }).send(text);
+    } catch (e) { res.status(400).json({ error: publicMessage(e) }); }
+  });
 
   playit.onLinked(id => reach(id, 'playit')); // right after the claim: tunnels for the game the user linked from
   if (playit.status().linked) playit.startAgent().catch(e => console.error('playit:', e.message));

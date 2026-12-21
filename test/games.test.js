@@ -98,3 +98,17 @@ test('MX Bikes connect hint: -directconnect with IP and the playit port, no menu
   assert.doesNotMatch(h, /Direkt verbinden/);
   assert.match(mx.connectHint(null), /-directconnect IP:Port/);
 });
+
+test('MX Bikes Beitreten.bat: steam URL with IP and playit port, name looked up, password and missing address refused', async () => {
+  const gameDir = fs.mkdtempSync(path.join(process.env.MXB_DATA, 'mx-'));
+  store.save({ gameDir, configFile: 'dedicated.ini' });
+  fs.writeFileSync(path.join(gameDir, 'dedicated.ini'), '[connection]\nname = X\npassword =\n');
+  const bat = await mx.joinFile('147.185.221.20:12345');
+  assert.match(bat, /^@echo off\r\n/);
+  assert.ok(bat.includes('start "" "steam://run/655500//-directconnect%%20147.185.221.20:12345/"'), 'a batch file needs %% for a literal %');
+  assert.match(await mx.joinFile('localhost:5000'), /-directconnect%%20(127\.0\.0\.1|\d+\.\d+\.\d+\.\d+):5000/); // a name is turned into its IP
+  await assert.rejects(() => mx.joinFile(''), /öffentliche Adresse/);
+  await assert.rejects(() => mx.joinFile('kein-name.invalid:5000'), /nachschlagen/);
+  fs.writeFileSync(path.join(gameDir, 'dedicated.ini'), '[connection]\nname = X\npassword = geheim\n');
+  await assert.rejects(() => mx.joinFile('147.185.221.20:12345'), /Beitrittspasswort/);
+});

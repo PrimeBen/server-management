@@ -10,6 +10,8 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 - Minecraft: Import von einem Exaroton-Server (auf der Seite „Dateien“). Eine ZIP genügt: Das Panel findet die Welt (Ordner mit `level.dat`), den Ordner `config` und die Dateien `server.properties`, `whitelist.json`, `banned-players.json` und `server-icon.png` und zeigt, was es übernimmt. Die Welt ersetzt die jetzige nach einem automatischen Backup. Mods und OP-Liste bleiben unberührt. Port und Weltordner bleiben die des Panels, Exarotons `management-server-*` kommt nicht mit. Ein Resource-Pack steht in der `server.properties` und kommt damit mit. Ist die Welt neuer als der Server, steht eine Warnung da ([docs/exaroton-import.md](docs/exaroton-import.md)).
 - Panel: Unter „Anmeldungen“ lässt sich einschalten, dass das Passwort bei jedem Öffnen (neuer Tab, neu gestarteter Browser) verlangt wird. Standard bleibt wie bisher.
 
+- MX Bikes: Unter „Verbindung prüfen“ gibt es `Beitreten.bat` für Freunde. Ein Doppelklick startet MX Bikes über Steam mit `-directconnect` und der IP des playit-Tunnels. Der Serverbrowser im Spiel erreicht einen Server hinter playit nicht, die Datei umgeht das. Mit Beitrittspasswort geht sie nicht, weil das Spiel dort kein Passwort senden kann.
+
 ### Verbessert
 
 - Assetto Corsa: Vor dem Start prüft das Panel, ob UDP/TCP 9600 und HTTP 8081 frei sind, und nennt sonst den belegten Port samt Befehl zum Finden (`sudo ss -tulpn`). Vorher stürzte der Server mit „address already in use“ ab und das Panel meldete nur „beendet (Code 0)“.

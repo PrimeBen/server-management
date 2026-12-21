@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
+const dns = require('dns').promises;
+const netIsIP = require('net').isIPv4;
 const store = require('../store');
 const ini = require('../ini');
 const resources = require('../resources');
@@ -259,12 +261,24 @@ const connectHint = address => {
     : `${how}: -directconnect IP:Port (die Adresse des Servers, als IP und nicht als Name). Das geht nur ohne Beitrittspasswort.`;
 };
 
+// Beitreten.bat for friends: starts MX Bikes through Steam with -directconnect (steam://run/<app>//<options>/). Batch files need % doubled.
+// The game takes an IP, not a name, and cannot send a password, so the name is looked up here and a server password is refused.
+async function joinFile(address) {
+  const m = String(address || '').match(/^([\w.-]+):(\d{1,5})$/);
+  if (!m) throw new Error('Es gibt noch keine öffentliche Adresse. Verbinde den Server zuerst mit playit.gg (Erreichbarkeit).');
+  if (password()) throw new Error('Der Server hat ein Beitrittspasswort, und „-directconnect“ kann keins senden. Entferne das Passwort unter „Server“, dann geht die Datei.');
+  const ip = netIsIP(m[1]) ? m[1] : (await dns.resolve4(m[1]).catch(() => []))[0];
+  if (!ip) throw new Error(`Die IP von ${m[1]} lässt sich gerade nicht nachschlagen. Versuch es gleich noch einmal.`);
+  return ['@echo off', 'rem MX Bikes beenden, dann diese Datei starten. Verbindet mit dem Server.',
+    `start "" "steam://run/655500//-directconnect%%20${ip}:${m[2]}/"`, ''].join('\r\n');
+}
+
 module.exports = {
   id: 'mxbikes',
   name: 'MX Bikes',
   proc,
   start, stop, command, checks, waitReady,
-  tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint,
+  tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint, joinFile,
   // MX-only, used by mxbikes-routes.js and the connection check
   password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR, LIVE_PORT, ADMIN_PORT,
 };
