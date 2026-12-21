@@ -398,3 +398,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 
 /* Welt & Regeln: Regeln sind ausgegraut, solange der Server aus ist */
 .wgrid[inert] { opacity: .55; }
+
+/* Versionswahl: Checkbox in .row nicht auf 200px aufziehen */
+.row label.check { flex: none; white-space: nowrap; }
+.row label.check input[type="checkbox"] { flex: none; width: auto; }

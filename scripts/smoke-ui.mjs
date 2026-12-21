@@ -5,6 +5,7 @@ import http from 'http';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,6 +17,12 @@ const bad = (where, msg) => { findings.push(`${where}: ${msg}`); console.log('FI
 
 // ---- fake third-party hosts
 const hits = [];
+const h = (alg, b) => crypto.createHash(alg).update(b).digest('hex');
+const OLD = Buffer.from('xlithium-1.0.jar'), NEW = Buffer.from('lithium-2.0-bytes');
+const ptunnels = []; let pid = 0;
+const v1 = { id: 'v1', project_id: 'AAA', version_number: '1.0', version_type: 'release', date_published: '2026-01-01', name: 'Lithium', dependencies: [], files: [] };
+const v2 = port => ({ id: 'v2', project_id: 'AAA', version_number: '2.0', version_type: 'release', date_published: '2026-02-01', name: 'Lithium', dependencies: [],
+  files: [{ url: `http://127.0.0.1:${port}/dl/l2.jar`, filename: 'lithium-2.0.jar', primary: true, hashes: { sha1: h('sha1', NEW), sha512: h('sha512', NEW) } }] });
 const fake = http.createServer((req, res) => {
   hits.push(req.method + ' ' + req.url);
   const u = new URL(req.url, 'http://x');
@@ -25,9 +32,23 @@ const fake = http.createServer((req, res) => {
   if (u.pathname === '/fabric/versions/installer') return json([{ version: '1.0.1', stable: true }]);
   if (u.pathname === '/mojang/manifest.json') return json({ versions: [] });
   if (u.pathname.startsWith('/modrinth/search')) return json({ hits: [{ project_id: 'AAA', title: 'Fake Mod', description: 'd', downloads: 5, icon_url: null, categories: ['utility'] }], total_hits: 1 });
-  if (u.pathname.startsWith('/modrinth/version_files')) return json({});
+  if (u.pathname === '/modrinth/version_files') return json({ [h('sha512', OLD)]: v1 });
+  if (u.pathname === '/modrinth/version_files/update') return json({ [h('sha512', OLD)]: v2(fake.address().port) });
+  if (u.pathname === '/modrinth/project/AAA/version') return json([v2(fake.address().port)]);
+  if (u.pathname === '/modrinth/version/v2') return json(v2(fake.address().port));
+  if (u.pathname === '/modrinth/project/AAA') return json({ id: 'AAA', title: 'Lithium', description: 'Schneller', icon_url: null });
+  if (u.pathname === '/dl/l2.jar') return res.end(NEW);
   if (u.pathname.startsWith('/modrinth/projects')) return json([]);
-  if (u.pathname.startsWith('/playit')) { res.statusCode = 401; return json({ status: 'fail', data: 'no' }); }
+  if (u.pathname.startsWith('/playit')) {
+    const ok = d => json({ status: 'success', data: d });
+    let body = ''; req.on('data', c => body += c); return req.on('end', () => {
+      const b = body ? JSON.parse(body) : {};
+      if (u.pathname.endsWith('/rundata')) return ok({ agent_id: 'ag1', tunnels: ptunnels, pending: [], permissions: { is_self_managed: true } });
+      if (u.pathname.endsWith('/tunnels/create')) { ptunnels.push({ id: 't' + ++pid, name: b.name, display_address: `abc${pid}.example.test:${20000 + pid}` }); return ok({ id: 't' + pid }); }
+      if (u.pathname.endsWith('/tunnels/delete')) { const i = ptunnels.findIndex(t => t.id === b.tunnel_id); if (i >= 0) ptunnels.splice(i, 1); return ok({}); }
+      res.statusCode = 404; json({ status: 'fail', data: 'NotFound' });
+    });
+  }
   res.statusCode = 404; res.end('{}');
 });
 await new Promise(r => fake.listen(0, '127.0.0.1', r));
@@ -39,7 +60,10 @@ const mcDir = path.join(data, 'games', 'minecraft');
 fs.mkdirSync(path.join(mcDir, 'server', 'mods'), { recursive: true });
 fs.writeFileSync(path.join(mcDir, 'state.json'), JSON.stringify({ mcVersion: '1.21.4', loaderVersion: '0.16.9' }));
 fs.writeFileSync(path.join(mcDir, 'server', 'fabric-server-launch.jar'), '');
-for (const n of ['lithium-1.0.jar', 'odd [name] ä&.jar', 'off.jar.disabled']) fs.writeFileSync(path.join(mcDir, 'server', 'mods', n), 'x' + n);
+fs.writeFileSync(path.join(mcDir, 'server', 'mods', 'lithium-1.0.jar'), OLD);
+for (const n of ['odd [name] ä&.jar', 'off.jar.disabled']) fs.writeFileSync(path.join(mcDir, 'server', 'mods', n), 'x' + n);
+fs.mkdirSync(path.join(data, 'playit'), { recursive: true });
+fs.writeFileSync(path.join(data, 'playit', 'playit.toml'), 'secret_key = "abcdef0123456789"\n');
 fs.writeFileSync(path.join(mcDir, 'server', 'server.properties'), 'motd=Hallo\nmax-players=10\ndifficulty=normal\ngamemode=survival\n');
 fs.writeFileSync(path.join(mcDir, 'mods.json'), JSON.stringify({ AAA: { file: 'lithium-1.0.jar', title: 'Lithium', version: '1.0', versionId: 'v1', hash: 'h', icon: '', description: 'Schneller' } }));
 const port = 18000 + Math.floor(Math.random() * 2000);
@@ -70,6 +94,7 @@ ws.onmessage = m => {
 const send = (m, pa = {}) => new Promise(r => { pend[++id] = r; ws.send(JSON.stringify({ id, method: m, params: pa })); });
 const ev = async e => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result?.value;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+ws.addEventListener('message', m => { const d = JSON.parse(m.data); if (d.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true }); });
 for (const d of ['Runtime', 'Network', 'Log', 'Page']) await send(d + '.enable');
 await send('Network.setCookie', { name: 'mxbp', value: token, url: B });
 const shot = async name => { // whole page height (main scroll area), capped
@@ -141,6 +166,31 @@ for (const theme of ['dark', 'light']) {
     }
   }
 }
+// ---- scenarios with real input
+const val = (sel, v) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+const txt = sel => ev(`document.querySelector(${JSON.stringify(sel)})?.innerText`);
+await viewport(1440, 1000);
+where = 'scenario playit'; await send('Page.navigate', { url: B + '/#settings' }); await wait(2500);
+await val('#ptForm [name=name]', 'dynmap'); await val('#ptForm [name=port]', '8123');
+await ev(`document.querySelector('#ptForm').requestSubmit()`); await wait(1500);
+if (!/dynmap/.test(await txt('#ptList') || '')) bad(where, 'custom tunnel not listed: ' + await txt('#ptList') + ' / ' + await txt('#ptState'));
+if (!/Tunnel angelegt/.test(await txt('#ptState') || '')) bad(where, 'no success text: ' + await txt('#ptState'));
+if (await ev(`document.querySelector('#ptForm [name=name]').value`) !== '') bad(where, 'form not reset');
+await shot('scenario-playit');
+await val('#ptForm [name=name]', 'x y'); await val('#ptForm [name=port]', '99999');
+if (await ev(`document.querySelector('#ptForm').checkValidity()`)) bad(where, 'invalid tunnel input accepted by form');
+await ev(`document.querySelector('[data-pt-del]').click()`); await wait(1500);
+if (/dynmap/.test(await txt('#ptList') || '')) bad(where, 'tunnel not removed');
+where = 'scenario mods'; await send('Page.navigate', { url: B + '/#g/minecraft/content' }); await wait(3000);
+console.log('mods list:', (await txt('#mcMods'))?.replace(/\s+/g, ' ').slice(0, 300));
+await val('#mmFilter', 'odd'); await wait(300);
+if ((await ev(`document.querySelectorAll('#mmList > *').length`)) !== 1) bad(where, 'filter did not narrow the list');
+await val('#mmFilter', ''); await wait(300);
+// the generic click pass already ran "Alle aktualisieren": the list must show 2.0 with a rollback, and rollback must bring 1.0 back
+if (!/Lithium\s*2\.0/.test(await txt('#mmList') || '')) bad(where, 'update-all did not leave Lithium 2.0: ' + await txt('#mmList'));
+await ev(`document.querySelector('[data-mm=rollback]')?.click()`); await wait(2500);
+if (!/Lithium\s*1\.0/.test(await txt('#mmList') || '')) bad(where, 'rollback did not bring 1.0 back: ' + await txt('#mmList') + ' / ' + await txt('#mmState'));
+await shot('scenario-mods');
 ws.close(); edge.kill(); panel.kill('SIGKILL'); fake.close();
 if (/Error|Unhandled/.test(panelOut)) bad('panel stderr', panelOut.slice(0, 500));
 console.log('screenshots:', out, '\nfake hits:', hits.length, '\nfindings:', findings.length);
