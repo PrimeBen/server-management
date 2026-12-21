@@ -7,16 +7,16 @@ const { due, validate } = require('../server/schedule');
 const pkt = (...lines) => Buffer.from(lines.map(l => l + '\n').join(''));
 
 // A fake dedicated server speaking the documented UDP protocol.
-function fakeServer(port, onMessage) {
+function fakeServer(onMessage) {
   const sock = dgram.createSocket('udp4');
   sock.on('message', (buf, rinfo) => onMessage(buf.toString().split('\n'), (...l) => sock.send(pkt(...l), rinfo.port, rinfo.address)));
-  return new Promise(r => sock.bind(port, '127.0.0.1', () => r(sock)));
+  return new Promise(r => sock.bind(0, '127.0.0.1', () => r(sock)));
 }
 
 test('live timing: handshake, ACK and rider data', async () => {
   const seen = [];
   let acked = false;
-  const srv = await fakeServer(54921, (lines, reply) => {
+  const srv = await fakeServer((lines, reply) => {
     seen.push(lines[0]);
     if (lines[0] === 'CONNECT') reply(lines[1] === 'pw' ? 'OK' : 'WRONGPASSWORD');
     if (lines[0] === 'START') reply('MSG', '1',
@@ -30,7 +30,7 @@ test('live timing: handshake, ACK and rider data', async () => {
       'LAP', '9', '1', '120000', '58000', '20000', '40000', '15', '');
     if (lines[0] === 'ACK' && lines[1] === '1') acked = true;
   });
-  const live = new LiveTiming(54921, 'pw');
+  const live = new LiveTiming(srv.address().port, 'pw');
   const state = await new Promise(r => live.on('update', r));
   await new Promise(r => setTimeout(r, 100));
   live.close(); srv.close();
@@ -45,11 +45,11 @@ test('live timing: handshake, ACK and rider data', async () => {
 
 test('remote admin: command is sent as CMD id MSG text and resolved on ACK', async () => {
   let got;
-  const srv = await fakeServer(54931, (lines, reply) => {
+  const srv = await fakeServer((lines, reply) => {
     if (lines[0] === 'CONNECT') reply('OK');
     if (lines[0] === 'CMD') { got = lines.slice(0, 4); reply('ACK', lines[1]); }
   });
-  const admin = new RemoteAdmin(54931, 'x');
+  const admin = new RemoteAdmin(srv.address().port, 'x');
   await new Promise(r => setTimeout(r, 150));
   await admin.say('!kick #7');
   admin.close(); srv.close();
@@ -58,11 +58,11 @@ test('remote admin: command is sent as CMD id MSG text and resolved on ACK', asy
 
 test('remote admin: a command the server never ACKs is rejected and frees the queue', async () => {
   const cmds = [];
-  const srv = await fakeServer(54932, (lines, reply) => {
+  const srv = await fakeServer((lines, reply) => {
     if (lines[0] === 'CONNECT') reply('OK');
     if (lines[0] === 'CMD') { cmds.push(lines[3]); if (lines[3] === 'second') reply('ACK', lines[1]); }
   });
-  const admin = new RemoteAdmin(54932, 'x');
+  const admin = new RemoteAdmin(srv.address().port, 'x');
   await new Promise(r => setTimeout(r, 150));
   await assert.rejects(admin.say('first', 300));
   await admin.say('second', 3000);
@@ -71,8 +71,8 @@ test('remote admin: a command the server never ACKs is rejected and frees the qu
 });
 
 test('remote admin: close() with pending commands does not throw later (regression)', async () => {
-  const srv = await fakeServer(54941, (lines, reply) => { if (lines[0] === 'CONNECT') reply('OK'); });
-  const admin = new RemoteAdmin(54941, 'x');
+  const srv = await fakeServer((lines, reply) => { if (lines[0] === 'CONNECT') reply('OK'); });
+  const admin = new RemoteAdmin(srv.address().port, 'x');
   await new Promise(r => setTimeout(r, 150));
   const crashes = [];
   const onCrash = e => crashes.push(e.code || e.message);
@@ -108,12 +108,12 @@ test('schedule: overnight stop belongs to the next day', () => {
 test('live timing: a resent MSG with the same id is acknowledged but not counted twice', async () => {
   let sent = 0;
   const msg = ['MSG', '5', 'LAP', '3', '0', '60000', '61000', '1', '2', '3', ''];
-  const srv = await fakeServer(54951, (lines, reply) => {
+  const srv = await fakeServer((lines, reply) => {
     if (lines[0] === 'CONNECT') reply('OK');
     if (lines[0] === 'START') { reply(...msg); reply(...msg); }
     if (lines[0] === 'ACK') sent++;
   });
-  const live = new LiveTiming(54951, '');
+  const live = new LiveTiming(srv.address().port, '');
   await new Promise(r => setTimeout(r, 300));
   const laps = live.state.riders['3']?.laps;
   live.close(); srv.close();
@@ -122,11 +122,11 @@ test('live timing: a resent MSG with the same id is acknowledged but not counted
 });
 
 test('live timing: packets from other hosts are ignored, a local answer from another port counts, rider "__proto__" pollutes nothing', async () => {
-  const srv = await fakeServer(54923, (lines, reply) => {
+  const srv = await fakeServer((lines, reply) => {
     if (lines[0] === 'CONNECT') reply('OK');
     if (lines[0] === 'START') reply('DATA', 'ENTRY', '__proto__', 'x', 'polluted', '', '');
   });
-  const live = new LiveTiming(54923, 'pw');
+  const live = new LiveTiming(srv.address().port, 'pw');
   await new Promise(r => live.on('update', r));
   // a sender that is not 127.0.0.1 (another loopback address stands in for a remote host)
   const other = dgram.createSocket('udp4');
