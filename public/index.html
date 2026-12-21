@@ -112,6 +112,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
             <label>Max. Spieler <input name="connection.maxclient" type="number" placeholder="Standard" min="2" max="50"></label>
             <label>Passwort zum Beitreten <input name="connection.password" placeholder="leer = offen für alle" autocomplete="off"></label>
             <label>Admin-Passwort <input name="connection.admin_password" type="password" autocomplete="new-password"></label>
+            <p class="muted wide">Im Spiel: Admin-Passwort in der Serverliste unten rechts ins Passwortfeld eintragen und dann joinen. Wer über „Beitreten.bat“ (-directconnect) kommt, kann kein Passwort senden: Ihn machst du auf der Seite „Live“ mit „Admin“ neben seinem Namen zum Admin.</p>
             <label>Port <input name="gamePort" type="number" placeholder="54210" min="1024" max="65535"></label>
             <div class="form-end"><button class="btn primary" type="submit" disabled>Speichern</button></div>
           </form>

@@ -140,11 +140,18 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       kick: target && `!kick ${target}`,
       ban: target && `!eject ${target}`,
       session: SESSIONS.includes(session) && `!start ${session}`,
+      makeadmin: target && `!admin ${target}`,
       message: typeof text === 'string' && text.trim() && text.replace(/[\r\n]/g, ' ').slice(0, 120),
     }[action];
     if (action === 'message' && cmd && cmd.trim().startsWith('!')) throw new Error('Befehle mit „!“ gehören in die Konsole unter „Server“');
     if (!cmd) throw new Error(action === 'message' ? 'Bitte eine Nachricht eingeben' : 'Unbekannte Aktion');
-    return { via: await game.command(cmd) };
+    // After a session command the live timing shows whether the server really switched (it confirms commands it does not carry out).
+    const seen = () => { const x = game.liveState()?.session; return x ? `${x.name}/${x.state}` : null; };
+    const before = action === 'session' ? seen() : null;
+    const via = await game.command(cmd);
+    if (before === null) return { via };
+    for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 400)); if (seen() !== before) return { via, changed: true }; }
+    return { via, changed: false };
   }));
 
 

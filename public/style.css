@@ -88,6 +88,7 @@ progress { width: 100%; max-width: 480px; height: 6px; accent-color: var(--text)
 .row input[type="file"] { flex: 1 1 220px; width: auto; }
 .row select { width: auto; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.grid2 > .wide { grid-column: 1 / -1; margin: 0; }
 .form-end { grid-column: 1 / -1; }
 details.more > summary { cursor: pointer; color: var(--text-2); padding: 8px 0; }
 details.more[open] > summary { margin-bottom: 8px; }

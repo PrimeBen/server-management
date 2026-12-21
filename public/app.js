@@ -974,6 +974,7 @@ function renderLive(st) {
     <td class="num">${lapTime(r.last)}</td>
     <td class="num best">${lapTime(r.best)}</td>
     <td class="acts">
+      <button class="btn small" data-admin="makeadmin" data-rider="${esc(r.num)}" aria-label="${esc(r.name)} zum Admin machen">Admin</button>
       <button class="btn small" data-admin="kick" data-rider="${esc(r.num)}" aria-label="${esc(r.name)} kicken">Kicken</button>
       <button class="btn small danger" data-admin="ban" data-rider="${esc(r.num)}" aria-label="${esc(r.name)} sperren">Sperren</button>
     </td>
@@ -984,16 +985,18 @@ async function adminAction(body, label) {
   try {
     const r = await post('/api/admin', body);
     if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Verbindung zum Remote-Admin kann das Panel nicht prüfen, ob es angekommen ist.`);
+    else if (r.changed === false) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt, aber die Session hat sich nicht geändert. Schreib im Spiel als Admin im Chat zum Vergleich: !start race1`, 'bad');
     else setState($('#adminState'), `${label}: vom Server bestätigt`, 'ok');
     return true;
   } catch (e) { setState($('#adminState'), e.message, 'bad'); return false; }
 }
-const ADMIN_LABELS = { session: 'Session starten', trackreset: 'Strecke zurücksetzen', restart: 'Event neu starten', kick: 'Kicken', ban: 'Sperren' };
+const ADMIN_LABELS = { makeadmin: 'Zum Admin machen', session: 'Session starten', trackreset: 'Strecke zurücksetzen', restart: 'Event neu starten', kick: 'Kicken', ban: 'Sperren' };
 $('#view-live').addEventListener('click', e => {
   const action = e.target.dataset.admin;
   if (!action) return;
-  const ask = { ban: 'Diesen Fahrer wirklich sperren?', restart: 'Das Event wirklich neu starten?', session: 'Die laufende Session beenden und die gewählte starten?' }[action];
+  const ask = { makeadmin: 'Diesem Fahrer Admin-Rechte geben? Er kann dann im Spiel kicken, sperren und Sessions starten.', ban: 'Diesen Fahrer wirklich sperren?', restart: 'Das Event wirklich neu starten?', session: 'Die laufende Session beenden und die gewählte starten?' }[action];
   if (ask && !confirm(ask)) return;
+  if (action === 'session') setState($('#adminState'), 'Wird gesendet …');
   adminAction({ action, rider: e.target.dataset.rider, session: $('#adminSession').value }, ADMIN_LABELS[action]);
 });
 $('#msgForm').addEventListener('submit', async e => {

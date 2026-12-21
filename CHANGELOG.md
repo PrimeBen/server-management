@@ -12,6 +12,9 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
 - MX Bikes: Unter „Verbindung prüfen“ gibt es `Beitreten.bat` für Freunde. Ein Doppelklick startet MX Bikes über Steam mit `-directconnect` und der IP des playit-Tunnels. Der Serverbrowser im Spiel erreicht einen Server hinter playit nicht, die Datei umgeht das. Mit Beitrittspasswort geht sie nicht, weil das Spiel dort kein Passwort senden kann.
 
+- MX Bikes: Auf der Seite „Live“ gibt es neben jedem Fahrer den Knopf „Admin“ (Chat-Befehl `!admin #Nummer`). Wer über `Beitreten.bat` kommt, kann kein Admin-Passwort senden und wird so zum Admin. Unter „Grundeinstellungen“ steht, wie das Admin-Passwort im Spiel benutzt wird.
+- MX Bikes: Nach „Session starten“ prüft das Panel mit dem Live-Timing, ob die Session wirklich gewechselt hat, und sagt es, wenn der Server den Befehl nur bestätigt.
+
 ### Verbessert
 
 - Assetto Corsa: Vor dem Start prüft das Panel, ob UDP/TCP 9600 und HTTP 8081 frei sind, und nennt sonst den belegten Port samt Befehl zum Finden (`sudo ss -tulpn`). Vorher stürzte der Server mit „address already in use“ ab und das Panel meldete nur „beendet (Code 0)“.

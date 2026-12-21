@@ -139,3 +139,15 @@ test('server form: "Standard" (empty) removes the key, other values and unknown 
     assert.match(text, /name\s*=\s*Test/);
   } finally { await p.stop(); }
 });
+
+test('admin: makeadmin needs a rider number, then goes through the same "server must run" gate as the other commands', async () => {
+  const { startPanel } = require('./panel-harness');
+  const p = await startPanel();
+  try {
+    const cookie = await p.login();
+    const post = body => p.json('POST', '/api/admin', body, { cookie });
+    assert.match((await post({ action: 'makeadmin', rider: 'abc' })).json().error, /Unbekannte Aktion/);
+    assert.match((await post({ action: 'makeadmin', rider: '7' })).json().error, /Server läuft nicht/);
+    assert.match((await post({ action: 'session', session: 'race1' })).json().error, /Server läuft nicht/);
+  } finally { await p.stop(); }
+});
