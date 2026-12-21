@@ -32,6 +32,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
 
 <div id="app" class="shell" hidden>
   <a class="skip" href="#main" id="skipLink">Zum Inhalt springen</a>
+  <p class="state ok upd-done" id="updDone" role="status" hidden>Update installiert</p>
   <aside class="side">
     <div class="plate" title="Port des Servers" id="plateNum">54210</div>
     <div class="power">
@@ -489,13 +490,15 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
 
       <div id="botSection" hidden>
         <h2 class="block">Discord-Bot</h2>
-        <p class="muted">Lässt Server per Discord-Befehl ansehen, starten und stoppen (/server, /spieler). Der Token ist ein Geheimnis: gib ihn nicht weiter, das Panel zeigt ihn nach dem Speichern nicht mehr an. Ohne eingetragene Personen oder Rollen darf niemand starten oder stoppen.</p>
+        <p class="muted">Lässt Server per Discord-Befehl ansehen, starten und stoppen (/mxbikes, /assetto, /minecraft, /server status). Der Token ist ein Geheimnis: gib ihn nicht weiter, das Panel zeigt ihn nach dem Speichern nicht mehr an. Ohne eingetragene Personen oder Rollen darf niemand starten oder stoppen.</p>
         <form id="botForm" class="cfg narrow">
           <label class="check"><input type="checkbox" name="enabled"> Bot einschalten</label>
           <label>Bot-Token <input type="password" name="token" autocomplete="off"></label>
           <p class="muted" id="botHint"></p>
           <label>Personen-IDs (Komma getrennt) <input name="allowedUsers" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Rollen-IDs (Komma getrennt) <input name="allowedRoles" autocomplete="off" placeholder="123456789012345678"></label>
+          <label>Kanal-ID für Statusmeldungen (leer = keine) <input name="statusChannel" autocomplete="off" placeholder="123456789012345678"></label>
+          <p class="muted">Der Bot schreibt dort, wenn ein Server startet, stoppt oder abstürzt (welche Ereignisse, stellst du unter „Benachrichtigungen“ ein). Der Kanal kann ein anderer sein als der, aus dem du Befehle schickst. Der Bot braucht dort das Recht „Nachrichten senden“. Kanal-ID: Rechtsklick auf den Kanal → ID kopieren.</p>
           <label class="check"><input type="checkbox" name="statusPublic"> Status darf jeder sehen</label>
           <div class="row"><button class="btn primary">Speichern</button><button class="btn" type="button" id="btnBotTest">Verbinden und testen</button></div>
           <p class="state" id="botState" role="status"></p>

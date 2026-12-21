@@ -231,3 +231,22 @@ test('MX-Admin-Befehle: nur Erlaubte, nur bei laufendem Server, feste Befehle, g
   m.tick(6000); assert.match((await run('nachricht', { text: 'Hallo\nwelt' })).content, /Nachricht gesendet/);
   assert.deepStrictEqual(sent, [['session', 'race1'], ['kick', '12'], ['message', 'Hallo welt']]);
 });
+
+test('Statuskanal: Meldungen gehen nur an den gespeicherten Kanal und nur bei bereitem Bot; ID wird geprüft', async () => {
+  const sent = [];
+  let cfg = { enabled: true, token: TOKEN, statusChannel: '' };
+  const svc = bot.createService({ getConfig: () => cfg, log: () => {}, connect: async () => ({ send: async (ch, t) => { sent.push([ch, t]); }, destroy: async () => {} }) });
+  svc.post('vor dem Start');
+  await svc.start();
+  svc.post('kein Kanal');
+  cfg = { ...cfg, statusChannel: '123456789012345678' };
+  svc.post('MX Bikes: Server gestartet');
+  assert.deepStrictEqual(sent, [['123456789012345678', 'MX Bikes: Server gestartet']]);
+  assert.throws(() => bot.save({ statusChannel: 'abc' }), /keine Discord-ID/);
+  const { createNotifier } = require('../server/notify');
+  const n = createNotifier({ get: () => ({ webhook: '', events: { start: true, stop: false }, seen: {} }) });
+  const got = [];
+  const off = n.listen(t => got.push(t));
+  n.event('start', 'a'); n.event('stop', 'b'); off(); n.event('start', 'c');
+  assert.deepStrictEqual(got, ['a']);
+});

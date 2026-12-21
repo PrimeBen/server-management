@@ -34,6 +34,7 @@ const cap = s => (s.length > 300 ? s.slice(0, 299) + '…' : s);
 
 function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs = 10000, maxRetryMs = 30000, log = m => console.error(m) } = {}) {
   let queue = [], pumping = false;
+  const listeners = new Set(); // other sinks (the Discord bot) get the same events as the webhook
 
   // One POST. Resolves with the HTTP status; rejects on network errors (message without the URL).
   async function post(url, content) {
@@ -76,7 +77,9 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
   function event(kind, text) {
     try {
       const c = get();
-      if (!c.webhook || !c.events[kind]) return;
+      if (!c.events[kind]) return;
+      for (const l of listeners) { try { l(text); } catch {} } // a broken sink must not stop the others
+      if (!c.webhook) return;
       queue.push(text);
       pump().catch(() => {}); // pump logs its own failures
     } catch {} // notifications must never break the start/stop path
@@ -144,7 +147,7 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
       store.save({ notify: { ...config(), seen: { ...config().seen, [id]: h.latest } } });
     } catch {} // notifications must never break the caller
   }
-  return { event, test, wire, idle, updateCheck };
+  return { event, test, wire, idle, updateCheck, listen: fn => { listeners.add(fn); return () => listeners.delete(fn); } };
 }
 
 module.exports = { EVENTS, valid, view, save, clean, createNotifier, notifier: createNotifier() };

@@ -1238,15 +1238,15 @@ $('#gInstallRow').addEventListener('click', async e => {
   catch (err) { setState($('#gState'), err.message, 'bad'); }
 });
 
-const lapTime = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+const lapFmt = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
 async function loadLaps() {
   const box = $('#gLaps');
   box.hidden = !gData?.can?.laps;
   if (box.hidden) return;
   try {
     const l = await api(`/api/g/${currentGame}/laps`);
-    setHTML($('#gLapsBest'), l.best.length ? l.best.map((r, i) => `<li><span class="name">${i + 1}. ${esc(r.name)}</span><span class="cat">${lapTime(r.ms)}</span></li>`).join('') : '<li class="empty">Noch keine gültige Runde.</li>');
-    setHTML($('#gLapsLast'), l.last.map(r => `<li><span class="name">${esc(r.name)}${r.cuts ? ` <span class="muted">(${r.cuts}× Abkürzung)</span>` : ''}</span><span class="cat">${lapTime(r.ms)} · ${esc(new Date(r.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }))}</span></li>`).join(''));
+    setHTML($('#gLapsBest'), l.best.length ? l.best.map((r, i) => `<li><span class="name">${i + 1}. ${esc(r.name)}</span><span class="cat">${lapFmt(r.ms)}</span></li>`).join('') : '<li class="empty">Noch keine gültige Runde.</li>');
+    setHTML($('#gLapsLast'), l.last.map(r => `<li><span class="name">${esc(r.name)}${r.cuts ? ` <span class="muted">(${r.cuts}× Abkürzung)</span>` : ''}</span><span class="cat">${lapFmt(r.ms)} · ${esc(new Date(r.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }))}</span></li>`).join(''));
   } catch { box.hidden = true; }
 }
 $('#gLapsClear').addEventListener('click', async () => {
@@ -2002,13 +2002,13 @@ async function loadBot() {
   const f = $('#botForm');
   $('#botSection').hidden = false;
   f.enabled.checked = r.enabled; f.statusPublic.checked = r.statusPublic;
-  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', ');
+  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || '';
   $('#botHint').textContent = r.tokenSet ? `Token gespeichert (${r.tokenHint}). Leer lassen behält ihn.` : 'Noch kein Token gespeichert.';
   if (!r.installed) setState($('#botState'), 'Das Paket discord.js ist nicht installiert (siehe docs/discord-bot.md).', 'bad');
   else setState($('#botState'), BOT_STATE[r.state] + (r.error ? `: ${r.error}` : ''), r.state === 'fehler' ? 'bad' : r.state === 'bereit' ? 'ok' : '');
 }
 function botBody() {
-  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value };
+  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value };
   if (f.token.value.trim()) body.token = f.token.value.trim();
   return body;
 }
@@ -2139,7 +2139,7 @@ $('#btnUpdRun').addEventListener('click', async () => {
   }
   $('#btnUpdRun').hidden = true;
   $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = false;
-  if (!r.restarting) return setState($('#updState'), r.message, 'ok');
+  if (!r.restarting) return setState($('#updState'), `Update installiert. ${r.message}`, 'ok');
   setState($('#updState'), r.message + ' Danach meldest du dich neu an.');
   // Logins live in memory: the new panel answers "not logged in", or the old one went away in between.
   const until = Date.now() + 180e3;
@@ -2148,7 +2148,7 @@ $('#btnUpdRun').addEventListener('click', async () => {
     await new Promise(ok => setTimeout(ok, 1500));
     try {
       const me = await (await fetch('/api/me', { cache: 'no-store' })).json();
-      if (wentDown || !me.authed) return location.reload();
+      if (wentDown || !me.authed) { try { sessionStorage.setItem('mxbp-updated', '1'); } catch {} return location.reload(); }
     } catch { wentDown = true; }
   }
   setState($('#updState'), 'Das Panel ist nach 3 Minuten noch nicht wieder da. Sieh auf dem Server mit "systemctl status mxb-panel" nach.', 'bad');
@@ -2157,6 +2157,14 @@ $('#btnUpdRun').addEventListener('click', async () => {
 async function boot() {
   $('#login').hidden = true;
   $('#app').hidden = false;
+  try { // right after an update the page reloads: say once that it worked
+    if (sessionStorage.getItem('mxbp-updated')) {
+      sessionStorage.removeItem('mxbp-updated');
+      const b = $('#updDone');
+      b.hidden = false;
+      setTimeout(() => { b.hidden = true; }, 12000);
+    }
+  } catch {}
   connectEvents();
   await loadGames();
   renderReach();

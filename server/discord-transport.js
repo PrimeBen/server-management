@@ -32,7 +32,13 @@ async function connect({ token, onInteraction, commands }) {
   await ready;
   // global application commands (can take a while to show up in Discord)
   await new REST({ version: '10' }).setToken(token).put(Routes.applicationCommands(client.user.id), { body: commands });
-  return { destroy: async () => { await client.destroy(); } };
+  // Posts into one channel (the status channel). Needs "Send Messages" there; no mentions.
+  const send = async (channelId, text) => {
+    const ch = await client.channels.fetch(channelId);
+    if (!ch?.isTextBased?.() || typeof ch.send !== 'function') throw new Error('Der Kanal ist kein Textkanal oder der Bot sieht ihn nicht');
+    await ch.send({ content: String(text).slice(0, 300), allowedMentions: { parse: [] } });
+  };
+  return { send, destroy: async () => { await client.destroy(); } };
 }
 
 module.exports = { connect, installed, MISSING };

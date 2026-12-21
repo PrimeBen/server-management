@@ -24,6 +24,10 @@ Die älteren Formen `/server start spiel:…` und `/spieler` werden nicht mehr a
 
 Die MX-Befehle senden immer genau einen festen Befehl mit geprüften Werten. Der Bot führt nie freie Konsolenbefehle aus und erwähnt niemanden. Pro Person gilt eine Wartezeit von 5 Sekunden, insgesamt höchstens 10 Starts, Stopps und Neustarts pro Minute, und pro Spiel läuft immer nur eine Aktion.
 
+## Statusmeldungen in einen Kanal
+
+Unter Einstellungen → Discord-Bot kannst du eine **Kanal-ID** eintragen (Rechtsklick auf den Kanal → ID kopieren). Der Bot schreibt dann dort, wenn ein Server startet, stoppt oder abstürzt. Der Kanal darf ein anderer sein als der, in dem du Befehle schickst. Welche Ereignisse gemeldet werden, stellst du wie bei den Webhook-Nachrichten unter „Benachrichtigungen“ ein. Der Bot braucht in dem Kanal das Recht **Nachrichten senden**. Leer lassen schaltet die Meldungen aus. Beides geht auch zusammen: Webhook und Bot-Kanal bekommen dieselben Ereignisse.
+
 ## Einrichten
 
 1. Auf https://discord.com/developers/applications eine **New Application** anlegen.

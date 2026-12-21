@@ -16,6 +16,7 @@ const config = () => {
   return {
     enabled: c.enabled === true, token: validToken(c.token) ? c.token : '', statusPublic: c.statusPublic !== false,
     allowedUsers: ids(c.allowedUsers), allowedRoles: ids(c.allowedRoles),
+    statusChannel: SNOWFLAKE.test(c.statusChannel) ? c.statusChannel : '',
   };
 };
 const parseIds = (v, what) => {
@@ -33,6 +34,11 @@ function save(body = {}) {
   }
   if (body.allowedUsers !== undefined) next.allowedUsers = parseIds(body.allowedUsers, 'Personen');
   if (body.allowedRoles !== undefined) next.allowedRoles = parseIds(body.allowedRoles, 'Rollen');
+  if (body.statusChannel !== undefined) {
+    const ch = String(body.statusChannel).trim();
+    if (ch && !SNOWFLAKE.test(ch)) throw new Error('Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
+    next.statusChannel = ch;
+  }
   if (typeof body.enabled === 'boolean') next.enabled = body.enabled;
   if (typeof body.statusPublic === 'boolean') next.statusPublic = body.statusPublic;
   store.save({ discordBot: next });
@@ -244,8 +250,14 @@ function createService({ connect, getConfig = config, onInteraction, commands, l
     const k = conn; conn = null; state = 'aus'; error = '';
     try { await k?.destroy(); } catch {} // already gone is fine
   }
+  // Server messages (start, stop, crash ...) into the status channel: never throws, never waits for Discord.
+  function post(text) {
+    const ch = getConfig().statusChannel;
+    if (!ch || state !== 'bereit' || !conn?.send) return;
+    Promise.resolve(conn.send(ch, text)).catch(e => log(`[Panel] Discord-Bot: Statusmeldung nicht gesendet: ${scrub(e)}`));
+  }
   return {
-    start: () => attempt(false), stop, status: () => ({ state, error }),
+    post, start: () => attempt(false), stop, status: () => ({ state, error }),
     reload: async () => { await stop(); return attempt(false); },
     test: async () => { await stop(); const s = await attempt(true); if (!getConfig().enabled) await stop(); return { ok: s === 'bereit', state: s, error }; },
   };
@@ -253,11 +265,11 @@ function createService({ connect, getConfig = config, onInteraction, commands, l
 
 const view = (svc, installed) => {
   const c = config(), s = svc.status();
-  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, installed: installed(), state: s.state, error: s.error };
+  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, installed: installed(), state: s.state, error: s.error };
 };
 
 // Called by index.js unless MXB_DISCORD_BOT=0. Registers routes (after auth), starts the bot if enabled + token set.
-function wire(app, { wrap, GAMES, startGame, transport = require('./discord-transport') }) {
+function wire(app, { wrap, GAMES, startGame, transport = require('./discord-transport'), notifier = require('./notify').notifier }) {
   const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, { name: g.name }]));
   const status = id => {
     const g = GAMES[id], s = g.proc.status(), live = id === 'mxbikes' && s.running ? g.liveState?.() : null;
@@ -270,6 +282,7 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     laps: async id => GAMES[id].laps?.list().best || null });
   const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands() });
   const installed = () => transport.installed();
+  notifier.listen(text => svc.post(text)); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));
   app.post('/api/discord-bot', wrap(async req => {
     const before = config();
