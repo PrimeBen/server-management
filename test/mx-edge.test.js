@@ -82,3 +82,23 @@ test('files: a ZIP with several tracks keeps all of them, only a player version 
   assert.deepStrictEqual(fs.readdirSync(path.join(mods, 'tracks', 'motocross')).sort(), ['Other.pkz', 'Strecke Ä1 Server.pkz']);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test('startup: game-alt left by an interrupted game swap is restored, game-neu is removed', async () => {
+  const { startPanel } = require('./panel-harness');
+  let game;
+  const p = await startPanel({ setup: d => {
+    game = path.join(d, 'game');
+    fs.mkdirSync(path.join(d, 'game-alt', 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'game-alt', 'mxbikes.exe'), '');
+    fs.mkdirSync(path.join(d, 'game-neu'), { recursive: true });
+    const f = path.join(d, 'panel.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), gameDir: game }));
+  } });
+  try {
+    const cookie = await p.login();
+    const c = (await p.request('GET', '/api/setup', { cookie })).json();
+    assert.strictEqual(path.resolve(c.game), path.resolve(game));
+    assert.ok(fs.existsSync(path.join(game, 'mxbikes.exe')));
+    assert.ok(!fs.existsSync(game + '-alt') && !fs.existsSync(game + '-neu'));
+  } finally { await p.stop(); }
+});

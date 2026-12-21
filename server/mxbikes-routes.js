@@ -66,6 +66,16 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     return { gameDir: store.get().gameDir };
   }
 
+  // A game swap cut off by a crash or restart (game-alt, game-neu left over): finish it now, so the panel does not
+  // wake up without its game and keep 2 x 2.4 GB on the disk.
+  try {
+    const base = store.paths.defaultGameDir;
+    const recovered = files.recoverGameSwap(base, ['mods', store.get().configFile, game.RESULTS_DIR]);
+    if (recovered) { store.save({ gameDir: recovered }); game.proc.push('[Panel] Ein unterbrochener Austausch der Spieldateien wurde abgeschlossen.'); }
+    fs.rmSync(base + '-neu', { recursive: true, force: true });
+    fs.rmSync(base + '-neu.zip', { force: true });
+  } catch (e) { game.proc.push(`[Panel] Aufräumen nach unterbrochenem Austausch fehlgeschlagen: ${e.message}`); }
+
   // ---------- Server config ----------
   function readConfig() {
     const p = store.paths.configPath();
