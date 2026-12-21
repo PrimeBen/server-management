@@ -24,17 +24,20 @@ function readGroup(pid, fsys = fs) {
   return n ? { ticks, rss } : null;
 }
 
-const prev = new Map(); // pid -> { t, ticks }
+const MIN_GAP = 2000; // several tabs poll /api/system: one /proc sweep per 2 s is enough, and shorter gaps make CPU % noisy
+const prev = new Map(); // pid -> { t, ticks, last }
 // { cpu: % of the whole machine or null, rssMb } or null
 function usage(pid, { read = readGroup, now = Date.now, cpus = os.cpus().length, linux = process.platform === 'linux' } = {}) {
   if (!linux || !pid) return null;
-  const g = read(pid), t = now();
+  const t = now(), p = prev.get(pid);
+  if (p && t >= p.t && t - p.t < MIN_GAP) return p.last;
+  const g = read(pid);
   if (!g) { prev.delete(pid); return null; }
-  const p = prev.get(pid);
-  prev.set(pid, { t, ticks: g.ticks });
+  const entry = { t, ticks: g.ticks, last: null };
+  prev.set(pid, entry);
   const dt = p ? (t - p.t) / 1000 : 0;
   const cpu = dt > 0 && dt <= 60 && g.ticks >= p.ticks ? Math.round((g.ticks - p.ticks) / TICK / dt / cpus * 100) : null;
-  return { cpu, rssMb: Math.round(g.rss / 1048576) };
+  return (entry.last = { cpu, rssMb: Math.round(g.rss / 1048576) });
 }
 
 module.exports = { parseStat, usage };
