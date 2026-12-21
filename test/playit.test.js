@@ -47,8 +47,14 @@ function fakeApi(opts = {}) {
       }
       if (req.url === '/tunnels/create') {
         if (tooOld === Infinity || tooOld-- > 0) return fail('AgentVersionTooOld');
+        if (opts.needsDescription && !b.tunnel_type) return fail('TunnelTypeRequiresDescription');
         if (b.port_type !== 'udp' && !b.tunnel_type) return fail('RequiresPlayitPremium');
         if (b.alloc && opts.badRegion === b.alloc.details?.region) return fail('RegionNotAvailable');
+        pending.push({ id: 'tunnel-' + calls.length, name: b.name });
+        return ok({ id: 'tunnel-' + calls.length });
+      }
+      if (req.url === '/v1/tunnels/create') { // the schema with a description
+        if (!/\S{3}/.test(b.protocol?.details?.software_description || '') || b.protocol.type !== 'raw-ports') return fail('Internal');
         pending.push({ id: 'tunnel-' + calls.length, name: b.name });
         return ok({ id: 'tunnel-' + calls.length });
       }
@@ -366,4 +372,19 @@ test('playit: region is sent only when the account may pick one; a refused regio
     assert.match(playit.status().regionNote, /Deutschland.*automatisch/);
   } finally { f.server.close(); }
   playit.setRegion('');
+});
+
+test('playit: raw ports refused with TunnelTypeRequiresDescription are created again with a description; Minecraft and Premium tunnels keep the old call', async () => {
+  fs.mkdirSync(path.join(process.env.MXB_DATA, 'playit'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.MXB_DATA, 'playit', 'playit.toml'), 'secret_key = "abc123"\n');
+  const f = await fakeApi({ needsDescription: true });
+  try {
+    await playit.ensureTunnels('mxbikes', [{ key: 'desc', label: 'MX Bikes', portType: 'udp', tunnelType: null, localPort: null }]);
+    const v1 = f.calls.find(c => c.path === '/v1/tunnels/create');
+    assert.equal(v1.body.protocol.details.software_description, 'MX Bikes server');
+    assert.equal(v1.body.protocol.details.port_type, 'udp');
+    assert.deepEqual(v1.body.origin, { type: 'agent', data: { agent_id: 'agent-1', local_ip: '127.0.0.1', local_port: null } });
+    await playit.ensureTunnels('minecraft', [{ key: 'game', portType: 'tcp', tunnelType: 'minecraft-java', localPort: 25565 }]);
+    assert.equal(f.calls.filter(c => c.path === '/v1/tunnels/create').length, 1, 'Minecraft never takes the v1 call');
+  } finally { f.server.close(); }
 });

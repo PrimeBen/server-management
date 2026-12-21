@@ -58,7 +58,7 @@ for (const bot of [false, true]) {
             assert.equal(x.status, 403, `${key} with ${Object.keys(h)[0]}: ${x.status}`);
           }
           const t = await p.request(r.method, url, { cookie, headers: { 'Content-Type': 'text/plain' }, body: 'x' });
-          assert.ok(t.status === 415 || r.path.includes('/upload'), `${key} text/plain: ${t.status}`);
+          assert.ok(t.status === 415 || r.path.includes('/upload') || (r.method === 'PUT' && /\/(import|files)$/.test(r.path)), `${key} text/plain: ${t.status}`);
         }
         // 3. secrets in answers
         if (r.method === 'GET' && !NETWORK.test(r.path) && !/backups\/:name|results\/file|\/api\/mxb\/:kind/.test(r.path)) {

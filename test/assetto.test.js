@@ -655,3 +655,19 @@ test('install: a release file from a foreign host or with a wrong SHA-256 is not
     assert.equal(downloads, 2);
   } finally { ac._test.urls.release = old; server.close(); }
 });
+
+test('busyPorts: finds ports something already listens on (TCP and UDP), free ports and duplicates are fine', async () => {
+  const net = require('net');
+  const dgram = require('dgram');
+  const tcp = net.createServer();
+  await new Promise(r => tcp.listen(0, r));
+  const udp = dgram.createSocket('udp4');
+  await new Promise(r => udp.bind(0, r));
+  const t = tcp.address().port, u = udp.address().port;
+  try {
+    assert.deepEqual(await ac._test.busyPorts({ udp: u, tcp: t, http: t }), [{ proto: 'udp', port: u }, { proto: 'tcp', port: t }]); // same TCP port twice: reported once
+    tcp.close(); udp.close();
+    await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual(await ac._test.busyPorts({ udp: u, tcp: t, http: t }), []);
+  } finally { try { tcp.close(); } catch {} try { udp.close(); } catch {} }
+});

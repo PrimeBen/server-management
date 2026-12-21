@@ -1006,8 +1006,13 @@ const worldPage = require('./mc-settings').create({ serverDir, readProps, parseP
 // Import from Exaroton (own file: server/games/mc-import.js). Shares the backup lock: start() refuses while the world is replaced.
 const importer = require('./mc-import').create({
   serverDir, state, proc, files, worldFolders,
+  // Exaroton's own management server (secret, open to every interface) is not taken over; port and world folder stay the panel's
+  props: text => patchProps(String(text).split(/\r?\n/).filter(l => !/^\s*management-server-/.test(l)).join('\n'), { 'server-port': PORT, 'level-name': worldFolders()[0] }),
   lock: fn => locked(async () => { restoring = true; try { return await fn(createBackupUnlocked); } finally { restoring = false; } }),
 });
+
+// Dateien page (own file: server/games/mc-files.js)
+const fileBrowser = require('./mc-files').create({ serverDir, proc });
 
 module.exports = {
   id: 'minecraft',
@@ -1021,6 +1026,7 @@ module.exports = {
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   worldPage,
   importer,
+  files: fileBrowser,
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   mods: { view: modsView, check: checkMods, updateAll, setEnabled, rollback: rollbackMod },
   version: { list: versions, preview },

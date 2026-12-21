@@ -383,17 +383,28 @@ const nameOf = (game, s) => s.name || tunnelName(game, s.key);
 async function makeTunnel(run, name, s, wait) {
   let region = run.account_features?.regional_tunnels ? state().region : '';
   if (!Object.hasOwn(REGIONS, region)) region = '';
-  const create = () => api('/tunnels/create', {
+  const origin = { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: s.localPort ?? null } };
+  const flat = () => api('/tunnels/create', {
     name,
     tunnel_type: s.tunnelType || null,
     port_type: s.portType,
     port_count: 1,
-    origin: { type: 'agent', data: { agent_id: run.agent_id, local_ip: '127.0.0.1', local_port: s.localPort ?? null } },
+    origin,
     enabled: true,
-    alloc: region ? { type: 'region', details: { region } } : null,
+    alloc: region ? { type: 'region', details: { region } } : null, // read at call time: a refused region is dropped for the second try
     firewall_id: null,
     proxy_protocol: null,
   });
+  // Raw ports on a free plan are refused with TunnelTypeRequiresDescription: the v1 schema takes a software_description.
+  // shortcut: the v1 body is taken from playit's public clients, not from their docs; if playit refuses it, its message is shown.
+  const withDescription = () => api('/v1/tunnels/create', {
+    name,
+    protocol: { type: 'raw-ports', details: { port_type: s.portType, port_count: 1, software_description: `${s.label || 'Game'} server` } },
+    origin,
+    endpoint: { type: 'region', details: { region: region || 'global', port: null } },
+    enabled: true,
+  });
+  const create = () => flat().catch(e => { if (e.reason === 'TunnelTypeRequiresDescription' && !s.tunnelType) return withDescription(); throw e; });
   // A refused region (not available for this account or at the moment): once without, then automatic.
   const tryRegion = async () => {
     try { return await create(); } catch (e) {

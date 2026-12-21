@@ -6,7 +6,17 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
 ### Neu
 
-- Minecraft: Neue Seite „Import“ für Server von Exaroton. Du lädst eine ZIP hoch (bis 4 GB), das Panel findet darin die Welt (Ordner mit `level.dat`) und den Ordner `config` und zeigt, was es übernimmt. Die Welt ersetzt die jetzige nach einem automatischen Backup, die Config-Dateien der Mods überschreiben gleich benannte. Mods, `server.properties`, OP- und Whitelist-Listen bleiben unberührt. Ist die Welt neuer als der Server, steht eine Warnung da ([docs/exaroton-import.md](docs/exaroton-import.md)).
+- Minecraft: Neue Seite „Dateien“ wie bei Exaroton. Du klickst durch den Serverordner, lädst Dateien herunter, hoch (bis 4 GB) und löschst sie, und legst Ordner an. Hochladen und Löschen gehen nur bei ausgeschaltetem Server, nichts außerhalb des Serverordners ist erreichbar.
+- Minecraft: Import von einem Exaroton-Server (auf der Seite „Dateien“). Eine ZIP genügt: Das Panel findet die Welt (Ordner mit `level.dat`), den Ordner `config` und die Dateien `server.properties`, `whitelist.json`, `banned-players.json` und `server-icon.png` und zeigt, was es übernimmt. Die Welt ersetzt die jetzige nach einem automatischen Backup. Mods und OP-Liste bleiben unberührt. Port und Weltordner bleiben die des Panels, Exarotons `management-server-*` kommt nicht mit. Ein Resource-Pack steht in der `server.properties` und kommt damit mit. Ist die Welt neuer als der Server, steht eine Warnung da ([docs/exaroton-import.md](docs/exaroton-import.md)).
+- Panel: Unter „Anmeldungen“ lässt sich einschalten, dass das Passwort bei jedem Öffnen (neuer Tab, neu gestarteter Browser) verlangt wird. Standard bleibt wie bisher.
+
+### Verbessert
+
+- Assetto Corsa: Vor dem Start prüft das Panel, ob UDP/TCP 9600 und HTTP 8081 frei sind, und nennt sonst den belegten Port samt Befehl zum Finden (`sudo ss -tulpn`). Vorher stürzte der Server mit „address already in use“ ab und das Panel meldete nur „beendet (Code 0)“.
+
+### Behoben
+
+- playit.gg: Ein Tunnel ohne Spieltyp (MX Bikes) wird mit einer Beschreibung neu angelegt, wenn playit ihn mit `TunnelTypeRequiresDescription` ablehnt. Das Format stammt aus öffentlichen playit-Clients und ist nicht gegen playit selbst geprüft.
 
 ## 2.1.0 (21.12.2026)
 

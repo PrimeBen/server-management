@@ -63,7 +63,7 @@ const cookie = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.start
 const authed = req => sessions.has(cookie(req));
 // Secure only on https (or behind a proxy we were told to trust): over plain http the browser would drop the cookie.
 const viaHttps = req => !!req.socket.encrypted || (process.env.MXB_TRUST_PROXY === '1' && req.headers['x-forwarded-proto'] === 'https');
-const setCookie = (req, res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${viaHttps(req) ? '; Secure' : ''}`);
+const setCookie = (req, res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/${store.get().loginEveryTime ? '' : '; Max-Age=2592000'}${viaHttps(req) ? '; Secure' : ''}`);
 const newToken = () => crypto.randomBytes(32).toString('hex');
 
 // Leftovers of uploads, downloads and unpacking cut off by a crash or restart.
@@ -160,7 +160,7 @@ app.post('/api/logout', (req, res) => { sessions.delete(cookie(req)); closeStale
 app.get('/api/me', (req, res) => {
   const ok = authed(req);
   if (ok) setCookie(req, res, cookie(req));
-  res.json({ authed: ok });
+  res.json({ authed: ok, every: ok && !!store.get().loginEveryTime });
 });
 
 app.use('/api', (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: 'Bitte anmelden' })));
@@ -310,6 +310,8 @@ app.post('/api/settings/password', wrap(async (req, res) => {
   setCookie(req, res, token);
   closeStale();
 }));
+// "Ask for the password every time the panel is opened": the page asks again in every new tab, and the cookie dies with the browser.
+app.post('/api/settings/login-every-time', wrap((req, res) => { store.save({ loginEveryTime: req.body?.on === true }); setCookie(req, res, cookie(req)); }));
 app.post('/api/settings/logout-others', wrap(req => { sessions.keepOnly(cookie(req)); closeStale(); }));
 
 // Game servers run detached; without this a panel restart (systemctl restart) would leave them running orphaned.

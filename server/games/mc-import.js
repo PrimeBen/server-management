@@ -1,25 +1,28 @@
-// Import from an Exaroton server (or any Minecraft folder): the world and the mods' config files out of one ZIP.
+// Import from an Exaroton server (or any Minecraft folder): world, the mods' config files and a few server files
+// (server.properties, whitelist, ban list, icon) out of one ZIP.
 // Two steps: analyze() unpacks into a staging folder and says what it found, apply() replaces the world (after a
-// backup) and copies the config files over the existing ones. Nothing else in the ZIP is touched: no mods, no
-// server.properties, no ops or whitelist.
+// backup), copies the config files over the existing ones and the server files. Nothing else in the ZIP is
+// touched: no mods, no ops list.
 const fs = require('fs');
 const path = require('path');
 const { parseNbt } = require('./mc-settings');
 
 const SKIP = new Set(['mods', 'cache', '.cache', 'defaultconfigs', 'logs', 'crash-reports']);
 const CONFIG_FILE = /\.(toml|json|json5|properties|cfg|conf|yaml|yml)$/i;
+const SERVER_FILES = ['server.properties', 'whitelist.json', 'banned-players.json', 'server-icon.png'];
 const MAX_DEPTH = 3; // Exaroton ZIPs hold the folders at the top or one folder deep; a bit of room for wrapper folders
 
 const dirs = d => fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
 const countFiles = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? countFiles(path.join(d, e.name)) : 1), 0);
 
-// Shallowest folder with a level.dat (the world) and shallowest one called "config".
+// Shallowest folder with a level.dat (the world), the shallowest one called "config" and the one with server.properties.
 function find(root) {
-  let world = null, config = null;
+  let world = null, config = null, props = null;
   let level = [root];
-  for (let depth = 0; depth <= MAX_DEPTH && level.length && !(world && config); depth++) {
+  for (let depth = 0; depth <= MAX_DEPTH && level.length && !(world && config && props); depth++) {
     const next = [];
     for (const d of level) {
+      if (!props && fs.existsSync(path.join(d, 'server.properties'))) props = d;
       if (!world && fs.existsSync(path.join(d, 'level.dat'))) { world = d; continue; } // the world's insides are not searched
       for (const n of dirs(d)) {
         if (n === 'config' && !config) config = path.join(d, n);
@@ -29,13 +32,13 @@ function find(root) {
     level = next;
   }
   // a ZIP of just the config folder's contents: loose config files at the top (one wrapper folder allowed)
-  if (!config && !world) {
+  if (!config && !world && !props) {
     let top = root;
     while (dirs(top).length === 1 && !fs.readdirSync(top, { withFileTypes: true }).some(e => e.isFile())) top = path.join(top, dirs(top)[0]);
     const loose = fs.readdirSync(top, { withFileTypes: true }).some(e => e.isFile() && CONFIG_FILE.test(e.name));
-    if (loose && !fs.existsSync(path.join(top, 'server.properties'))) config = top;
+    if (loose) config = top;
   }
-  return { world, config };
+  return { world, config, server: props ? SERVER_FILES.filter(f => fs.existsSync(path.join(props, f))).map(f => ({ name: f, from: path.join(props, f) })) : [] };
 }
 
 const versionOf = world => {
@@ -50,7 +53,8 @@ function compare(a, b) {
   return 0;
 }
 
-function create({ serverDir, state, proc, files, worldFolders, lock }) {
+// props(text): the imported server.properties with the panel's own values (port, world folder) put back.
+function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
   const staging = () => path.join(serverDir(), '.import');
   const rm = f => fs.rmSync(f, { recursive: true, force: true });
   let pending = null;
@@ -63,30 +67,38 @@ function create({ serverDir, state, proc, files, worldFolders, lock }) {
     discard();
     try {
       await files.extract(file, staging());
-      const { world, config } = find(staging());
-      if (!world && !config) throw new Error('In der ZIP ist weder eine Welt (Ordner mit level.dat) noch ein Ordner „config“');
-      const info = { world: null, configs: null, note: '' };
+      const { world, config, server } = find(staging());
+      if (!world && !config && !server.length) throw new Error('In der ZIP ist weder eine Welt (Ordner mit level.dat), noch ein Ordner „config“, noch eine server.properties');
+      const info = { world: null, configs: null, server: server.map(f => f.name), note: '' };
       if (world) {
-        const version = versionOf(world), server = state().mcVersion || '';
-        const c = compare(version, server);
-        info.world = { version, server };
-        if (c > 0) info.note = `Die Welt ist von Minecraft ${version}, dein Server ist ${server}. Eine neuere Welt lässt sich nicht öffnen. Aktualisiere zuerst die Server-Version (Einstellungen).`;
-        else if (c < 0) info.note = `Die Welt ist von Minecraft ${version}, dein Server ist ${server}. Beim ersten Start wird sie umgewandelt, danach lässt sie sich mit der alten Version nicht mehr öffnen.`;
+        const version = versionOf(world), have = state().mcVersion || '';
+        const c = compare(version, have);
+        info.world = { version, server: have };
+        if (c > 0) info.note = `Die Welt ist von Minecraft ${version}, dein Server ist ${have}. Eine neuere Welt lässt sich nicht öffnen. Aktualisiere zuerst die Server-Version (Einstellungen).`;
+        else if (c < 0) info.note = `Die Welt ist von Minecraft ${version}, dein Server ist ${have}. Beim ersten Start wird sie umgewandelt, danach lässt sie sich mit der alten Version nicht mehr öffnen.`;
       }
       if (config) info.configs = { count: countFiles(config) };
-      pending = { world, config };
+      pending = { world, config, server };
       return info;
     } catch (e) { discard(); throw e; }
   }
 
-  async function apply({ world, configs }) {
+  async function apply({ world, configs, server }) {
     if (!pending) throw new Error('Es liegt nichts zum Importieren bereit. Lade die ZIP zuerst hoch.');
     if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
     const doWorld = !!(world && pending.world), doConfigs = !!(configs && pending.config);
-    if (!doWorld && !doConfigs) throw new Error('Nichts ausgewählt');
+    const doServer = server ? pending.server : [];
+    if (!doWorld && !doConfigs && !doServer.length) throw new Error('Nichts ausgewählt');
     const p = pending;
     const done = await lock(async backup => {
-      const out = { world: false, configs: 0, backup: '' };
+      const out = { world: false, configs: 0, server: [], backup: '' };
+      // the panel's port and world folder are read before anything changes
+      const text = doServer.some(f => f.name === 'server.properties') ? props(fs.readFileSync(doServer.find(f => f.name === 'server.properties').from, 'utf8')) : '';
+      for (const f of doServer) {
+        if (f.name === 'server.properties') fs.writeFileSync(path.join(serverDir(), f.name), text);
+        else fs.copyFileSync(f.from, path.join(serverDir(), f.name));
+        out.server.push(f.name);
+      }
       // configs first: if the world sits in the staging folder's root, moving it takes the config folder along
       if (doConfigs) { fs.cpSync(p.config, path.join(serverDir(), 'config'), { recursive: true, force: true }); out.configs = countFiles(p.config); }
       if (doWorld) {

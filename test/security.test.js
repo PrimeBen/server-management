@@ -163,6 +163,22 @@ test('cookie: HttpOnly, SameSite=Strict, Path, Max-Age; Secure only behind a tru
 
 });
 
+test('password at every opening: /api/me says so, the cookie loses its Max-Age, off again brings it back', async t => {
+  const plain = await startPanel();
+  t.after(plain.stop);
+  const cookie = await plain.login();
+  assert.equal((await plain.json('GET', '/api/me', undefined, { cookie })).json().every, false);
+  const on = await plain.json('POST', '/api/settings/login-every-time', { on: true }, { cookie });
+  assert.equal(on.status, 200);
+  assert.ok(!/Max-Age/.test(on.headers['set-cookie'][0]), 'a session cookie: gone when the browser closes');
+  const me = await plain.json('GET', '/api/me', undefined, { cookie });
+  assert.equal(me.json().every, true);
+  assert.ok(!/Max-Age/.test(me.headers['set-cookie'][0]));
+  const off = await plain.json('POST', '/api/settings/login-every-time', { on: false }, { cookie });
+  assert.match(off.headers['set-cookie'][0], /Max-Age=/);
+  assert.equal((await plain.json('POST', '/api/settings/login-every-time', { on: true })).status, 401); // not without the login
+});
+
 test('password change: this browser gets a new token, the old one and everyone else\'s are void', async t => {
   const plain = await startPanel();
   t.after(plain.stop);

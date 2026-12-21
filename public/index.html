@@ -302,8 +302,18 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <p class="state" id="gBackupState" role="status"></p>
         <ul class="mods" id="gBackups"></ul>
       </div>
-      <div data-sec="import" hidden>
-        <p class="muted">Du kommst von Exaroton? Lade dort die Ordner <code>world</code> und <code>config</code> herunter (oder den ganzen Server) und lade die ZIP hier hoch. Das Panel nimmt nur die Welt und die Config-Dateien der Mods. Mods, <code>server.properties</code>, OP- und Whitelist-Listen bleiben unberührt. Die Mods selbst installierst du auf der Seite „Mods“. Der Server muss dafür aus sein.</p>
+      <div data-sec="files" hidden>
+        <nav class="crumbs" id="fPath" aria-label="Ordner"></nav>
+        <div class="row">
+          <input type="file" id="fFile" multiple aria-label="Dateien hochladen">
+          <button class="btn" type="button" id="btnFUpload">Hochladen</button>
+          <button class="btn" type="button" id="btnFMkdir">Neuer Ordner</button>
+        </div>
+        <progress id="fProgress" max="1" value="0" hidden></progress>
+        <p class="state" id="fState" role="status"></p>
+        <ul class="mods" id="fList"></ul>
+        <h2 class="block">Von Exaroton importieren</h2>
+        <p class="muted">Lade bei Exaroton die Ordner <code>world</code> und <code>config</code> herunter (oder den ganzen Server) und hier die ZIP hoch. Das Panel nimmt die Welt, die Config-Dateien der Mods und die Dateien <code>server.properties</code>, <code>whitelist.json</code>, <code>banned-players.json</code> und <code>server-icon.png</code>. Mods und OP-Liste bleiben unberührt, die Mods installierst du auf der Seite „Mods“. Ein Resource-Pack steht in der <code>server.properties</code> und kommt damit mit. Der Server muss dafür aus sein.</p>
         <div class="row">
           <input type="file" id="impFile" accept=".zip" aria-label="ZIP von Exaroton">
           <button class="btn" type="button" id="btnImpCheck">Prüfen</button>
@@ -448,6 +458,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       </form>
 
       <h2 class="block">Anmeldungen</h2>
+      <p><label><input type="checkbox" id="chkEvery"> Passwort bei jedem Öffnen verlangen (in jedem neuen Tab und nach dem Schließen des Browsers)</label></p>
+      <p class="state" id="everyState" role="status"></p>
       <p class="muted">Meldet alle anderen Browser und Geräte ab, z. B. wenn jemand keinen Zugang mehr haben soll.</p>
       <div class="row"><button class="btn" type="button" id="btnLogoutOthers">Alle anderen abmelden</button></div>
       <p class="state" id="sessState" role="status"></p>

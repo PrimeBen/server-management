@@ -53,7 +53,7 @@ function hostAllowed(hostHeader, extra = []) {
 const extraHosts = settings => [process.env.MXB_ALLOWED_HOSTS, ...[].concat(settings?.allowedHosts || [])]
   .flatMap(v => String(v || '').split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
 
-const isUpload = req => req.method === 'PUT' && /^\/api\/(upload\/|g\/[^/]+\/upload$)/.test(req.path);
+const isUpload = req => req.method === 'PUT' && /^\/api\/(upload\/|g\/[^/]+\/(upload|import|files)$)/.test(req.path);
 const API_JSON = (res, status, error) => res.status(status).json({ error });
 
 function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {

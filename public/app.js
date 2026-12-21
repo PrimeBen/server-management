@@ -76,6 +76,7 @@ $('#loginForm').addEventListener('submit', async e => {
   try {
     await post('/api/login', { password: $('#loginPw').value });
     $('#loginPw').value = '';
+    sessionStorage.setItem('mxbp-tab', '1');
     boot();
   } catch (err) { $('#loginErr').textContent = err.message; }
   finally { btn.disabled = false; btn.textContent = 'Anmelden'; }
@@ -266,10 +267,10 @@ const OLD_HASHES = { tracks: 'mods', bikes: 'mods', results: 'live' }; // links 
 const setGearCurrent = on => on ? $('#gear').setAttribute('aria-current', 'page') : $('#gear').removeAttribute('aria-current');
 function route() {
   let key = location.hash.slice(1);
-  const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups|import))?\/?$/);
+  const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups|files))?\/?$/);
   if (g && games.some(x => x.id === g[1])) {
     let sec = g[2] || 'overview';
-    if ((sec === 'backups' || sec === 'world' || sec === 'import') && g[1] !== 'minecraft') sec = 'overview';
+    if ((sec === 'backups' || sec === 'world' || sec === 'files') && g[1] !== 'minecraft') sec = 'overview';
     const want = `#g/${g[1]}/${sec}`;
     if (location.hash !== want) history.replaceState(null, '', want);
     return routeGame(g[1], sec);
@@ -1164,7 +1165,7 @@ function routeGame(id, sec) {
   selectGame(id);
   setGearCurrent(false);
   const g = games.find(x => x.id === id);
-  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['import', 'Import']] : [])]
+  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['files', 'Dateien']] : [])]
     .map(([k, n]) => `<a href="#g/${id}/${k}" ${k === sec ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-g'; });
   document.querySelectorAll('#view-g [data-sec]').forEach(el => { el.hidden = el.dataset.sec !== sec; });
@@ -1198,6 +1199,7 @@ async function loadGame(fresh, changed) {
   if (fresh) renderAutostart();
   if (gSec === 'backups') loadBackups(fresh);
   if (gSec === 'world' && fresh) loadWorld();
+  if (gSec === 'files' && fresh) loadFiles('');
   setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}${c.note ? `. ${c.note}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
   $('#gUpdate').hidden = !d.updateHint?.newer;
   $('#gUpdate').textContent = d.updateHint?.note || '';
@@ -1346,6 +1348,52 @@ $('#btnGUpload').addEventListener('click', async () => {
   catch (e) { setState($('#gUploadState'), e.message, 'bad'); }
 });
 
+// ---------- Minecraft: Dateien ----------
+let fPath = '';
+const fSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
+const fJoin = name => (fPath ? `${fPath}/` : '') + name;
+async function loadFiles(path) {
+  const id = currentGame;
+  try {
+    const d = await api(`/api/g/${id}/files?path=${encodeURIComponent(path)}`);
+    if (id !== currentGame || gSec !== 'files') return;
+    fPath = d.path;
+    const parts = d.path ? d.path.split('/') : [];
+    setHTML($('#fPath'), `<button class="link" type="button" data-fgo="">Server</button>${parts.map((p, i) => ` / <button class="link" type="button" data-fgo="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`).join('')}`);
+    setHTML($('#fList'), d.entries.map(e => `<li><span class="name">${e.dir ? `<button class="link" type="button" data-fgo="${esc(fJoin(e.name))}">${esc(e.name)}/</button>` : esc(e.name)}</span>
+      <span class="cat">${e.dir ? '' : fSize(e.size)}</span>
+      ${e.dir ? '' : `<a class="link" href="/api/g/${id}/files/download?path=${encodeURIComponent(fJoin(e.name))}">Herunterladen</a>`}
+      <button class="btn small danger" type="button" data-fdel="${esc(e.name)}">Löschen</button></li>`).join('') || '<li class="empty">Leer.</li>');
+  } catch (e) { setState($('#fState'), e.message, 'bad'); }
+}
+$('#fPath').addEventListener('click', e => { if (e.target.dataset.fgo !== undefined) loadFiles(e.target.dataset.fgo); });
+$('#fList').addEventListener('click', async e => {
+  const go = e.target.dataset.fgo, del = e.target.dataset.fdel;
+  if (go !== undefined) return loadFiles(go);
+  if (!del || !confirm(`„${del}“ wirklich vom Server löschen? Ordner werden mit allem darin gelöscht.`)) return;
+  try { await api(`/api/g/${currentGame}/files?path=${encodeURIComponent(fJoin(del))}`, { method: 'DELETE' }); setState($('#fState'), `„${del}“ gelöscht`, 'ok'); loadFiles(fPath); }
+  catch (err) { setState($('#fState'), err.message, 'bad'); }
+});
+$('#btnFUpload').addEventListener('click', async () => {
+  const picked = [...$('#fFile').files];
+  if (!picked.length) return setState($('#fState'), 'Erst eine Datei auswählen', 'bad');
+  try {
+    for (const [i, f] of picked.entries()) {
+      setState($('#fState'), `Wird hochgeladen: ${f.name}${picked.length > 1 ? ` (${i + 1} von ${picked.length})` : ''} …`);
+      await upload(`/api/g/${currentGame}/files?path=${encodeURIComponent(fPath)}&name=${encodeURIComponent(f.name)}`, f, $('#fProgress'));
+    }
+    $('#fFile').value = '';
+    setState($('#fState'), picked.length > 1 ? `${picked.length} Dateien hochgeladen` : `„${picked[0].name}“ hochgeladen`, 'ok');
+    loadFiles(fPath);
+  } catch (err) { setState($('#fState'), err.message, 'bad'); }
+});
+$('#btnFMkdir').addEventListener('click', async () => {
+  const name = prompt('Name des neuen Ordners:');
+  if (!name) return;
+  try { await post(`/api/g/${currentGame}/files/mkdir`, { path: fPath, name }); setState($('#fState'), '', ''); loadFiles(fPath); }
+  catch (err) { setState($('#fState'), err.message, 'bad'); }
+});
+
 // ---------- Minecraft: import from Exaroton ----------
 const impReset = () => { $('#impResult').hidden = true; $('#impResult').innerHTML = ''; };
 $('#btnImpCheck').addEventListener('click', async () => {
@@ -1358,6 +1406,7 @@ $('#btnImpCheck').addEventListener('click', async () => {
     const box = (key, on, text) => `<label><input type="checkbox" id="${key}" ${on ? 'checked' : 'disabled'}> ${text}</label>`;
     setHTML($('#impResult'), `<p>${box('impWorld', r.world, r.world ? `Welt ersetzen${r.world.version ? ` (Minecraft ${esc(r.world.version)})` : ''}. Von der jetzigen Welt macht das Panel vorher ein Backup.` : 'Keine Welt in der ZIP')}</p>
       <p>${box('impCfg', r.configs, r.configs ? `${r.configs.count} Config-Dateien kopieren. Gleich benannte Dateien werden überschrieben.` : 'Kein Ordner „config“ in der ZIP')}</p>
+      <p>${box('impSrv', r.server.length, r.server.length ? `Server-Dateien übernehmen: ${esc(r.server.join(', '))}. Gleich benannte Dateien werden überschrieben. Port und Weltordner bleiben die des Panels.` : 'Keine server.properties, Whitelist, Banliste oder Icon in der ZIP')}</p>
       ${r.note ? `<p class="warn muted">${esc(r.note)}</p>` : ''}
       <div class="row"><button class="btn primary" type="button" id="btnImpApply">Importieren</button> <button class="btn" type="button" id="btnImpCancel">Abbrechen</button></div>`);
     $('#impResult').hidden = false;
@@ -1371,14 +1420,15 @@ $('#impResult').addEventListener('click', async e => {
     return setState($('#impState'), '');
   }
   if (e.target.id !== 'btnImpApply') return;
-  const world = $('#impWorld').checked, configs = $('#impCfg').checked;
+  const world = $('#impWorld').checked, configs = $('#impCfg').checked, server = $('#impSrv').checked;
   if (world && !confirm('Die Welt auf dem Server wird durch die importierte ersetzt. Das Panel sichert die jetzige vorher als Backup. Weiter?')) return;
   e.target.disabled = true;
   setState($('#impState'), 'Wird importiert …');
   try {
-    const r = await post(`/api/g/${currentGame}/import/apply`, { world, configs });
+    const r = await post(`/api/g/${currentGame}/import/apply`, { world, configs, server });
     impReset();
-    setState($('#impState'), `Fertig:${r.world ? ' Welt ersetzt' : ''}${r.world && r.configs ? ',' : ''}${r.configs ? ` ${r.configs} Config-Dateien kopiert` : ''}.${r.backup ? ` Die alte Welt ist im Backup „${r.backup}“.` : ''} Starte den Server neu, damit die Configs gelten.`, 'ok');
+    if (gSec === 'files') loadFiles(fPath);
+    setState($('#impState'), `Fertig: ${[r.world ? 'Welt ersetzt' : '', r.configs ? `${r.configs} Config-Dateien kopiert` : '', r.server.length ? `${r.server.join(', ')} übernommen` : ''].filter(Boolean).join(', ')}.${r.backup ? ` Die alte Welt ist im Backup „${r.backup}“.` : ''} Starte den Server neu, damit die Configs gelten.`, 'ok');
   } catch (err) { e.target.disabled = false; setState($('#impState'), err.message, 'bad'); }
 });
 
@@ -2111,7 +2161,15 @@ async function loadGames(retry = 0) {
   return ok;
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && systemTimer) loadSystem(); });
-api('/api/me').then(r => { if (r.authed) boot(); else { earlyGames = null; showLogin(); } });
+// sessionStorage lives as long as the tab: with "password at every opening" a new tab (or browser) asks again.
+api('/api/me').then(r => {
+  $('#chkEvery').checked = !!r.every;
+  if (r.authed && !(r.every && !sessionStorage.getItem('mxbp-tab'))) boot(); else { earlyGames = null; showLogin(); }
+});
+$('#chkEvery').addEventListener('change', async e => {
+  try { await post('/api/settings/login-every-time', { on: e.target.checked }); sessionStorage.setItem('mxbp-tab', '1'); setState($('#everyState'), e.target.checked ? 'Eingeschaltet' : 'Ausgeschaltet', 'ok'); }
+  catch (err) { e.target.checked = !e.target.checked; setState($('#everyState'), err.message, 'bad'); }
+});
 // PWA: zum Einschalten die Zeilen darunter einkommentieren (nur über HTTPS oder auf localhost, sonst lehnt der Browser ab)
 // if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 

@@ -93,7 +93,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     // two servers on one port would fail in confusing ways
     const clash = g.routerPorts().find(a => otherPorts(g.id).some(b => a.port === b.port && a.proto === b.proto));
     if (clash) throw new Error(`Port ${clash.port} wird schon von einem anderen laufenden Server benutzt`);
-    g.start();
+    await g.start(); // Assetto: checks its ports first
     // not awaited: a slow first download of the agent must not hold up or fail the start (or outlive a Stop)
     if (playit.gameInfo(g.id).on) playit.startAgent().catch(e => g.proc.push(`[Panel] playit: ${e.message}`));
   }
@@ -174,6 +174,21 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   }));
   app.post('/api/g/:id/import/apply', wrap(req => feature(req.params.id, 'importer').apply({ world: req.body?.world === true, configs: req.body?.configs === true })));
   app.delete('/api/g/:id/import', wrap(req => feature(req.params.id, 'importer').discard()));
+  app.get('/api/g/:id/files', wrap(req => feature(req.params.id, 'files').list(String(req.query.path || ''))));
+  app.get('/api/g/:id/files/download', (req, res) => {
+    try { res.download(feature(req.params.id, 'files').file(String(req.query.path || ''))); }
+    catch (e) { res.status(400).json({ error: publicMessage(e) }); }
+  });
+  app.put('/api/g/:id/files', wrap(async req => {
+    const f = feature(req.params.id, 'files');
+    req.setTimeout(120e3, () => req.destroy());
+    const file = await receive(req, req.query.name || 'upload', 4e9);
+    req.setTimeout(0);
+    try { return f.put(String(req.query.path || ''), String(req.query.name || ''), file); }
+    finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+  }));
+  app.post('/api/g/:id/files/mkdir', wrap(req => feature(req.params.id, 'files').mkdir(String(req.body?.path || ''), String(req.body?.name || ''))));
+  app.delete('/api/g/:id/files', wrap(req => feature(req.params.id, 'files').remove(String(req.query.path || ''))));
   app.get('/api/g/:id/world', wrap(req => feature(req.params.id, 'worldPage').view()));
   app.post('/api/g/:id/world', wrap(req => feature(req.params.id, 'worldPage').save(req.body || {})));
   app.get('/api/g/:id/lineup', wrap(req => feature(req.params.id, 'lineup')()));

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
+const dgram = require('dgram');
 const dns = require('dns');
 const crypto = require('crypto');
 const { Readable } = require('stream');
@@ -247,13 +248,35 @@ function writeRconPort(port) {
   if (out !== text) fs.writeFileSync(file, out);
 }
 
+// A port that something else already listens on (usually an old AssettoServer that is still running): the server would
+// crash with "address already in use" and the panel would only say "beendet". Only EADDRINUSE counts; other errors are left to the server.
+const canBind = (port, proto) => new Promise(resolve => {
+  const sock = proto === 'udp' ? dgram.createSocket('udp4') : net.createServer();
+  sock.once('error', e => resolve(e.code !== 'EADDRINUSE'));
+  const done = () => sock.close(() => resolve(true));
+  proto === 'udp' ? sock.bind(port, done) : sock.listen(port, done);
+});
+async function busyPorts(p) {
+  const wanted = [['udp', p.udp], ['tcp', p.tcp], ['tcp', p.http]].filter(([proto, port], i, a) => a.findIndex(x => x[0] === proto && x[1] === port) === i);
+  return (await Promise.all(wanted.map(async ([proto, port]) => (await canBind(port, proto) ? null : { proto, port })))).filter(Boolean);
+}
+
+let starting = false;
 function start() {
   if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
   if (process.platform !== 'linux') throw new Error('Assetto Corsa läuft im Panel nur auf dem Linux-Server');
   if (!checks().installed) throw new Error('AssettoServer ist noch nicht installiert');
   const c = parsedCfg();
   if (!c || !fs.existsSync(cfgPath('entry_list.ini'))) throw new Error(NO_CFG);
-  if (proc.status().running) throw new Error('Assetto Corsa läuft bereits');
+  if (proc.status().running || starting) throw new Error('Assetto Corsa läuft bereits');
+  starting = true;
+  return busyPorts(ports()).then(busy => {
+    if (busy.length) throw new Error(`${busy.map(b => `Port ${b.port} (${b.proto.toUpperCase()})`).join(' und ')} ${busy.length > 1 ? 'sind' : 'ist'} belegt. Läuft noch ein alter AssettoServer oder ein anderes Programm? Auf dem Server siehst du es mit: sudo ss -tulpn | grep ${busy[0].port}`);
+    launch(c);
+  }).finally(() => { starting = false; });
+}
+
+function launch(c) {
   // RCON authenticates with ADMIN_PASSWORD: an empty one would let anyone in.
   if (!cfgGet(c, 'SERVER', 'ADMIN_PASSWORD')) {
     const pw = crypto.randomBytes(9).toString('base64url');
@@ -805,5 +828,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
+  _test: { busyPorts, urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
 };
