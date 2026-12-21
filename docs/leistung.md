@@ -3,7 +3,7 @@
 Gemessen mit `node scripts/bench.mjs` (Server) und `node scripts/bench-browser.mjs` (Edge headless, CDP).
 Beide starten das Panel auf einem Zufallsport (18000–19999) mit festen Testdaten in einem Temp-Ordner
 (200 bzw. 1000 Mods je Art, 7 Tage Verlauf, 1500 Einträge in der mxb-mods-Liste) und räumen danach auf.
-Windows 11, Node 26, Werte sind Median (p50) bzw. Mittel. Auf dem Linux-Server weichen die absoluten Zahlen ab.
+Alle Zahlen sind auf einem Windows-11-Rechner gemessen (Node 26), nicht auf dem Linux-Server, und gelten dort nur der Größenordnung nach. Werte sind Median (p50) bzw. Mittel.
 
 | Messung | vorher | nachher |
 |---|---|---|
