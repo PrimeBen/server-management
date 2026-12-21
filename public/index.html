@@ -430,6 +430,18 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <p class="muted">Webhook anlegen: in Discord Servereinstellungen → Integrationen → Webhooks → Neuer Webhook, den Kanal wählen und die URL kopieren. Meldungen über Beitritte gibt es nur für MX Bikes.</p>
       </form>
 
+      <h2 class="block">playit-Tunnel</h2>
+      <p class="muted">Alle Tunnel, die das Panel in deinem playit-Konto angelegt hat. Eigene Tunnel sind z. B. für Dynmap (TCP 8123), Simple Voice Chat (UDP 24454) oder einen Webserver. Tunnel brauchen keine Portfreigabe im Router. TCP-Tunnel gibt es bei playit.gg nur mit Premium.</p>
+      <p class="muted" id="ptPing"></p>
+      <div id="ptList"></div>
+      <form id="ptForm" class="cfg narrow" hidden>
+        <label>Name <input name="name" maxlength="24" pattern="[A-Za-z0-9\-]{1,24}" placeholder="dynmap" required></label>
+        <label>Protokoll <select name="proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP+UDP</option></select></label>
+        <label>Lokaler Port <input name="port" type="number" min="1" max="65535" required></label>
+        <div><button class="btn primary">Tunnel anlegen</button></div>
+      </form>
+      <p class="state" id="ptState" role="status"></p>
+
       <h2 class="block">Updates</h2>
       <p class="muted" id="updInfo">Das Panel holt neue Versionen von GitHub. Einstellungen und Spiele in data/ bleiben erhalten.</p>
       <div class="row">

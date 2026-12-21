@@ -352,3 +352,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 .hist-track { fill: var(--line); }
 .hist-axis { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
 .hist-axis-end { text-anchor: end; }
+
+/* playit: eigene Tunnel und Ping */
+.pt-list .pt-name { min-width: 160px; font-weight: 600; }
+.pt-list li > .btn:last-child { margin-left: auto; }
