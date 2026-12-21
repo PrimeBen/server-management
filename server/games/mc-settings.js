@@ -196,6 +196,8 @@ function create({ serverDir, readProps, parseProps, patchProps, propsFile, proc,
   function save(body = {}) {
     const out = {};
     const world = readWorld();
+    const wantRules = body.rules && typeof body.rules === 'object' ? Object.keys(body.rules).length : 0;
+    if ((wantRules || body.datapack) && !proc.status().running) throw new Error('Spielregeln und Datapacks lassen sich nur ändern, solange der Server läuft'); // before anything is written
     if (body.props && typeof body.props === 'object') {
       const patch = {};
       for (const [k, v] of Object.entries(body.props)) {
@@ -212,7 +214,6 @@ function create({ serverDir, readProps, parseProps, patchProps, propsFile, proc,
     }
     const rules = body.rules && typeof body.rules === 'object' ? Object.entries(body.rules) : [];
     const dp = body.datapack;
-    if (rules.length || dp) if (!proc.status().running) throw new Error('Spielregeln und Datapacks lassen sich nur ändern, solange der Server läuft');
     if (rules.length) {
       const modern = modernNames(state().mcVersion);
       const cmds = rules.map(([k, v]) => {

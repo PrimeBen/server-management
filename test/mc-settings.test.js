@@ -66,6 +66,10 @@ test('save validates, rejects unknown keys, never writes raw text', () => {
   // rules only while running
   assert.throws(() => wp.save({ rules: { keep_inventory: true } }), /läuft/);
   assert.throws(() => wp.save({ rules: { 'keep_inventory true\nop x': true } }), /läuft|Unbekannt/);
+  // a refused save writes nothing: no half-saved properties next to a rules error
+  const before = props();
+  assert.throws(() => wp.save({ props: { difficulty: 'peaceful' }, rules: { keep_inventory: true } }), /läuft/);
+  assert.equal(props(), before);
 });
 
 test('rules and datapacks go to the console as typed commands', () => {

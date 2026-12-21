@@ -1983,7 +1983,7 @@ function renderWorld(d) {
     ${group('world')}<div class="wgrid">${info}</div>
     <h2>Spielregeln</h2>${d.rulesNote ? `<p class="muted">${esc(d.rulesNote)}</p>` : ''}${d.running ? '' : '<p class="muted">Der Server ist aus: Spielregeln lassen sich erst ändern, wenn er läuft.</p>'}
     ${w.savedAt ? `<p class="muted">Welt gespeichert am ${esc(new Date(w.savedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }))}. Die Werte können neuer sein, als in der Datei steht.</p>` : ''}
-    <div class="wgrid three">${rules}</div>
+    <div class="wgrid three"${d.running ? '' : ' inert aria-disabled="true"'}>${rules}</div>
     ${group('server')}${group('mobs')}${group('perf')}
     <p class="warn muted">Hinweis: Spieler ohne gekauftes Minecraft kommen nur auf den Server, wenn „Nur echte Minecraft-Accounts“ (online-mode) unter „Einstellungen“ aus ist. Das ist unsicher: jeder kann sich dann als beliebiger Spieler ausgeben, auch als Operator.</p>
     <div class="wbar"><button class="btn primary" type="button" id="wSave">Speichern</button> <span class="state" id="wState" role="status"></span></div>`);
