@@ -93,7 +93,7 @@ Für Live-Anzeige und Admin-Knöpfe schaltet das Panel beim Start das Live-Timin
 Oben rechts schaltest du zwischen **MX Bikes**, **Minecraft** und **Assetto Corsa** um. Jedes Spiel hat eigenen Start/Stopp, eine Konsole, Einstellungen und Inhalte. Mehrere Server können gleichzeitig laufen, solange sie verschiedene Ports haben.
 
 - **Minecraft (Java, Fabric):** „Minecraft installieren“ lädt den Fabric-Server und Fabric API. Unter „Mods“ suchst du Mods auf Modrinth und installierst sie mit einem Klick, benötigte Zusatz-Mods kommen automatisch mit. Jeder Spieler braucht dieselben Mods (mit Fabric) auf seinem PC. Minecraft 26.x braucht Java 25 (installiert `install.sh`).
-- **Assetto Corsa:** Das Panel nutzt [AssettoServer](https://github.com/compujuckel/AssettoServer) und lädt es selbst. Strecke, Autos und Einstellungen stellst du im **Content Manager** zusammen: beim Server-Preset Pfeil neben „Pack“ → Optionen: Ziel „Linux (64-bit)“, „Include executable“ aus, „Server details“ nicht „Via ID in name“. Die `.tar.gz` lädst du unter „Autos & Strecken“ hoch. Freunde verbinden sich im Content Manager direkt per IP und HTTP-Port. Am einfachsten: unter „Autos & Strecken“ das PC-Programm (`ac-server-inhalt.cmd`) herunterladen und auf dem Windows-PC doppelklicken. Es findet Assetto Corsa über Steam und packt von allen Autos und Strecken (original und Mods) nur die Server-Dateien in eine kleine ZIP auf dem Desktop, die du hochlädst. „Einrichten und starten“ legt dann automatisch ein erstes Rennen fest, und „Verbindung prüfen“ liefert einen Beitritts-Link für den Content Manager samt Liste der benötigten Mods. Einzelne Auto- und Strecken-Mods (z. B. von assettoworld.com, selbst heruntergeladen) lädst du dort auch hoch. Strecke und Autos fürs Rennen wählst du dann direkt im Panel unter „Rennen“, ganz ohne Content Manager. Jeder Mitspieler braucht dieselben Mods in seinem Assetto Corsa.
+- **Assetto Corsa:** Das Panel nutzt [AssettoServer](https://github.com/compujuckel/AssettoServer) und lädt es selbst. Strecke, Autos und Einstellungen stellst du im **Content Manager** zusammen: beim Server-Preset Pfeil neben „Pack“ → Optionen: Ziel „Linux (64-bit)“, „Include executable“ aus, „Server details“ nicht „Via ID in name“. Die `.tar.gz` lädst du unter „Autos & Strecken“ hoch. Freunde verbinden sich im Content Manager direkt per IP und HTTP-Port. Am einfachsten: unter „Autos & Strecken“ das PC-Programm (`ac-server-inhalt.cmd`) herunterladen und auf dem Windows-PC doppelklicken. Es findet Assetto Corsa über Steam und packt von allen Autos und Strecken (original und Mods) nur die Server-Dateien in eine ZIP auf dem Desktop (ohne Grafik und Sound, je nach Mods ein paar MB bis einige hundert MB), die du hochlädst. „Einrichten und starten“ legt dann automatisch ein erstes Rennen fest, und „Verbindung prüfen“ liefert einen Beitritts-Link für den Content Manager samt Liste der benötigten Mods. Einzelne Auto- und Strecken-Mods (z. B. von assettoworld.com, selbst heruntergeladen) lädst du dort auch hoch. Strecke und Autos fürs Rennen wählst du dann direkt im Panel unter „Rennen“, ganz ohne Content Manager. Jeder Mitspieler braucht dieselben Mods in seinem Assetto Corsa.
 
 ## Automatik
 
@@ -129,7 +129,7 @@ sudo systemctl restart mxb-panel # Panel neu starten
 npm run set-password            # Panel-Passwort ändern (fragt nach, mindestens 8 Zeichen)
 ```
 
-`npm run set-password` nur bei gestopptem Panel ausführen. Das laufende Panel kennt sonst weiter das alte Passwort und schreibt es beim nächsten Speichern zurück:
+Das laufende Panel kennt das neue Passwort erst nach einem Neustart (bis dahin gilt noch das alte). Am besten so:
 
 ```bash
 sudo systemctl stop mxb-panel
@@ -179,6 +179,6 @@ Der Service Worker legt nur die Oberfläche (Seite, Skript, Stil, Symbole) ab un
 
 ```bash
 npm install
-npm test      # Tests für INI, Link-Erkennung, Datei-Sortierung, Spiel-Download, UPnP, Live-Timing
+npm test      # alle Tests in test/ (node:test, nur lokale Fake-Server)
 npm start     # Panel auf http://localhost:8095 (vorher: npm run set-password -- test123)
 ```

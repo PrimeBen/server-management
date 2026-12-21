@@ -50,7 +50,7 @@ sudo -u "$RUN_USER" bash -c 'cd "$1" && npm install --omit=dev --no-save --no-fu
 if ! grep -q '"passwordHash": "[^"]' "$APP_DIR/data/panel.json" 2>/dev/null; then
   echo "== Passwort für das Panel festlegen =="
   while true; do
-    read -rsp "Passwort (mind. 8 Zeichen): " PW; echo
+    read -rsp "Passwort (mind. 8 Zeichen): " PW || { echo; echo "Kein Terminal zum Eingeben. Passwort stattdessen so setzen: sudo -u $RUN_USER env PANEL_PASSWORD='...' node server/index.js --set-password"; exit 1; }; echo
     read -rsp "Nochmal: " PW2; echo
     [ "$PW" = "$PW2" ] && [ ${#PW} -ge 8 ] && break
     echo "Passwörter stimmen nicht überein oder sind zu kurz."
@@ -80,7 +80,7 @@ Wants=network-online.target
 
 [Service]
 User=$RUN_USER
-WorkingDirectory=$APP_DIR
+WorkingDirectory=${APP_DIR//%/%%}
 Environment=PORT=$PANEL_PORT
 ExecStart=$(command -v node) server/index.js
 Restart=on-failure
@@ -101,7 +101,8 @@ systemctl daemon-reload
 systemctl enable mxb-panel
 systemctl restart mxb-panel
 
-IP=$(hostname -I | awk '{print $1}')
+IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+IP="${IP:-<Server-IP>}"
 echo
 echo "Fertig. Panel öffnen: http://$IP:$PANEL_PORT und unter Einrichtung auf \"Alles einrichten\" drücken."
 echo "Status ansehen: systemctl status mxb-panel   Logs: journalctl -u mxb-panel -f"

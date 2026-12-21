@@ -253,6 +253,8 @@ const views = {
   settings: () => loadSettings(),
 };
 const OLD_HASHES = { tracks: 'mods', bikes: 'mods', results: 'live' }; // links from earlier versions
+// aria-current needs a value: an empty attribute counts as "false" for screen readers
+const setGearCurrent = on => on ? $('#gear').setAttribute('aria-current', 'page') : $('#gear').removeAttribute('aria-current');
 function route() {
   let key = location.hash.slice(1);
   const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups))?\/?$/);
@@ -265,7 +267,7 @@ function route() {
   }
   key = OLD_HASHES[key] || (key in views ? key : 'setup');
   if (key !== 'settings') selectGame('mxbikes');
-  $('#gear').toggleAttribute('aria-current', key === 'settings');
+  setGearCurrent(key === 'settings');
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== `view-${key}`; });
   document.querySelectorAll('.nav a').forEach(a => a.hash === `#${key}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   views[key]();
@@ -1084,6 +1086,7 @@ function selectGame(id) {
 }
 function routeGame(id, sec) {
   selectGame(id);
+  setGearCurrent(false);
   const g = games.find(x => x.id === id);
   $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups']] : [])]
     .map(([k, n]) => `<a href="#g/${id}/${k}" ${k === sec ? 'aria-current="page"' : ''}>${n}</a>`).join('');
