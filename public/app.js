@@ -20,7 +20,7 @@ async function request(path, opts) {
   } catch { throw new Error('Panel nicht erreichbar. Prüf die Verbindung, vielleicht startet das Panel gerade neu. Versuch es gleich noch einmal.'); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.endsWith('/login')) { showLogin(); throw new Error(data.error || 'Bitte anmelden'); }
-  if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+  if (!res.ok) throw new Error(data.error || `Das Panel antwortet mit Fehler ${res.status}. Versuche es gleich noch einmal.`);
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
@@ -57,7 +57,7 @@ function upload(url, file, progressEl) {
       progressEl.hidden = true;
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch {}
-      xhr.status < 300 ? resolve(data) : reject(new Error(data.error || `Fehler ${xhr.status}`));
+      xhr.status < 300 ? resolve(data) : reject(new Error(data.error || `Das Panel antwortet mit Fehler ${xhr.status}. Versuche es gleich noch einmal.`));
     };
     xhr.onerror = () => { progressEl.hidden = true; reject(new Error('Upload abgebrochen: Panel nicht erreichbar. Prüf die Verbindung und versuch es noch einmal.')); };
     xhr.send(file);
@@ -1911,7 +1911,7 @@ $('#btnBotTest').addEventListener('click', async () => {
   try {
     await post('/api/discord-bot', botBody()); $('#botForm').token.value = '';
     const r = await post('/api/discord-bot/test', {});
-    setState($('#botState'), r.ok ? 'Verbunden, die Befehle sind bei Discord angemeldet' : `Fehler: ${r.error || BOT_STATE[r.state]}`, r.ok ? 'ok' : 'bad');
+    setState($('#botState'), r.ok ? 'Verbunden, die Befehle sind bei Discord angemeldet' : `Nicht verbunden: ${r.error || BOT_STATE[r.state]}`, r.ok ? 'ok' : 'bad');
   } catch (err) { setState($('#botState'), err.message, 'bad'); }
 });
 // ---------- History charts (settings) ----------
@@ -2082,18 +2082,18 @@ api('/api/me').then(r => { if (r.authed) boot(); else { earlyGames = null; showL
 const WORLD_GROUPS = { world: 'Welten', server: 'Server', mobs: 'Spawning und Dimensionen', perf: 'Leistung und Netzwerk' };
 const RULE_TEXT = { true: '\u2713', false: '\u2715' };
 let wData = null;
-const wToggle = (attr, key, on) => `<button type="button" class="wtog ${on ? 'on' : 'off'}" ${attr}="${esc(key)}" data-orig="${on}" data-val="${on}" aria-pressed="${on}"><span aria-hidden="true">${RULE_TEXT[on]}</span><span class="sr">${on ? 'An' : 'Aus'}</span></button>`;
-const wStep = (attr, key, val, min, max) => `<span class="wstep"><button type="button" data-step="-1" aria-label="Weniger">\u2212</button><input type="number" ${attr}="${esc(key)}" data-orig="${esc(val)}" value="${esc(val)}" min="${min}" max="${max}"><button type="button" data-step="1" aria-label="Mehr">+</button></span>`;
+const wToggle = (attr, key, on, label = key) => `<button type="button" class="wtog ${on ? 'on' : 'off'}" ${attr}="${esc(key)}" data-orig="${on}" data-val="${on}" aria-pressed="${on}" aria-label="${esc(label)}"><span aria-hidden="true">${RULE_TEXT[on]}</span><span class="sr">${on ? 'An' : 'Aus'}</span></button>`;
+const wStep = (attr, key, val, min, max, label = key) => `<span class="wstep"><button type="button" data-step="-1" aria-label="Weniger">\u2212</button><input type="number" ${attr}="${esc(key)}" aria-label="${esc(label)}" data-orig="${esc(val)}" value="${esc(val)}" min="${min}" max="${max}"><button type="button" data-step="1" aria-label="Mehr">+</button></span>`;
 const wCard = (label, ctrl, raw, help) => `<div class="wcard"><div class="wrow"><span class="wlabel">${esc(label)}</span>${ctrl}</div>${help ? `<small class="muted">${esc(help)}</small>` : ''}<code class="wraw">${esc(raw)}</code></div>`;
 const wChips = (list, on) => list.length ? list.map(n => `<span class="chip">${esc(n)}${on === undefined ? '' : `<button type="button" data-dp="${esc(n)}" data-en="${!on}" aria-label="${on ? 'Deaktivieren' : 'Aktivieren'}: ${esc(n)}">${on ? '\u00d7' : '+'}</button>`}</span>`).join('') : '<span class="muted">keine</span>';
 function renderWorld(d) {
   wData = d;
   const fieldCard = f => {
     const attr = 'data-p';
-    const ctrl = f.type === 'bool' ? wToggle(attr, f.key, String(f.value) === 'true')
-      : f.type === 'enum' ? `<select ${attr}="${esc(f.key)}" data-orig="${esc(f.value)}">${f.options.map(([v, n]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
-      : f.type === 'int' ? wStep(attr, f.key, f.value, f.min, f.max)
-      : `<input ${attr}="${esc(f.key)}" data-orig="${esc(f.value)}" value="${esc(f.value)}" maxlength="${f.max}" ${f.locked ? 'readonly' : ''}>`;
+    const ctrl = f.type === 'bool' ? wToggle(attr, f.key, String(f.value) === 'true', f.label)
+      : f.type === 'enum' ? `<select ${attr}="${esc(f.key)}" aria-label="${esc(f.label)}" data-orig="${esc(f.value)}">${f.options.map(([v, n]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+      : f.type === 'int' ? wStep(attr, f.key, f.value, f.min, f.max, f.label)
+      : `<input ${attr}="${esc(f.key)}" aria-label="${esc(f.label)}" data-orig="${esc(f.value)}" value="${esc(f.value)}" maxlength="${f.max}" ${f.locked ? 'readonly' : ''}>`;
     return wCard(f.label, ctrl, `${f.key}: ${f.value === '' ? '(leer)' : f.value}`, f.help);
   };
   const group = g => `<h2>${WORLD_GROUPS[g]}</h2><div class="wgrid">${d.fields.filter(f => f.group === g).map(fieldCard).join('')}</div>`;

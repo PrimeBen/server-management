@@ -421,3 +421,27 @@ details.more[open] > summary { margin-bottom: 8px; }
 .job:has(.job-x) b { padding-right: 24px; }
 .job-clear { justify-self: start; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; cursor: pointer; }
 .job-clear:hover { color: var(--text); }
+
+/* ---- Feinschliff V2.1: Tippflächen, Abstände unten, Mobil ---- */
+/* Platz unter dem Inhalt, damit das feste Zahnrad nichts verdeckt */
+.content { padding-bottom: 88px; }
+/* Tippflächen mindestens 32 px hoch */
+.link { min-height: 32px; display: inline-flex; align-items: center; }
+.btn.small { min-height: 32px; }
+.game-switch button { min-height: 32px; }
+.job-clear { min-height: 32px; }
+button.chip { min-height: 32px; padding: 0 12px; border-radius: var(--r); font: 500 13px/1 var(--sans); gap: 0; background: transparent; color: var(--text-2); cursor: pointer; }
+button.chip:hover { color: var(--text); border-color: var(--text-2); }
+button.chip[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
+.wtog { height: 32px; }
+.wstep button { min-width: 32px; }
+.wstep button:first-child { border-radius: var(--r) 0 0 var(--r); }
+.wstep button:last-child { border-radius: 0 var(--r) var(--r) 0; }
+.wstep input { border-radius: 0; }
+/* Ausgegraute Schaltflächen: Zeiger zeigt es auch */
+.btn:disabled, .link:disabled { cursor: not-allowed; }
+@media (max-width: 900px) {
+  /* Seitenleiste nimmt nur so viel Höhe, wie sie braucht, auch bei kurzem Inhalt */
+  .shell { grid-auto-rows: min-content; align-content: start; }
+  .content { padding-bottom: 80px; }
+}
