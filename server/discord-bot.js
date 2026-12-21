@@ -16,7 +16,7 @@ const config = () => {
   return {
     enabled: c.enabled === true, token: validToken(c.token) ? c.token : '', statusPublic: c.statusPublic !== false,
     allowedUsers: ids(c.allowedUsers), allowedRoles: ids(c.allowedRoles),
-    statusChannel: SNOWFLAKE.test(c.statusChannel) ? c.statusChannel : '',
+    statusChannel: SNOWFLAKE.test(c.statusChannel) ? c.statusChannel : '', commandChannels: ids(c.commandChannels),
   };
 };
 const parseIds = (v, what) => {
@@ -34,6 +34,7 @@ function save(body = {}) {
   }
   if (body.allowedUsers !== undefined) next.allowedUsers = parseIds(body.allowedUsers, 'Personen');
   if (body.allowedRoles !== undefined) next.allowedRoles = parseIds(body.allowedRoles, 'Rollen');
+  if (body.commandChannels !== undefined) next.commandChannels = parseIds(body.commandChannels, 'Befehlskanäle');
   if (body.statusChannel !== undefined) {
     const ch = String(body.statusChannel).trim();
     if (ch && !SNOWFLAKE.test(ch)) throw new Error('Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
@@ -217,7 +218,10 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
   }
 
   async function handle(i) {
-    try { return i?.type === 'button' ? await button(i) : await command(i || {}); }
+    try {
+      // commands and buttons only in the chosen channels (none chosen: everywhere)
+      const only = ids(getConfig().commandChannels);
+      if (only.length && !only.includes(i?.channel)) return deny('In diesem Kanal nehme ich keine Befehle an.'); return i?.type === 'button' ? await button(i) : await command(i || {}); }
     catch (e) { log(`[Panel] Discord-Bot: Fehler: ${e.message}`); return deny('Das hat nicht geklappt. Details stehen im Panel.'); }
   }
   return { handle, commands };
@@ -265,7 +269,7 @@ function createService({ connect, getConfig = config, onInteraction, commands, l
 
 const view = (svc, installed) => {
   const c = config(), s = svc.status();
-  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, installed: installed(), state: s.state, error: s.error };
+  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, installed: installed(), state: s.state, error: s.error };
 };
 
 // Called by index.js unless MXB_DISCORD_BOT=0. Registers routes (after auth), starts the bot if enabled + token set.

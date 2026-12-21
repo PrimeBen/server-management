@@ -11,7 +11,7 @@ const normalize = i => ({
   user: { id: i.user?.id },
   roles: Array.isArray(i.member?.roles) ? i.member.roles : [...(i.member?.roles?.cache?.keys?.() || [])],
   name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', text: i.options?.getString?.('text') || '' },
-  customId: i.customId,
+  customId: i.customId, channel: i.channelId,
 });
 
 async function connect({ token, onInteraction, commands }) {

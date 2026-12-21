@@ -497,6 +497,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <p class="muted" id="botHint"></p>
           <label>Personen-IDs (Komma getrennt) <input name="allowedUsers" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Rollen-IDs (Komma getrennt) <input name="allowedRoles" autocomplete="off" placeholder="123456789012345678"></label>
+          <label>Befehlskanäle: Kanal-IDs, in denen der Bot Befehle annimmt (Komma getrennt, leer = in jedem Kanal) <input name="commandChannels" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Kanal-ID für Statusmeldungen (leer = keine) <input name="statusChannel" autocomplete="off" placeholder="123456789012345678"></label>
           <p class="muted">Der Bot schreibt dort, wenn ein Server startet, stoppt oder abstürzt (welche Ereignisse, stellst du unter „Benachrichtigungen“ ein). Der Kanal kann ein anderer sein als der, aus dem du Befehle schickst. Der Bot braucht dort das Recht „Nachrichten senden“. Kanal-ID: Rechtsklick auf den Kanal → ID kopieren.</p>
           <label class="check"><input type="checkbox" name="statusPublic"> Status darf jeder sehen</label>

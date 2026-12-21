@@ -250,3 +250,16 @@ test('Statuskanal: Meldungen gehen nur an den gespeicherten Kanal und nur bei be
   n.event('start', 'a'); n.event('stop', 'b'); off(); n.event('start', 'c');
   assert.deepStrictEqual(got, ['a']);
 });
+
+test('Befehlskanäle: nur in den eingetragenen Kanälen, leer heißt überall', async () => {
+  const C1 = '111111111111111111', C2 = '222222222222222222';
+  const run = (cfg, channel) => {
+    const m = make({ allowedUsers: [U], ...cfg });
+    return m.b.handle({ type: 'command', user: { id: U }, roles: [], name: 'mxbikes', sub: 'status', options: {}, channel });
+  };
+  assert.match((await run({ commandChannels: [] }, C2)).content, /MX Bikes/);
+  assert.match((await run({ commandChannels: [C1] }, C1)).content, /MX Bikes/);
+  assert.match((await run({ commandChannels: [C1] }, C2)).content, /keine Befehle an/);
+  assert.match((await run({ commandChannels: [C1] }, undefined)).content, /keine Befehle an/);
+  assert.throws(() => bot.save({ commandChannels: 'abc' }), /keine Discord-ID/);
+});
