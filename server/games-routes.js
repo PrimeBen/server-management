@@ -164,6 +164,16 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     try { res.download(feature(req.params.id, 'backups').file(req.params.name)); }
     catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
+  app.put('/api/g/:id/import', wrap(async req => {
+    const f = feature(req.params.id, 'importer');
+    req.setTimeout(120e3, () => req.destroy()); // as for uploads: only the body is timed, unpacking sends nothing
+    const file = await receive(req, req.query.name || 'import.zip', 4e9);
+    req.setTimeout(0);
+    try { return await f.analyze(file, String(req.query.name || '')); }
+    finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+  }));
+  app.post('/api/g/:id/import/apply', wrap(req => feature(req.params.id, 'importer').apply({ world: req.body?.world === true, configs: req.body?.configs === true })));
+  app.delete('/api/g/:id/import', wrap(req => feature(req.params.id, 'importer').discard()));
   app.get('/api/g/:id/world', wrap(req => feature(req.params.id, 'worldPage').view()));
   app.post('/api/g/:id/world', wrap(req => feature(req.params.id, 'worldPage').save(req.body || {})));
   app.get('/api/g/:id/lineup', wrap(req => feature(req.params.id, 'lineup')()));

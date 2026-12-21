@@ -1003,6 +1003,12 @@ async function setWhitelist(on) {
 // Welt & Regeln page (own file: server/games/mc-settings.js)
 const worldPage = require('./mc-settings').create({ serverDir, readProps, parseProps, patchProps, propsFile, proc, state });
 
+// Import from Exaroton (own file: server/games/mc-import.js). Shares the backup lock: start() refuses while the world is replaced.
+const importer = require('./mc-import').create({
+  serverDir, state, proc, files, worldFolders,
+  lock: fn => locked(async () => { restoring = true; try { return await fn(createBackupUnlocked); } finally { restoring = false; } }),
+});
+
 module.exports = {
   id: 'minecraft',
   name: 'Minecraft',
@@ -1014,6 +1020,7 @@ module.exports = {
   startDailyBackups,
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   worldPage,
+  importer,
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   mods: { view: modsView, check: checkMods, updateAll, setEnabled, rollback: rollbackMod },
   version: { list: versions, preview },

@@ -302,6 +302,16 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <p class="state" id="gBackupState" role="status"></p>
         <ul class="mods" id="gBackups"></ul>
       </div>
+      <div data-sec="import" hidden>
+        <p class="muted">Du kommst von Exaroton? Lade dort die Ordner <code>world</code> und <code>config</code> herunter (oder den ganzen Server) und lade die ZIP hier hoch. Das Panel nimmt nur die Welt und die Config-Dateien der Mods. Mods, <code>server.properties</code>, OP- und Whitelist-Listen bleiben unberührt. Die Mods selbst installierst du auf der Seite „Mods“. Der Server muss dafür aus sein.</p>
+        <div class="row">
+          <input type="file" id="impFile" accept=".zip" aria-label="ZIP von Exaroton">
+          <button class="btn" type="button" id="btnImpCheck">Prüfen</button>
+        </div>
+        <progress id="impProgress" max="1" value="0" hidden></progress>
+        <div id="impResult" hidden></div>
+        <p class="state" id="impState" role="status"></p>
+      </div>
       <div data-sec="content" hidden>
         <div id="acPc" hidden>
           <h2>Deine Autos und Strecken vom PC</h2>

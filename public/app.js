@@ -266,10 +266,10 @@ const OLD_HASHES = { tracks: 'mods', bikes: 'mods', results: 'live' }; // links 
 const setGearCurrent = on => on ? $('#gear').setAttribute('aria-current', 'page') : $('#gear').removeAttribute('aria-current');
 function route() {
   let key = location.hash.slice(1);
-  const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups))?\/?$/);
+  const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups|import))?\/?$/);
   if (g && games.some(x => x.id === g[1])) {
     let sec = g[2] || 'overview';
-    if ((sec === 'backups' || sec === 'world') && g[1] !== 'minecraft') sec = 'overview';
+    if ((sec === 'backups' || sec === 'world' || sec === 'import') && g[1] !== 'minecraft') sec = 'overview';
     const want = `#g/${g[1]}/${sec}`;
     if (location.hash !== want) history.replaceState(null, '', want);
     return routeGame(g[1], sec);
@@ -1164,7 +1164,7 @@ function routeGame(id, sec) {
   selectGame(id);
   setGearCurrent(false);
   const g = games.find(x => x.id === id);
-  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups']] : [])]
+  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['import', 'Import']] : [])]
     .map(([k, n]) => `<a href="#g/${id}/${k}" ${k === sec ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-g'; });
   document.querySelectorAll('#view-g [data-sec]').forEach(el => { el.hidden = el.dataset.sec !== sec; });
@@ -1344,6 +1344,42 @@ $('#btnGUpload').addEventListener('click', async () => {
     loadGame(false, 'content');
   }
   catch (e) { setState($('#gUploadState'), e.message, 'bad'); }
+});
+
+// ---------- Minecraft: import from Exaroton ----------
+const impReset = () => { $('#impResult').hidden = true; $('#impResult').innerHTML = ''; };
+$('#btnImpCheck').addEventListener('click', async () => {
+  const file = $('#impFile').files[0];
+  if (!file) return setState($('#impState'), 'Erst eine ZIP auswählen', 'bad');
+  impReset();
+  setState($('#impState'), 'Wird hochgeladen und geprüft …');
+  try {
+    const r = await upload(`/api/g/${currentGame}/import?name=${encodeURIComponent(file.name)}`, file, $('#impProgress'));
+    const box = (key, on, text) => `<label><input type="checkbox" id="${key}" ${on ? 'checked' : 'disabled'}> ${text}</label>`;
+    setHTML($('#impResult'), `<p>${box('impWorld', r.world, r.world ? `Welt ersetzen${r.world.version ? ` (Minecraft ${esc(r.world.version)})` : ''}. Von der jetzigen Welt macht das Panel vorher ein Backup.` : 'Keine Welt in der ZIP')}</p>
+      <p>${box('impCfg', r.configs, r.configs ? `${r.configs.count} Config-Dateien kopieren. Gleich benannte Dateien werden überschrieben.` : 'Kein Ordner „config“ in der ZIP')}</p>
+      ${r.note ? `<p class="warn muted">${esc(r.note)}</p>` : ''}
+      <div class="row"><button class="btn primary" type="button" id="btnImpApply">Importieren</button> <button class="btn" type="button" id="btnImpCancel">Abbrechen</button></div>`);
+    $('#impResult').hidden = false;
+    setState($('#impState'), '');
+  } catch (e) { setState($('#impState'), e.message, 'bad'); }
+});
+$('#impResult').addEventListener('click', async e => {
+  if (e.target.id === 'btnImpCancel') {
+    try { await api(`/api/g/${currentGame}/import`, { method: 'DELETE' }); } catch {} // the staging folder is cleaned on the next check anyway
+    impReset();
+    return setState($('#impState'), '');
+  }
+  if (e.target.id !== 'btnImpApply') return;
+  const world = $('#impWorld').checked, configs = $('#impCfg').checked;
+  if (world && !confirm('Die Welt auf dem Server wird durch die importierte ersetzt. Das Panel sichert die jetzige vorher als Backup. Weiter?')) return;
+  e.target.disabled = true;
+  setState($('#impState'), 'Wird importiert …');
+  try {
+    const r = await post(`/api/g/${currentGame}/import/apply`, { world, configs });
+    impReset();
+    setState($('#impState'), `Fertig:${r.world ? ' Welt ersetzt' : ''}${r.world && r.configs ? ',' : ''}${r.configs ? ` ${r.configs} Config-Dateien kopiert` : ''}.${r.backup ? ` Die alte Welt ist im Backup „${r.backup}“.` : ''} Starte den Server neu, damit die Configs gelten.`, 'ok');
+  } catch (err) { e.target.disabled = false; setState($('#impState'), err.message, 'bad'); }
 });
 
 // ---------- Minecraft: Mods-Panel und Versionswahl ----------

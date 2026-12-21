@@ -2,6 +2,12 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.2.0 (noch nicht veröffentlicht)
+
+### Neu
+
+- Minecraft: Neue Seite „Import“ für Server von Exaroton. Du lädst eine ZIP hoch (bis 4 GB), das Panel findet darin die Welt (Ordner mit `level.dat`) und den Ordner `config` und zeigt, was es übernimmt. Die Welt ersetzt die jetzige nach einem automatischen Backup, die Config-Dateien der Mods überschreiben gleich benannte. Mods, `server.properties`, OP- und Whitelist-Listen bleiben unberührt. Ist die Welt neuer als der Server, steht eine Warnung da ([docs/exaroton-import.md](docs/exaroton-import.md)).
+
 ## 2.1.0 (21.12.2026)
 
 ### Neu
