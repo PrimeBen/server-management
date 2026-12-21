@@ -75,9 +75,10 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
     host(req, res, next) {
       if (hostAllowed(req.headers.host, extraHosts(settings()))) return next();
       const name = String(req.headers.host || '').replace(/[^\w.:\[\]-]/g, '').slice(0, 100);
+      const short = name.replace(/:\d+$/, '');
       res.status(421).type('text/plain; charset=utf-8').send(
-        `Der Name „${name}“ ist für dieses Panel nicht freigegeben. Öffne es über die IP-Adresse des Servers oder trag den Namen auf dem Server ein: `
-        + `in der Umgebungsvariable MXB_ALLOWED_HOSTS (z. B. MXB_ALLOWED_HOSTS=${name.replace(/:\d+$/, '')}) oder als "allowedHosts" in data/panel.json. Danach das Panel neu starten (sudo systemctl restart mxb-panel).`);
+        `Das Panel wurde unter dem Namen „${name}“ geöffnet. Diesen Namen kennt es nicht.\n\n`
+        + `Öffne es über die IP-Adresse des Servers. Oder trag den Namen ein: MXB_ALLOWED_HOSTS=${short} (sudo systemctl edit mxb-panel), danach neu starten.`);
     },
     // Cross-site requests with the login cookie: the browser tells where a request comes from.
     csrf(req, res, next) {

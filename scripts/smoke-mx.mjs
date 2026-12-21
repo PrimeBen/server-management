@@ -185,7 +185,7 @@ ok(/läuft nicht/.test(await ev(`document.querySelector('#console').textContent`
 
 // ---- Mods finden ----
 await go('#mods', 1500); await scan(); await shot('mods-light');
-ok((await ev(`document.querySelectorAll('#grid .card').length`)) === 48, 'first 48 cards');
+ok((await ev(`document.querySelectorAll('#grid .card').length`)) === 24, 'first 24 cards');
 ok(/130 Strecken/.test(await ev(`document.querySelector('#browseState').textContent`)), '130 tracks counted');
 ok((await ev(`document.querySelector('#grid .card b').innerHTML`)).includes('&lt;b&gt;'), 'title with markup escaped');
 await ev(`(()=>{const s=document.querySelector('#search');s.value='ünï';s.dispatchEvent(new Event('input',{bubbles:true}))})()`); await wait(500);
@@ -194,7 +194,7 @@ await ev(`(()=>{const s=document.querySelector('#search');s.value='zzzz';s.dispa
 ok(/^0 /.test(await ev(`document.querySelector('#browseState').textContent`)), 'no hits: count 0');
 await ev(`(()=>{const s=document.querySelector('#search');s.value='';s.dispatchEvent(new Event('input',{bubbles:true}))})()`); await wait(400);
 await ev(`document.querySelector('#typeChips [data-type=supercross]').click()`); await wait(300);
-ok((await ev(`document.querySelectorAll('#grid .card').length`)) === 48 && /65 Strecken/.test(await ev(`document.querySelector('#browseState').textContent`)), 'supercross filter: 65');
+ok((await ev(`document.querySelectorAll('#grid .card').length`)) === 24 && /65 Strecken/.test(await ev(`document.querySelector('#browseState').textContent`)), 'supercross filter: 65');
 await ev(`document.querySelector('#kindChips [data-kind=bike]').click()`); await wait(900); await scan();
 ok(/60 Bikes/.test(await ev(`document.querySelector('#browseState').textContent`)), 'bikes list 60');
 // detail dialog with a faked details/install API (nothing leaves the machine)

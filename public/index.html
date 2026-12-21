@@ -109,10 +109,10 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <summary>Grundeinstellungen</summary>
           <form id="basicsForm" class="grid2">
             <label>Servername <input name="connection.name" required maxlength="40"></label>
-            <label>Max. Spieler <input name="connection.maxclient" type="number" min="2" max="50"></label>
+            <label>Max. Spieler <input name="connection.maxclient" type="number" placeholder="Standard" min="2" max="50"></label>
             <label>Passwort zum Beitreten <input name="connection.password" placeholder="leer = offen für alle" autocomplete="off"></label>
             <label>Admin-Passwort <input name="connection.admin_password" type="password" autocomplete="new-password"></label>
-            <label>Port <input name="gamePort" type="number" min="1024" max="65535"></label>
+            <label>Port <input name="gamePort" type="number" placeholder="54210" min="1024" max="65535"></label>
             <div class="form-end"><button class="btn primary" type="submit" disabled>Speichern</button></div>
           </form>
           <p class="state" id="basicsState" role="status"></p>
@@ -194,11 +194,12 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <h2>Rennen</h2>
           <label>Name des Events <input name="event.name"></label>
           <div class="grid2">
-            <label>Training (Min.) <input name="race.practice_length" type="number" min="0"></label>
-            <label>Neustart nach (Sek.) <input name="race.restart_delay" type="number" min="0"></label>
+            <label>Training (Min.) <input name="race.practice_length" type="number" placeholder="Standard" min="0"></label>
+            <label>Neustart nach (Sek.) <input name="race.restart_delay" type="number" placeholder="Standard" min="0"></label>
           </div>
           <label>Renndauer
             <select name="race.race_length_format">
+              <option value="">Standard</option>
               <option value="0">Prozent + 2 Runden</option>
               <option value="1">Zeit + Extrarunden</option>
               <option value="2">Runden</option>
@@ -212,13 +213,13 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <h2>Wetter</h2>
           <div class="grid2">
             <label>Wetter
-              <select name="weather.conditions"><option value="0">Sonnig</option><option value="1">Bewölkt</option><option value="2">Regen</option></select>
+              <select name="weather.conditions"><option value="">Standard</option><option value="0">Sonnig</option><option value="1">Bewölkt</option><option value="2">Regen</option></select>
             </label>
-            <label>Strecke
-              <select name="weather.track_conditions"><option value="0">Trocken</option><option value="1">Nass</option></select>
+            <label>Streckenzustand
+              <select name="weather.track_conditions"><option value="">Standard</option><option value="0">Trocken</option><option value="1">Nass</option></select>
             </label>
-            <label>Temperatur (°C) <input name="weather.temperature" type="number"></label>
-            <label>Max. Ping (0 = egal) <input name="connection.max_ping" type="number" min="0"></label>
+            <label>Temperatur (°C) <input name="weather.temperature" type="number" placeholder="Standard"></label>
+            <label>Max. Ping (0 = egal) <input name="connection.max_ping" type="number" min="0" placeholder="0"></label>
           </div>
           <h2>Regeln</h2>
           <label class="check"><input type="checkbox" name="hardcore.force_cockpit"> Nur Cockpit-Kamera</label>
