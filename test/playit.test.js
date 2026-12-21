@@ -388,3 +388,23 @@ test('playit: raw ports refused with TunnelTypeRequiresDescription are created a
     assert.equal(f.calls.filter(c => c.path === '/v1/tunnels/create').length, 1, 'Minecraft never takes the v1 call');
   } finally { f.server.close(); }
 });
+
+test('playit: Assetto takes one tunnel with two ports (same IP); two old tunnels of an earlier version are replaced', async () => {
+  fs.mkdirSync(path.join(process.env.MXB_DATA, 'playit'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.MXB_DATA, 'playit', 'playit.toml'), 'secret_key = "abc123"\n');
+  const f = await fakeApi();
+  try {
+    const old = [{ key: 'game', portType: 'udp', tunnelType: null, localPort: null }, { key: 'http', portType: 'udp', tunnelType: null, localPort: null }];
+    await playit.ensureTunnels('assetto', old);
+    const creates = () => f.calls.filter(c => c.path === '/tunnels/create');
+    const before = creates().length;
+    const out = await playit.ensureTunnels('assetto', [{ key: 'game', portType: 'udp', portCount: 2, extra: { http: 1 }, tunnelType: null, localPort: null }]);
+    const added = creates().slice(before);
+    assert.equal(added.length, 1, 'one tunnel instead of two');
+    assert.equal(added[0].body.port_count, 2);
+    assert.equal(f.calls.filter(c => c.path === '/tunnels/delete').length, 2, 'both old tunnels deleted');
+    const host = out.game.address.replace(/:\d+$/, '');
+    assert.equal(out.http.address, `${host}:${out.game.port + 1}`);
+    assert.equal(out.http.port, out.game.port + 1);
+  } finally { f.server.close(); }
+});

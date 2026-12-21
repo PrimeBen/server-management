@@ -498,9 +498,9 @@ function saveSettings(values = {}) {
   saveVersion();
 }
 
+// One tunnel with two ports: game = port, HTTP (Content Manager) = port + 1. Two tunnels get different IPs, and the join link has only one.
 const tunnels = () => [
-  { key: 'game', label: 'Spiel (UDP+TCP)', portType: 'both', tunnelType: null, localPort: null, premium: true },
-  { key: 'http', label: 'HTTP (Content Manager)', portType: 'tcp', tunnelType: null, localPort: null, premium: true },
+  { key: 'game', label: 'Spiel (UDP+TCP) und HTTP (Content Manager)', portType: 'both', portCount: 2, extra: { http: 1 }, tunnelType: null, localPort: null, premium: true },
 ];
 
 const validPort = p => Number.isInteger(Number(p)) && Number(p) > 0 && Number(p) < 65536;

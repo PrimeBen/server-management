@@ -388,7 +388,7 @@ async function makeTunnel(run, name, s, wait) {
     name,
     tunnel_type: s.tunnelType || null,
     port_type: s.portType,
-    port_count: 1,
+    port_count: s.portCount || 1,
     origin,
     enabled: true,
     alloc: region ? { type: 'region', details: { region } } : null, // read at call time: a refused region is dropped for the second try
@@ -399,7 +399,7 @@ async function makeTunnel(run, name, s, wait) {
   // shortcut: the v1 body is taken from playit's public clients, not from their docs; if playit refuses it, its message is shown.
   const withDescription = () => api('/v1/tunnels/create', {
     name,
-    protocol: { type: 'raw-ports', details: { port_type: s.portType, port_count: 1, software_description: `${s.label || 'Game'} server` } },
+    protocol: { type: 'raw-ports', details: { port_type: s.portType, port_count: s.portCount || 1, software_description: `${s.label || 'Game'} server` } },
     origin,
     endpoint: { type: 'region', details: { region: region || 'global', port: null } },
     enabled: true,
@@ -423,6 +423,12 @@ async function createTunnels(game, specs) {
   if (run.permissions && run.permissions.is_self_managed === false) throw new Error(MESSAGES.AgentNotSelfManaged);
   for (const s of specs) {
     const name = nameOf(game, s);
+    // s.extra = { key: offset }: more ports of the same tunnel (same IP, which Content Manager needs). Older versions made one tunnel per key.
+    const legacy = Object.keys(s.extra || {}).map(k => tunnelName(game, k));
+    if (legacy.some(n => [...run.tunnels, ...run.pending].some(t => t.name === n))) {
+      for (const n of [name, ...legacy]) await deleteByName(n);
+      run = await api('/v1/agents/rundata');
+    }
     if ([...run.tunnels, ...run.pending].some(t => t.name === name)) continue;
     await makeTunnel(run, name, s, true);
   }
@@ -433,7 +439,13 @@ async function createTunnels(game, specs) {
     for (const s of specs) {
       const t = run.tunnels.find(x => x.name === nameOf(game, s));
       if (t?.disabled_reason) throw new Error(`playit.gg hat den Tunnel abgeschaltet: ${t.disabled_reason}`);
-      if (t?.display_address) out[s.key] = { address: t.display_address, port: portOf(t.display_address) };
+      if (t?.display_address) {
+        out[s.key] = { address: t.display_address, port: portOf(t.display_address) };
+        for (const [k, off] of Object.entries(s.extra || {})) {
+          const port = out[s.key].port + off;
+          out[k] = { address: `${t.display_address.replace(/:\d+$/, '')}:${port}`, port };
+        }
+      }
     }
     if (specs.every(s => out[s.key])) break;
     const waiting = run.pending.find(p => p.name.startsWith(`panel-${game}-`));

@@ -433,7 +433,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       } catch (e) { add('Tunnel bei playit.gg aktiv', false, e.message); }
       // A tunnel without its own local port forwards to the same port as the public one: the game must use it.
       const have = new Set(g.routerPorts().map(p => p.port));
-      const wrong = g.tunnels().filter(t => t.localPort == null).map(t => info.ports?.[t.key]?.port).filter(p => p && !have.has(p));
+      const wrong = g.tunnels().filter(t => t.localPort == null).flatMap(t => [t.key, ...Object.keys(t.extra || {})]).map(k => info.ports?.[k]?.port).filter(p => p && !have.has(p));
       add('Server nutzt den Port des Tunnels', !wrong.length, wrong.length
         ? `Der Tunnel leitet auf Port ${wrong.join(', ')}, der Server ist auf einen anderen eingestellt. Klick unter „Erreichbarkeit“ auf „Tunnel prüfen“ und starte den Server danach neu.` : '');
       // Content Manager reads the server info over HTTP at the same IP as the game: do what it does, through the public address

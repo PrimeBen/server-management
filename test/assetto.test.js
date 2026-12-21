@@ -131,7 +131,7 @@ test('connect hint and join link', async () => {
   assert.doesNotMatch(ac.connectHint('foo.gl.joinmc.link:41234'), /acstuff/);
   assert.match(ac.connectHint(null), /Tunnel/);
   assert.equal(await ac.joinLink('localhost:41234'), 'https://acstuff.club/s/q:race/online/join?ip=127.0.0.1&httpPort=41235');
-  assert.deepEqual(ac.tunnels().map(t => [t.key, t.portType, t.premium]), [['game', 'both', true], ['http', 'tcp', true]]);
+  assert.deepEqual(ac.tunnels().map(t => [t.key, t.portType, t.portCount, t.extra, t.premium]), [['game', 'both', 2, { http: 1 }, true]]);
 });
 
 test('players: parses the AssettoServer entry list, [] on errors', async () => {

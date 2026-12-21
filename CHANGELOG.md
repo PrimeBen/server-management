@@ -31,6 +31,7 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 - playit.gg: Ein Tunnel ohne Spieltyp (MX Bikes) wird mit einer Beschreibung neu angelegt, wenn playit ihn mit `TunnelTypeRequiresDescription` ablehnt. Das Format stammt aus öffentlichen playit-Clients und ist nicht gegen playit selbst geprüft.
 - MX Bikes: Zeichen außerhalb von Latin-1 (€, ł, Emojis) in Servername und Passwort wurden zu falschen Buchstaben. Jetzt steht dort „?“. „Alles einrichten“ überschreibt ein gesetztes Passwort nicht mehr mit einem leeren Feld.
 - MX Bikes: Der Knopf „Beitreten.bat“ erscheint nur noch mit playit. Admin-Aktionen wie `constructor` werden abgelehnt. Die Live-Seite scrollt am Handy nicht mehr waagerecht.
+- Assetto Corsa: Spiel und HTTP (Content Manager) laufen bei playit jetzt in einem Tunnel mit zwei Ports (Spielport und Spielport + 1). Vorher bekamen sie zwei Tunnel mit verschiedenen IPs, der Beitritts-Link nannte nur eine, und Content Manager konnte die Server-Infos nicht abrufen. Alte Tunnel werden beim nächsten „Erreichbar machen“ ersetzt und die Ports ändern sich dabei. Das Format mit zwei Ports ist nicht gegen playit selbst geprüft.
 - Logs: Schlüssel in JSON (`"token": "…"`), `Bearer`-Werte und `-pass`-Argumente werden geschwärzt.
 - Dateien (Minecraft): Die Ordner `.import` und `.wiederherstellung` sind per Pfad nicht erreichbar. Unter Windows sind Namen wie `CON`, `datei:strom` und Namen mit Punkt am Ende gesperrt.
 
