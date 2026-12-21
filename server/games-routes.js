@@ -107,7 +107,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.get('/api/g/:id/search', wrap(req => {
     const g = get(req.params.id);
     if (!g.content?.search) throw new Error('Suche gibt es für dieses Spiel nicht');
-    return g.content.search(String(req.query.q || '').slice(0, 100), Math.max(0, Number(req.query.offset) || 0));
+    return g.content.search(String(req.query.q || '').slice(0, 100), Math.max(0, Number(req.query.offset) || 0), { category: String(req.query.category || ''), sort: String(req.query.sort || '') });
   }));
   app.post('/api/g/:id/content', wrap(req => {
     const g = get(req.params.id);
@@ -121,6 +121,23 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       .catch(e => job(jid, { state: 'fehler', error: publicMessage(e) }));
     return { id: jid };
   }));
+  // Mod panel and version picker (Minecraft): update detection, switch on/off, roll back, version change preview
+  app.get('/api/g/:id/mods', wrap(req => feature(req.params.id, 'mods').view()));
+  app.post('/api/g/:id/mods/check', wrap(req => feature(req.params.id, 'mods').check(!!req.body?.force)));
+  app.post('/api/g/:id/mods/enable', wrap(req => feature(req.params.id, 'mods').setEnabled(String(req.body?.id || ''), !!req.body?.on)));
+  app.post('/api/g/:id/mods/rollback', wrap(req => feature(req.params.id, 'mods').rollback(String(req.body?.id || ''))));
+  app.post('/api/g/:id/mods/update-all', wrap(req => {
+    const m = feature(req.params.id, 'mods');
+    const jid = `content-${req.params.id}-update-all`;
+    if (jobs.get(jid)?.state === 'lädt') throw new Error('Läuft schon');
+    job(jid, { id: jid, title: 'Alle Mods aktualisieren', state: 'lädt', progress: 0, error: '' });
+    m.updateAll(p => job(jid, { progress: p }))
+      .then(names => job(jid, { state: 'fertig', progress: 1, placed: names }))
+      .catch(e => job(jid, { state: 'fehler', error: publicMessage(e) }));
+    return { id: jid };
+  }));
+  app.get('/api/g/:id/version', wrap(req => feature(req.params.id, 'version').list()));
+  app.get('/api/g/:id/version/preview', wrap(req => feature(req.params.id, 'version').preview(String(req.query.target || '').slice(0, 40))));
   app.delete('/api/g/:id/content/:item', wrap(req => get(req.params.id).content.remove(req.params.item)));
   app.put('/api/g/:id/upload', wrap(async req => {
     const g = get(req.params.id);

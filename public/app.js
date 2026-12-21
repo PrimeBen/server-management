@@ -1129,7 +1129,8 @@ async function loadGame(fresh, changed) {
   if (gSec === 'overview') loadPlayers(fresh);
   // The settings form is only rebuilt on navigation or when it switches between "not installed" and the fields.
   const settingsKey = `${id}:${!!c.installed}`;
-  if (gSec === 'settings' && (fresh || gSettingsFor !== settingsKey)) { gSettingsFor = settingsKey; renderSettings(d.settings, c.installed); }
+  if (gSec === 'settings' && (fresh || gSettingsFor !== settingsKey)) { gSettingsFor = settingsKey; renderSettings(d.settings, c.installed); renderMcVersion(c); }
+  else if (gSec === 'settings' && changed === 'content') renderMcVersion(c); // after a version change
   if (gSec === 'content') renderContent(d, fresh ? 'fresh' : changed);
 }
 
@@ -1171,6 +1172,7 @@ $('#gCmdForm').addEventListener('submit', async e => {
 function renderSettings(fields, installed) {
   const f = $('#gSettings');
   if (!installed && !fields.length) { f.innerHTML = '<p class="muted">Installier den Server zuerst unter „Übersicht“.</p>'; return; }
+  if (installed && currentGame === 'minecraft') fields = fields.filter(x => x.key !== 'mcVersion'); // the version picker above replaces the text field
   f.innerHTML = fields.map(x => {
     const id = `gs-${x.key}`;
     const hint = x.hint ? `<span class="muted">${esc(x.hint)}</span>` : '';
@@ -1189,7 +1191,7 @@ $('#gSettings').addEventListener('submit', async e => {
 
 const UPLOAD_HINT = {
   assetto: 'Auto- oder Strecken-Mods als .zip, .7z oder .rar, z. B. von assettoworld.com. Das Panel behält nur, was der Server braucht. Die ZIP vom PC-Programm und Content-Manager-Pakete gehen auch.',
-  minecraft: 'Eigene Mod als .jar. Es muss eine Fabric-Mod für dieselbe Minecraft-Version sein.',
+  minecraft: 'Eigene Mods als .jar, mehrere auf einmal, oder eine .zip mit vielen Mods. Aus einer ZIP nimmt das Panel alle .jar-Dateien, auch aus Unterordnern. Es müssen Fabric-Mods für dieselbe Minecraft-Version sein.',
 };
 // ['Auto: a', 'Auto: b', 'Strecke: c', 'Übersprungen: d'] -> short text, the full list only when it is short
 function summarise(list) {
@@ -1208,19 +1210,28 @@ function renderContent(d, mode) {
   setHTML($('#gUploadTitle'), d.id === 'assetto'
     ? 'Mods hinzufügen <a class="btn small" href="https://www.assettoworld.com/" target="_blank" rel="noopener">assettoworld.com öffnen</a>' : 'Mods hinzufügen');
   $('#gSearch').hidden = !d.can.search;
+  mcModsShow(d, mode);
   $('#gUploadHint').textContent = UPLOAD_HINT[d.id] || 'Datei hochladen';
+  $('#gFile').multiple = d.id === 'minecraft';
   setHTML($('#gContent'), d.content.length ? d.content.map(m => `<li><span class="name">${esc(m.name)}</span><span class="cat">${esc(m.detail || '')}</span><button class="btn small danger" data-gdel="${esc(m.id)}">Löschen</button></li>`).join('')
     : '<li class="empty">Noch nichts installiert.</li>');
   if (d.can.search && !$('#gGrid').childElementCount) gSearch();
 }
 let gSearchTimer;
 $('#gQ').addEventListener('input', () => { clearTimeout(gSearchTimer); gSearchTimer = setTimeout(gSearch, 300); });
-async function gSearch() {
+for (const id of ['#gCat', '#gSort']) $(id).addEventListener('change', () => gSearch());
+$('#gMore').addEventListener('click', () => gSearch(true));
+let gNext = 0;
+async function gSearch(more) {
   try {
-    const r = await api(`/api/g/${currentGame}/search?q=${encodeURIComponent($('#gQ').value)}`);
-    $('#gGrid').innerHTML = r.hits.map(h => `<div class="card">${h.icon ? `<img src="${esc(h.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="aspect-ratio:1">` : '<div class="noimg" style="aspect-ratio:1"></div>'}
+    const f = `&category=${encodeURIComponent($('#gCat').value)}&sort=${encodeURIComponent($('#gSort').value)}`;
+    const r = await api(`/api/g/${currentGame}/search?q=${encodeURIComponent($('#gQ').value)}&offset=${more ? gNext : 0}${f}`);
+    gNext = r.next ?? 0;
+    $('#gMore').hidden = !(r.next && r.next < r.total);
+    const html = r.hits.map(h => `<div class="card">${h.icon ? `<img src="${esc(h.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="aspect-ratio:1">` : '<div class="noimg" style="aspect-ratio:1"></div>'}
       <b>${esc(h.name)}</b><span>${esc(h.description || '')}</span>
-      <button class="btn small" data-ginst="${esc(h.id)}" data-title="${esc(h.name)}">Installieren</button></div>`).join('') || '<p class="muted">Nichts gefunden.</p>';
+      ${h.installed ? '<span class="muted">Installiert</span>' : `<button class="btn small" data-ginst="${esc(h.id)}" data-title="${esc(h.name)}">Installieren</button>`}</div>`).join('');
+    if (more) $('#gGrid').insertAdjacentHTML('beforeend', html); else $('#gGrid').innerHTML = html || '<p class="muted">Nichts gefunden.</p>';
   } catch (e) { $('#gGrid').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 $('#gGrid').addEventListener('click', async e => {
@@ -1238,15 +1249,160 @@ $('#gContent').addEventListener('click', async e => {
   catch (err) { setState($('#gContentState'), err.message, 'bad'); }
 });
 $('#btnGUpload').addEventListener('click', async () => {
-  const file = $('#gFile').files[0];
-  if (!file) return setState($('#gUploadState'), 'Erst eine Datei auswählen', 'bad');
+  const picked = [...$('#gFile').files];
+  if (!picked.length) return setState($('#gUploadState'), 'Erst eine Datei auswählen', 'bad');
   setState($('#gUploadState'), 'Wird hochgeladen …');
   try {
-    const r = await upload(`/api/g/${currentGame}/upload?name=${encodeURIComponent(file.name)}`, file, $('#gProgress'));
-    setState($('#gUploadState'), Array.isArray(r) && r.length ? `Fertig: ${summarise(r)}` : 'Fertig', 'ok');
+    const r = [];
+    for (const file of picked) { // Minecraft: several .jar or .zip files, one after the other
+      if (picked.length > 1) setState($('#gUploadState'), `Wird hochgeladen: ${file.name} (${r.length + 1} von ${picked.length}) …`);
+      const got = await upload(`/api/g/${currentGame}/upload?name=${encodeURIComponent(file.name)}`, file, $('#gProgress'));
+      if (Array.isArray(got)) r.push(...got);
+    }
+    setState($('#gUploadState'), r.length ? `Fertig: ${currentGame === 'minecraft' && r.length > 1 && r.every(x => /\.jar$/.test(x)) ? `${r.length} Mods übernommen` : summarise(r)}` : 'Fertig', 'ok');
     loadGame(false, 'content');
   }
   catch (e) { setState($('#gUploadState'), e.message, 'bad'); }
+});
+
+// ---------- Minecraft: Mods-Panel und Versionswahl ----------
+const MM_CATS = { adventure: 'Abenteuer', decoration: 'Dekoration', economy: 'Wirtschaft', equipment: 'Ausrüstung', food: 'Essen', 'game-mechanics': 'Spielmechanik', library: 'Bibliothek', magic: 'Magie', management: 'Verwaltung', minigame: 'Minispiel', mobs: 'Mobs', optimization: 'Leistung', social: 'Sozial', storage: 'Lagerung', technology: 'Technik', transportation: 'Transport', utility: 'Werkzeuge', worldgen: 'Weltgenerierung' };
+const MM_CHIP = { current: ['Aktuell', 'ok'], update: ['Update verfügbar', 'up'], uploaded: ['Hochgeladen (nicht verwaltet)', ''], disabled: ['Deaktiviert', ''] };
+let mmData = null, mmBusy = false;
+
+// Called by renderContent on every refresh: the list comes from disk (cheap); a check with Modrinth only on navigation and after jobs.
+function mcModsShow(d, mode) {
+  const mc = d.id === 'minecraft';
+  $('#mcMods').hidden = !mc;
+  $('#gInstalledTitle').hidden = $('#gContent').hidden = mc;
+  $('#gCat').hidden = $('#gSort').hidden = !mc;
+  if (mc && !$('#gCat').childElementCount) $('#gCat').innerHTML = '<option value="">Alle Kategorien</option>' + Object.entries(MM_CATS).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
+  if (mc) loadMcMods(!!d.checks.installed && (mode === 'fresh' || mode === 'content'));
+}
+async function loadMcMods(check, force) {
+  if (mmBusy) return;
+  mmBusy = true;
+  try {
+    if (check) setState($('#mmState'), 'Suche nach Updates …');
+    try { mmData = check ? await post('/api/g/minecraft/mods/check', { force: !!force }) : await api('/api/g/minecraft/mods'); setState($('#mmState'), check && force ? (mmData.mods.some(m => m.status === 'update') ? '' : 'Alle Mods sind auf dem neuesten Stand') : '', 'ok'); }
+    catch (e) { mmData = await api('/api/g/minecraft/mods'); setState($('#mmState'), 'Updates konnten nicht geprüft werden: ' + e.message, 'bad'); }
+    drawMcMods();
+  } catch (e) { setState($('#mmState'), e.message, 'bad'); }
+  finally { mmBusy = false; }
+}
+function drawMcMods() {
+  const f = $('#mmFilter').value.trim().toLowerCase();
+  const all = mmData?.mods || [];
+  const list = all.filter(m => !f || (m.name + ' ' + m.id).toLowerCase().includes(f));
+  const updates = all.filter(m => m.status === 'update').length;
+  $('#mmAll').hidden = !updates;
+  $('#mmAll').textContent = 'Alle aktualisieren (' + updates + ')';
+  setHTML($('#mmList'), list.map(m => {
+    const chip = MM_CHIP[m.status];
+    const act = [];
+    if (m.status === 'update') act.push('<button class="btn small primary" data-mm="update" data-pid="' + esc(m.projectId) + '" data-name="' + esc(m.name) + '">Aktualisieren</button>');
+    if (m.rollback) act.push('<button class="link" data-mm="rollback" data-pid="' + esc(m.projectId) + '" title="Zurück auf ' + esc(m.rollback) + '">Zurücksetzen</button>');
+    act.push('<button class="link" data-mm="toggle" data-id="' + esc(m.id) + '" data-on="' + (m.status === 'disabled' ? '1' : '') + '">' + (m.status === 'disabled' ? 'Aktivieren' : 'Deaktivieren') + '</button>');
+    act.push('<button class="btn small danger" data-mm="remove" data-id="' + esc(m.id) + '" data-name="' + esc(m.name) + '">Entfernen</button>');
+    return '<li class="mm-item' + (m.status === 'disabled' ? ' off' : '') + '">'
+      + (m.icon ? '<img src="' + esc(safeUrl(m.icon)) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<div class="noimg"></div>')
+      + '<div class="mm-main"><div class="mm-top"><b class="name">' + esc(m.name) + '</b>' + (m.version ? ' <span class="muted">' + esc(m.version) + '</span>' : '')
+      + (chip ? ' <span class="mm-chip ' + chip[1] + '">' + chip[0] + '</span>' : '') + (m.update ? ' <span class="muted">neu: ' + esc(m.update) + '</span>' : '') + '</div>'
+      + (m.description ? '<span class="muted mm-desc">' + esc(m.description) + '</span>' : '')
+      + m.missing.map(x => '<span class="mm-dep">Benötigt ' + esc(x.title) + ', fehlt <button class="link" data-mm="dep" data-pid="' + esc(x.id) + '" data-name="' + esc(x.title) + '">Installieren</button></span>').join('')
+      + '</div><span class="row-actions">' + act.join('') + '</span></li>';
+  }).join('') || '<li class="empty">' + (all.length ? 'Keine Treffer.' : 'Noch nichts installiert.') + '</li>');
+}
+$('#mmFilter').addEventListener('input', drawMcMods);
+$('#mmCheck').addEventListener('click', () => loadMcMods(true, true));
+$('#mmAll').addEventListener('click', async () => {
+  try { await post('/api/g/minecraft/mods/update-all'); setState($('#mmState'), 'Mods werden aktualisiert, Fortschritt unter „Aufgaben“'); }
+  catch (e) { setState($('#mmState'), e.message, 'bad'); }
+});
+$('#mmList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mm]');
+  if (!b) return;
+  const d = b.dataset;
+  try {
+    if (d.mm === 'update' || d.mm === 'dep') {
+      await post('/api/g/minecraft/content', { id: d.pid, title: d.name });
+      b.disabled = true;
+      return setState($('#mmState'), d.name + ' wird installiert, Fortschritt unter „Aufgaben“');
+    }
+    if (d.mm === 'remove' && !confirm('„' + d.name + '“ wirklich vom Server löschen?')) return;
+    if (d.mm === 'rollback' && !confirm('Auf die vorherige Version zurücksetzen?')) return;
+    if (d.mm === 'remove') await api('/api/g/minecraft/content/' + encodeURIComponent(d.id), { method: 'DELETE' });
+    if (d.mm === 'toggle') await post('/api/g/minecraft/mods/enable', { id: d.id, on: !!d.on });
+    if (d.mm === 'rollback') await post('/api/g/minecraft/mods/rollback', { id: d.pid });
+    setState($('#mmState'), d.mm === 'toggle' ? 'Gilt ab dem nächsten Start des Servers' : 'Erledigt', 'ok');
+    loadMcMods(true);
+  } catch (err) { setState($('#mmState'), err.message, 'bad'); }
+});
+
+// Version picker (Einstellungen): list from Fabric, compatibility preview from Modrinth, confirm with the consequences.
+let mvData = null, mvPrev = null, mvToken = 0;
+async function renderMcVersion(c) {
+  const box = $('#mcVersion');
+  box.hidden = currentGame !== 'minecraft' || !c.installed;
+  if (box.hidden) return;
+  setHTML(box, '<h2>Minecraft-Version</h2><p class="muted">Wird geladen …</p>');
+  try { mvData = await api('/api/g/minecraft/version'); } catch (e) { return setHTML(box, '<h2>Minecraft-Version</h2><p class="err">' + esc(e.message) + '</p>'); }
+  drawMcVersion(mvData.installed);
+}
+function drawMcVersion(selected) {
+  const box = $('#mcVersion'), v = mvData;
+  const snaps = $('#mvSnap')?.checked;
+  const opts = v.versions.filter(x => x.stable || snaps || x.version === v.installed || x.version === selected);
+  setHTML(box, '<h2>Minecraft-Version</h2>'
+    + '<p>Installiert: <b>' + esc(v.installed) + '</b>' + (v.newest && v.newest !== v.installed ? ' · Neueste stabile: <b>' + esc(v.newest) + '</b>' : ' · das ist die neueste stabile Version') + '</p>'
+    + '<div class="row"><select id="mvSel" aria-label="Minecraft-Version">' + opts.map(x => '<option value="' + esc(x.version) + '"' + (x.version === selected ? ' selected' : '') + '>' + esc(x.version) + (x.version === v.installed ? ' (installiert)' : x.stable ? '' : ' (Snapshot)') + '</option>').join('') + '</select>'
+    + '<label class="check"><input type="checkbox" id="mvSnap"' + (snaps ? ' checked' : '') + '> Snapshots anzeigen</label></div>'
+    + '<div id="mvPreview" class="mv-preview" aria-live="polite"></div>'
+    + '<div class="row"><button class="btn primary" type="button" id="mvGo" disabled>Auf Version ' + esc(selected) + ' wechseln</button></div>'
+    + '<p class="state" id="mvState" role="status"></p>');
+  mvChoose(selected);
+}
+async function mvChoose(ver) {
+  const go = $('#mvGo'), pv = $('#mvPreview'), token = ++mvToken;
+  mvPrev = null;
+  go.disabled = true;
+  go.textContent = 'Auf Version ' + ver + ' wechseln';
+  if (ver === mvData.installed) return void (pv.textContent = '');
+  pv.textContent = 'Prüfe, welche Mods es für ' + ver + ' gibt …';
+  try {
+    const p = await api('/api/g/minecraft/version/preview?target=' + encodeURIComponent(ver));
+    if (token !== mvToken) return;
+    mvPrev = p;
+    const lost = p.mods.filter(m => !m.ok).map(m => m.name);
+    pv.innerHTML = (p.downgrade ? '<p class="err">Das ist eine ältere Version als die installierte. Eine Welt, die mit einer neueren Version gespielt wurde, lässt sich in einer älteren nicht öffnen.</p>' : '')
+      + '<p>' + (p.mods.length ? (p.mods.length - lost.length) + ' von ' + p.mods.length + ' Mods des Panels gibt es für ' + esc(ver) + '.' : 'Das Panel hat keine eigenen Mods installiert.') + '</p>'
+      + (lost.length ? '<p class="err">Keine Version für ' + esc(ver) + ': ' + lost.map(esc).join(', ') + '. Diese Mods würden entfernt.</p>' : '')
+      + (p.uploads.length ? '<p class="muted">Hochgeladene Mods kommen nach mods-deaktiviert/: ' + p.uploads.map(esc).join(', ') + '.</p>' : '');
+  } catch (e) { if (token === mvToken) { pv.innerHTML = '<p class="muted">Die Mods konnten nicht geprüft werden: ' + esc(e.message) + '</p>'; } }
+  if (token === mvToken) go.disabled = false;
+}
+$('#mcVersion').addEventListener('change', e => {
+  if (e.target.id === 'mvSel') mvChoose(e.target.value);
+  if (e.target.id === 'mvSnap') drawMcVersion($('#mvSel').value);
+});
+$('#mcVersion').addEventListener('click', async e => {
+  if (e.target.id !== 'mvGo') return;
+  const ver = $('#mvSel').value, cur = mvData.installed, p = mvPrev;
+  const lost = p ? p.mods.filter(m => !m.ok).map(m => m.name) : [];
+  const text = ['Minecraft von ' + cur + ' auf ' + ver + ' wechseln?', ''];
+  if (p?.downgrade) text.push('ACHTUNG: ' + ver + ' ist älter als ' + cur + '. Welten lassen sich nicht auf eine ältere Version zurücksetzen, eine Welt aus ' + cur + ' lässt sich mit ' + ver + ' vielleicht nicht mehr öffnen. Das Backup hilft nur, wenn du wieder auf ' + cur + ' wechselst.', '');
+  text.push('Das passiert:');
+  if (!p || p.world) text.push('- Vorher sichert das Panel die Welt (Backup „vor-update“).');
+  text.push('- Die Mods des Panels werden für ' + ver + ' neu geladen.');
+  text.push(p ? (lost.length ? '- Ohne Version für ' + ver + ' und deshalb entfernt: ' + lost.join(', ') + '.' : '- Für alle Mods gibt es eine Version für ' + ver + '.') : '- Mods ohne Version für ' + ver + ' werden entfernt (die Prüfung ging nicht).');
+  text.push('- Hochgeladene Mods ' + (p?.uploads.length ? '(' + p.uploads.join(', ') + ') ' : '') + 'kommen nach mods-deaktiviert/, weil sie wohl nicht zu ' + ver + ' passen.');
+  text.push('- Danach lässt sich die Welt nicht mehr mit ' + cur + ' öffnen.');
+  if (!confirm(text.join('\n'))) return;
+  try {
+    await post('/api/g/minecraft/settings', { values: { mcVersion: ver } });
+    await post('/api/g/minecraft/install');
+    setState($('#mvState'), 'Läuft, Fortschritt unter „Aufgaben“');
+  } catch (err) { setState($('#mvState'), err.message, 'bad'); }
 });
 
 // ---------- Reachability: playit.gg or router ----------
