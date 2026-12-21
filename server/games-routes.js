@@ -147,6 +147,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     try { res.download(feature(req.params.id, 'backups').file(req.params.name)); }
     catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
+  app.get('/api/g/:id/world', wrap(req => feature(req.params.id, 'worldPage').view()));
+  app.post('/api/g/:id/world', wrap(req => feature(req.params.id, 'worldPage').save(req.body || {})));
   app.get('/api/g/:id/lineup', wrap(req => feature(req.params.id, 'lineup')()));
   app.post('/api/g/:id/lineup', wrap(req => {
     const g = get(req.params.id);

@@ -751,6 +751,9 @@ async function setWhitelist(on) {
   fs.writeFileSync(propsFile(), patchProps(readProps(), { 'white-list': v }));
 }
 
+// Welt & Regeln page (own file: server/games/mc-settings.js)
+const worldPage = require('./mc-settings').create({ serverDir, readProps, parseProps, patchProps, propsFile, proc, state });
+
 module.exports = {
   id: 'minecraft',
   name: 'Minecraft',
@@ -761,6 +764,7 @@ module.exports = {
   backups: { list: listBackups, create: createBackup, restore: restoreBackup, file: backupPath, remove: removeBackup },
   startDailyBackups,
   admin: { lists: adminLists, action: adminAction, setWhitelist },
+  worldPage,
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
   // for tests
   api, limits, _internal: { dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
