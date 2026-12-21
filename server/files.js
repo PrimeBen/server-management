@@ -173,10 +173,14 @@ function listInstalled(modsDir) {
   return { tracks, bikes };
 }
 
-// Tracks that come with the game (PiBoSo's own) in <gameDir>/tracks: a .pkz or a folder is one track, its
-// name (without .pkz) is the track id for dedicated.ini. Category folders (motocross, ...) are looked into.
-function stockTracks(gameDir) {
+// Tracks that come with the game (PiBoSo's own). The install layout varies, so every folder named "tracks"
+// (any case) up to 3 levels under the game folder is read, except mods/ and the panel's own folders. A .pkz
+// or a folder is one track, its name (without .pkz) is the track id for dedicated.ini; category folders
+// (motocross, ...) are looked into. Returns { tracks, folder } (folder: where the first track was found).
+const SKIP_DIRS = ['mods', 'node_modules', 'results', 'logs'];
+function stockScan(gameDir) {
   const out = new Map();
+  let folder = '';
   const list = dir => { try { return entries(dir); } catch { return []; } };
   const walk = (dir, depth) => {
     for (const e of list(dir)) {
@@ -184,10 +188,25 @@ function stockTracks(gameDir) {
       else if (e.isDirectory() || /\.pkz$/i.test(e.name)) out.set(modName(e.name).toLowerCase(), { name: modName(e.name), file: e.name });
     }
   };
-  const top = gameDir ? list(gameDir).find(e => e.isDirectory() && e.name.toLowerCase() === 'tracks') : null;
-  if (top) walk(path.join(gameDir, top.name), 0);
-  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const find = (dir, depth) => {
+    for (const e of list(dir)) {
+      if (!e.isDirectory() || SKIP_DIRS.includes(e.name.toLowerCase()) || /-alt$/i.test(e.name)) continue;
+      const sub = path.join(dir, e.name);
+      if (e.name.toLowerCase() === 'tracks') {
+        const before = out.size;
+        walk(sub, 0);
+        if (!folder && out.size > before) folder = path.relative(gameDir, sub).split(path.sep).join('/');
+      } else if (depth < 3) find(sub, depth + 1);
+    }
+  };
+  if (gameDir) find(gameDir, 1);
+  return { tracks: [...out.values()].sort((a, b) => a.name.localeCompare(b.name)), folder };
 }
+const stockTracks = gameDir => stockScan(gameDir).tracks;
+
+// PiBoSo's official track list; the dedicated server finds these by full name even if no folder has that id.
+const STOCK_FALLBACK = ['Practice', 'MXB Club', 'Maryland', 'Enduro', 'Forest', 'Winchester', 'Winchester MXoN', 'Washington',
+  'Mantua', 'Assen', 'Holjes', 'Nevada 2013', 'Nevada 2018', 'Straight Rhythm'];
 
 // Finds the folder with mxbikes.exe (the ZIP may nest it).
 function findExe(dir, depth = 0) {
@@ -245,4 +264,4 @@ function removeMod(modsDir, kind, category, file) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
-module.exports = { watching, TAR, extract, move, placeTree, installFile, listInstalled, stockTracks, removeMod, findExe, swapGameFolder, recoverGameSwap, TRACK_CATEGORIES };
+module.exports = { watching, TAR, extract, move, placeTree, installFile, listInstalled, stockTracks, stockScan, STOCK_FALLBACK, removeMod, findExe, swapGameFolder, recoverGameSwap, TRACK_CATEGORIES };

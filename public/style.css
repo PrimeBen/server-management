@@ -402,3 +402,9 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* Versionswahl: Checkbox in .row nicht auf 200px aufziehen */
 .row label.check { flex: none; white-space: nowrap; }
 .row label.check input[type="checkbox"] { flex: none; width: auto; }
+
+/* ---- MX: Bike-Klassen, Standardstrecken ---- */
+.grid-group { grid-column: 1 / -1; margin: 16px 0 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+.card .cls { font-style: normal; color: var(--text-2); }
+.mods .stock-note { border: 0; padding: 0 0 4px; margin: 0; font-size: 12px; color: var(--muted); }
+#bikeList > li.pack > details > summary .name { font-weight: 500; }
