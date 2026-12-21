@@ -276,6 +276,13 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <div class="autostart" data-autostart="game"></div>
         <h2 class="block">Spieler</h2>
         <ul class="mods" id="gPlayers"></ul>
+        <div id="gLaps" hidden>
+          <h2 class="block">Rundenzeiten</h2>
+          <p class="muted">Bestzeit je Fahrer (Runden mit Abkürzung zählen nicht) und die letzten Runden. Das Panel liest sie aus der Server-Konsole mit.</p>
+          <ul class="mods" id="gLapsBest"></ul>
+          <ul class="mods" id="gLapsLast"></ul>
+          <button class="btn small danger" type="button" id="gLapsClear">Rundenzeiten löschen</button>
+        </div>
         <div id="gAdmin" hidden>
           <h2 class="block">Whitelist</h2>
           <label class="check"><input type="checkbox" id="gWlOn"> Nur Spieler auf der Whitelist dürfen beitreten</label>

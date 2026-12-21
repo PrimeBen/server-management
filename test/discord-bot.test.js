@@ -29,11 +29,24 @@ function make(cfg = {}, over = {}) {
   return { b, cmd, running, calls, logs, tick: ms => { t += ms; } };
 }
 
-test('Befehle: Auswahl kommt aus der Spieltabelle', () => {
+test('Befehle: jedes Spiel hat einen eigenen Befehl mit eigenen Unterbefehlen', () => {
   const cmds = make().b.commands();
-  const choices = cmds[0].options[1].options[0].choices;
-  assert.deepStrictEqual(choices, [{ name: 'MX Bikes', value: 'mxbikes' }, { name: 'Minecraft', value: 'minecraft' }, { name: 'Assetto Corsa', value: 'assetto' }]);
-  assert.strictEqual(cmds[1].name, 'spieler');
+  assert.deepStrictEqual(cmds.map(c => c.name), ['server', 'mxbikes', 'minecraft', 'assetto']);
+  const subs = n => cmds.find(c => c.name === n).options.map(o => o.name);
+  assert.deepStrictEqual(subs('minecraft'), ['status', 'start', 'stop', 'restart', 'spieler']);
+  assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'session', 'kick', 'nachricht']);
+  assert.deepStrictEqual(subs('assetto'), ['status', 'start', 'stop', 'restart', 'spieler', 'runden']);
+});
+
+test('Spiel-Befehle: /assetto start, /mxbikes status, /assetto runden', async () => {
+  const m = make({ allowedUsers: [U] }, { laps: async id => (id === 'assetto' ? [{ name: 'Anna', ms: 83457 }, { name: 'Ben', ms: 90000 }] : null) });
+  const run = (name, sub) => m.b.handle({ type: 'command', user: { id: U }, roles: [], name, sub, options: {} });
+  assert.match((await run('assetto', 'start')).content, /Assetto Corsa wird gestartet/);
+  assert.deepStrictEqual(m.calls, [['start', 'assetto']]);
+  m.tick(6000); assert.match((await run('mxbikes', 'status')).content, /^MX Bikes: gestoppt$/);
+  m.tick(6000); assert.match((await run('assetto', 'runden')).content, /1\. Anna 1:23\.457\n2\. Ben 1:30\.000/);
+  m.tick(6000); assert.match((await run('minecraft', 'runden')).content, /keine Rundenzeiten/);
+  m.tick(6000); assert.match((await run('minecraft', 'session')).content, /Unbekannter Befehl/);
 });
 
 test('Rechte: Status je nach statusPublic, Steuern nur für Erlaubte, leere Listen sperren alles', async () => {

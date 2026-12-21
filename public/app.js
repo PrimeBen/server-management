@@ -1238,7 +1238,24 @@ $('#gInstallRow').addEventListener('click', async e => {
   catch (err) { setState($('#gState'), err.message, 'bad'); }
 });
 
+const lapTime = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+async function loadLaps() {
+  const box = $('#gLaps');
+  box.hidden = !gData?.can?.laps;
+  if (box.hidden) return;
+  try {
+    const l = await api(`/api/g/${currentGame}/laps`);
+    setHTML($('#gLapsBest'), l.best.length ? l.best.map((r, i) => `<li><span class="name">${i + 1}. ${esc(r.name)}</span><span class="cat">${lapTime(r.ms)}</span></li>`).join('') : '<li class="empty">Noch keine gültige Runde.</li>');
+    setHTML($('#gLapsLast'), l.last.map(r => `<li><span class="name">${esc(r.name)}${r.cuts ? ` <span class="muted">(${r.cuts}× Abkürzung)</span>` : ''}</span><span class="cat">${lapTime(r.ms)} · ${esc(new Date(r.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }))}</span></li>`).join(''));
+  } catch { box.hidden = true; }
+}
+$('#gLapsClear').addEventListener('click', async () => {
+  if (!confirm('Alle gespeicherten Rundenzeiten löschen?')) return;
+  try { await api(`/api/g/${currentGame}/laps`, { method: 'DELETE' }); loadLaps(); } catch (e) { setState($('#gState'), e.message, 'bad'); }
+});
+
 async function loadPlayers(fresh) {
+  loadLaps();
   let list = [];
   if (fresh) showLoading($('#gPlayers'));
   try { list = await api(`/api/g/${currentGame}/players`); }

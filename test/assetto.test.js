@@ -684,3 +684,19 @@ test('setLineup keeps GUID, ballast and name of slots that stay; remove() refuse
   assert.match(e, /\[CAR_2\]/);
   assert.throws(() => ac.content.remove(`car:${car}`), /Startliste/);
 });
+
+test('laps: AssettoServer console line becomes a lap; best time ignores laps with cuts', () => {
+  const p = ac._test.parseLap;
+  assert.deepEqual({ ...p('[18:59:33 INF] Lap completed by Ben, 0 cuts, laptime 01:23.4567') , at: 0 }, { name: 'Ben', cuts: 0, ms: 83457, at: 0 });
+  assert.equal(p('Lap completed by A B, 2 cuts, laptime 00:01:05.0000000').ms, 65000);
+  assert.equal(p('Lap rejected by Ben, race over'), null);
+  fs.rmSync(path.join(ac._test.dir(), '..', 'laps.json'), { force: true });
+  ac.proc.events.emit('log', 'Lap completed by Ben, 0 cuts, laptime 01:30.0000');
+  ac.proc.events.emit('log', 'Lap completed by Ben, 1 cuts, laptime 01:10.0000');
+  ac.proc.events.emit('log', 'Lap completed by Anna, 0 cuts, laptime 01:25.5000');
+  const l = ac.laps.list();
+  assert.deepEqual(l.best.map(r => [r.name, r.ms]), [['Anna', 85500], ['Ben', 90000]]);
+  assert.equal(l.last.length, 3);
+  ac.laps.clear();
+  assert.deepEqual(ac.laps.list(), { best: [], last: [] });
+});

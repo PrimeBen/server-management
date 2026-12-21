@@ -6,16 +6,21 @@ Der Bot lässt Leute auf deinem Discord-Server die Spielserver ansehen, starten 
 
 ## Befehle
 
-| Befehl | Wer | Wirkung |
+Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. Dazu gibt es `/server status` für alle auf einen Blick.
+
+| Unterbefehl | Wer | Wirkung |
 | --- | --- | --- |
-| `/server status` | alle, oder nur Erlaubte | läuft oder gestoppt, seit wann, Fahrerzahl (nur MX Bikes) |
-| `/spieler <spiel>` | wie Status | Fahrerliste, nur MX Bikes (Live-Timing) |
-| `/server start <spiel>` | nur Erlaubte | startet den Server |
-| `/server stop <spiel>` | nur Erlaubte | fragt mit den Knöpfen „Ja, stoppen“ und „Abbrechen“ nach |
-| `/server restart <spiel>` | nur Erlaubte | stoppt, wartet, startet |
-| `/session <sitzung>` | nur Erlaubte | MX Bikes: startet die Session (`!start …`), Server muss laufen |
-| `/kick <fahrer>` | nur Erlaubte | MX Bikes: wirft den Fahrer mit dieser Startnummer raus (Nummern stehen in `/spieler`) |
-| `/nachricht <text>` | nur Erlaubte | MX Bikes: Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
+| `/<spiel> status` | alle, oder nur Erlaubte | läuft oder gestoppt, seit wann, Fahrerzahl |
+| `/<spiel> spieler` | wie Status | wer gerade online ist (bei Minecraft und Assetto aus der Spielerliste, bei MX Bikes mit Startnummer) |
+| `/<spiel> start` | nur Erlaubte | startet den Server |
+| `/<spiel> stop` | nur Erlaubte | fragt mit den Knöpfen „Ja, stoppen“ und „Abbrechen“ nach |
+| `/<spiel> restart` | nur Erlaubte | stoppt, wartet, startet |
+| `/mxbikes session <sitzung>` | nur Erlaubte | startet die Session (`!start …`), Server muss laufen |
+| `/mxbikes kick <fahrer>` | nur Erlaubte | wirft den Fahrer mit dieser Startnummer raus |
+| `/mxbikes nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
+| `/assetto runden` | wie Status | die fünf schnellsten gültigen Runden (aus der Konsole des Servers mitgelesen) |
+
+Die älteren Formen `/server start spiel:…` und `/spieler` werden nicht mehr angeboten. Discord zeigt die neuen Befehle erst nach einem Neuverbinden („Verbinden und testen“).
 
 Die MX-Befehle senden immer genau einen festen Befehl mit geprüften Werten. Der Bot führt nie freie Konsolenbefehle aus und erwähnt niemanden. Pro Person gilt eine Wartezeit von 5 Sekunden, insgesamt höchstens 10 Starts, Stopps und Neustarts pro Minute, und pro Spiel läuft immer nur eine Aktion.
 

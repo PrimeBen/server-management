@@ -49,23 +49,25 @@ const span = ms => {
 
 // games: { id: { name } }; status(id) -> { running, since, players: number|null, riders: string[]|null };
 // config(): current config (read per call, so saved changes apply at once).
-function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
+function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, players = async () => null, laps = async () => null, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
   const gameIds = Object.keys(games);
   const last = new Map(), busy = new Set();
   let actions = [];
 
   const commands = () => {
-    const spiel = { type: 3, name: 'spiel', description: 'Welches Spiel', required: true, choices: gameIds.map(id => ({ name: games[id].name, value: id })) };
     const sub = (name, description, options = []) => ({ type: 1, name, description, options });
+    const str = (name, description, extra = {}) => ({ type: 3, name, description, required: true, ...extra });
+    const common = [sub('status', 'Läuft er, seit wann, wie viele Fahrer'), sub('start', 'Server starten'), sub('stop', 'Server stoppen'),
+      sub('restart', 'Server neu starten'), sub('spieler', 'Wer ist gerade online')];
+    const extra = {
+      mxbikes: [sub('session', 'Session starten', [str('sitzung', 'Welche Session', { choices: SESSIONS.map(s => ({ name: s, value: s })) })]),
+        sub('kick', 'Fahrer rauswerfen (Nummer aus /mxbikes spieler)', [str('fahrer', 'Startnummer')]),
+        sub('nachricht', 'Nachricht an alle im Server-Chat', [str('text', 'Text, höchstens 120 Zeichen')])],
+      assetto: [sub('runden', 'Die schnellsten Runden')],
+    };
     return [
-      { name: 'server', description: 'Spielserver ansehen und steuern', options: [
-        sub('status', 'Zeigt, welche Server laufen'), sub('start', 'Server starten', [spiel]),
-        sub('stop', 'Server stoppen', [spiel]), sub('restart', 'Server neu starten', [spiel]),
-      ] },
-      { name: 'spieler', description: 'Wer fährt gerade (nur MX Bikes)', options: [spiel] },
-      { name: 'session', description: 'MX Bikes: Session starten', options: [{ type: 3, name: 'sitzung', description: 'Welche Session', required: true, choices: SESSIONS.map(s => ({ name: s, value: s })) }] },
-      { name: 'kick', description: 'MX Bikes: Fahrer rauswerfen (Nummer aus /spieler)', options: [{ type: 3, name: 'fahrer', description: 'Startnummer', required: true }] },
-      { name: 'nachricht', description: 'MX Bikes: Nachricht an alle im Server-Chat', options: [{ type: 3, name: 'text', description: 'Text, höchstens 120 Zeichen', required: true }] },
+      { name: 'server', description: 'Alle Spielserver auf einen Blick', options: [sub('status', 'Zeigt, welche Server laufen')] },
+      ...gameIds.map(id => ({ name: id, description: `${games[id].name} steuern`, options: [...common, ...(extra[id] || [])] })),
     ];
   };
 
@@ -137,43 +139,59 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
     return say(`${label(id)} wird neu gestartet.`);
   }
 
+  // Every game has its own command (/mxbikes start, /assetto runden, ...). The older forms (/server start spiel:..., /spieler, /session ...) still work.
+  const target = i => {
+    if (Object.hasOwn(games, i.name)) return [i.name, i.sub];
+    if (i.name === 'spieler') return [i.options?.spiel, 'spieler'];
+    if (['session', 'kick', 'nachricht'].includes(i.name)) return ['mxbikes', i.name];
+    if (i.name === 'server' && i.sub !== 'status') return [i.options?.spiel, i.sub];
+    return [null, i.name === 'server' ? 'status' : ''];
+  };
+
   async function command(i) {
-    const slow = throttle(i); // 'spiel' is a choice, but anyone can send anything: check it
+    const slow = throttle(i); // names and choices come from Discord, but anyone can send anything: check everything
     if (slow) return slow;
-    const id = i.options?.spiel;
-    if (i.name === 'spieler') {
+    const [id, sub] = target(i);
+    if (!id) return sub === 'status' && i.name === 'server' ? (canSee(i) ? say(gameIds.map(line).join('\n')) : deny('Das darfst du nicht.')) : deny('Unbekannter Befehl.');
+    if (!Object.hasOwn(games, id)) return deny('Unbekanntes Spiel.');
+    if (sub === 'status') return canSee(i) ? say(line(id)) : deny('Das darfst du nicht.');
+    if (sub === 'spieler' || sub === 'runden') {
       if (!canSee(i)) return deny('Das darfst du nicht.');
-      if (!Object.hasOwn(games, id)) return deny('Unbekanntes Spiel.');
       const s = status(id) || {};
-      if (!s.riders) return deny(`Für ${label(id)} gibt es keine Spielerliste.`);
+      if (sub === 'runden') {
+        const best = await laps(id);
+        if (!best) return deny(`Für ${label(id)} gibt es keine Rundenzeiten.`);
+        const t = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+        return say(best.length ? `Schnellste Runden ${label(id)}:\n${best.slice(0, 5).map((r, n) => `${n + 1}. ${clean(r.name)} ${t(r.ms)}`).join('\n')}` : `${label(id)}: noch keine gültige Runde`);
+      }
+      const names = s.riders || (s.running ? await players(id) : null);
+      if (!names) return deny(`Für ${label(id)} gibt es keine Spielerliste.`);
       if (!s.running) return say(`${label(id)}: gestoppt`);
-      const names = s.riders.slice(0, 25).map(n => clean(n)).join(', ');
-      return say(s.riders.length ? `${label(id)}: ${s.riders.length} Fahrer: ${names}` : `${label(id)}: gerade fährt niemand`);
+      const list = names.slice(0, 25).map(n => clean(n)).join(', ');
+      return say(names.length ? `${label(id)}: ${names.length} Fahrer: ${list}` : `${label(id)}: gerade fährt niemand`);
     }
-    if (['session', 'kick', 'nachricht'].includes(i.name)) { // MX Bikes admin commands: only the allowed ones, one fixed command each
+    if (['session', 'kick', 'nachricht'].includes(sub)) { // MX Bikes admin commands: only the allowed ones, one fixed command each
+      if (id !== 'mxbikes') return deny('Unbekannter Befehl.');
       if (!allowed(i)) return deny('Das darfst du nicht.');
-      if (!status('mxbikes')?.running) return deny(`${label('mxbikes')} läuft nicht.`);
+      if (!status(id)?.running) return deny(`${label(id)} läuft nicht.`);
       const o = i.options || {};
       let text;
-      if (i.name === 'session') text = SESSIONS.includes(o.sitzung) && ['session', o.sitzung];
-      else if (i.name === 'kick') text = /^\d{1,4}$/.test(String(o.fahrer)) && ['kick', String(o.fahrer)];
+      if (sub === 'session') text = SESSIONS.includes(o.sitzung) && ['session', o.sitzung];
+      else if (sub === 'kick') text = /^\d{1,4}$/.test(String(o.fahrer)) && ['kick', String(o.fahrer)];
       else {
         const t = String(o.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
         text = t && !t.startsWith('!') && ['message', t];
       }
-      if (!text) return deny('Das habe ich nicht verstanden. Bei /kick die Startnummer aus /spieler, bei /nachricht kein „!“ am Anfang.');
+      if (!text) return deny('Das habe ich nicht verstanden. Bei kick die Startnummer aus „spieler“, bei nachricht kein „!“ am Anfang.');
       const c = capped(); if (c) return c;
-      log(`[Panel] Discord-Bot: ${i.user.id} ${i.name} ${text[1]}`);
+      log(`[Panel] Discord-Bot: ${i.user.id} ${sub} ${text[1]}`);
       try { await admin(...text); } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
-      return say(i.name === 'session' ? `Session ${text[1]} wird gestartet.` : i.name === 'kick' ? `Fahrer #${text[1]} wird rausgeworfen.` : 'Nachricht gesendet.');
+      return say(sub === 'session' ? `Session ${text[1]} wird gestartet.` : sub === 'kick' ? `Fahrer #${text[1]} wird rausgeworfen.` : 'Nachricht gesendet.');
     }
-    if (i.name !== 'server') return deny('Unbekannter Befehl.');
-    if (i.sub === 'status') return canSee(i) ? say(gameIds.map(line).join('\n')) : deny('Das darfst du nicht.');
-    if (!['start', 'stop', 'restart'].includes(i.sub)) return deny('Unbekannter Befehl.');
+    if (!['start', 'stop', 'restart'].includes(sub)) return deny('Unbekannter Befehl.');
     if (!allowed(i)) return deny('Das darfst du nicht.');
-    if (!Object.hasOwn(games, id)) return deny('Unbekanntes Spiel.');
-    if (i.sub === 'start') return doStart(id, i.user.id);
-    if (i.sub === 'restart') return doRestart(id, i.user.id);
+    if (sub === 'start') return doStart(id, i.user.id);
+    if (sub === 'restart') return doRestart(id, i.user.id);
     if (!status(id)?.running) return deny(`${label(id)} läuft nicht.`);
     const btn = (style, text, cid) => ({ type: 2, style, label: text, custom_id: cid });
     return say(`${label(id)} wirklich stoppen? Verbundene Spieler fliegen raus.`, {
@@ -247,7 +265,9 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     return { running: !!s.running, since: s.since, players: riders ? riders.length : null, riders: id === 'mxbikes' ? riders || [] : null };
   };
   const adminCmd = (action, v) => ({ session: `!start ${v}`, kick: `!kick #${v}`, message: v })[action];
-  const bot = createBot({ games, startGame, stopGame: async id => GAMES[id].stop(), status, admin: (action, v) => GAMES.mxbikes.command(adminCmd(action, v)) });
+  const bot = createBot({ games, startGame, stopGame: async id => GAMES[id].stop(), status, admin: (action, v) => GAMES.mxbikes.command(adminCmd(action, v)),
+    players: async id => { const l = await GAMES[id].players?.(); return Array.isArray(l) ? l.map(p => p.name || String(p)) : null; },
+    laps: async id => GAMES[id].laps?.list().best || null });
   const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands() });
   const installed = () => transport.installed();
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));

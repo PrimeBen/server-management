@@ -67,7 +67,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       // before the install only the version choice, so the first install already gets the wanted one
       settings: checks.installed ? g.settingsFields() : g.settingsFields().filter(x => /^(version|mcVersion)$/.test(x.key)),
       content: checks.installed && g.content?.list ? g.content.list() : [],
-      can: { search: !!g.content?.search, upload: !!g.content?.upload },
+      can: { search: !!g.content?.search, upload: !!g.content?.upload, laps: !!g.laps },
       tunnels: g.tunnels(), playit: p, routerPorts: g.routerPorts(),
       hint: g.connectHint(p.on ? Object.values(p.ports || {})[0]?.address : null),
       guide: guide(g),
@@ -101,6 +101,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.post('/api/g/:id/stop', wrap(req => server(req.params.id).stop()));
   app.post('/api/g/:id/command', wrap(req => get(req.params.id).command(String(req.body?.text || '').replace(/[\r\n]/g, ' ').slice(0, 200))));
   app.get('/api/g/:id/players', wrap(req => get(req.params.id).players()));
+  app.get('/api/g/:id/laps', wrap(req => feature(req.params.id, 'laps').list()));
+  app.delete('/api/g/:id/laps', wrap(req => { feature(req.params.id, 'laps').clear(); }));
   app.post('/api/g/:id/settings', wrap(req => get(req.params.id).saveSettings(req.body?.values || {})));
 
   // ---------- Content (mods, cars, tracks) ----------

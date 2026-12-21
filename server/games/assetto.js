@@ -30,6 +30,36 @@ const cfgPath = f => path.join(dir(), 'cfg', f);
 const BIN = 'AssettoServer';
 const proc = createProc('Assetto Corsa', { pidFile: path.join(base(), 'server.pid'), looksLike: /AssettoServer/, cwd: dir() });
 
+// Lap times: AssettoServer prints "Lap completed by NAME, N cuts, laptime 01:23.4567" for every finished lap (SessionManager.OnLapCompleted).
+// The panel reads them from the console and keeps the last 500 in laps.json (best time per driver is computed on request).
+const LAP_RE = /Lap completed by (.+?), (\d+) cuts?, laptime (?:(\d+):)?(\d+):(\d+)(?:\.(\d+))?/;
+const lapsFile = () => path.join(base(), 'laps.json');
+const readLaps = () => { try { const l = JSON.parse(fs.readFileSync(lapsFile(), 'utf8')); return Array.isArray(l) ? l : []; } catch { return []; } };
+function parseLap(line) {
+  const m = String(line).match(LAP_RE);
+  if (!m) return null;
+  const ms = (((Number(m[3] || 0) * 60 + Number(m[4])) * 60 + Number(m[5])) * 1000) + Math.round(Number(`0.${m[6] || 0}`) * 1000);
+  return ms > 0 ? { name: m[1].trim().slice(0, 40), cuts: Number(m[2]), ms, at: Date.now() } : null;
+}
+proc.events.on('log', line => {
+  const lap = parseLap(line);
+  if (!lap) return;
+  try {
+    fs.mkdirSync(base(), { recursive: true });
+    fs.writeFileSync(lapsFile(), JSON.stringify([...readLaps(), lap].slice(-500)));
+  } catch (e) { console.error(`Rundenzeit nicht gespeichert: ${e.message}`); }
+});
+const laps = {
+  // best valid (no cuts) lap per driver, fastest first, plus the newest laps
+  list() {
+    const all = readLaps();
+    const best = new Map();
+    for (const l of all) if (!l.cuts && (!best.has(l.name) || l.ms < best.get(l.name).ms)) best.set(l.name, l);
+    return { best: [...best.values()].sort((a, b) => a.ms - b.ms), last: all.slice(-20).reverse() };
+  },
+  clear() { fs.rmSync(lapsFile(), { force: true }); },
+};
+
 // Small panel state: installed version, last public ports, playit flag, lobby value before playit, rcon port.
 function state() {
   try { return JSON.parse(fs.readFileSync(path.join(base(), 'assetto.json'), 'utf8')); } catch { return {}; }
@@ -836,6 +866,7 @@ module.exports = {
   id: 'assetto',
   name: 'Assetto Corsa',
   proc,
+  laps,
   checks,
   updateHint,
   install,
@@ -855,5 +886,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { busyPorts, urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
+  _test: { parseLap, busyPorts, urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
 };
