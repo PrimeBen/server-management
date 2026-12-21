@@ -706,3 +706,13 @@ test('minecraft: zip intake takes jars from any depth, skips duplicates, refuses
   }
   assert.deepEqual(fs.readdirSync(path.join(process.env.MXB_DATA, 'tmp')).filter(n => n.startsWith('mods-zip-')), [], 'temp folders are removed');
 });
+
+test('minecraft: a damaged mods.json (null, strings, array) does not break the mod list', () => {
+  const m = mc.mods, f = path.join(dataDir, 'mods.json');
+  fs.mkdirSync(path.join(dataDir, 'server', 'mods'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'server', 'mods', 'a b&c [1] ä.jar'), 'x');
+  for (const bad of ['{corrupt', '[1,2]', '{"A":null,"B":"x","C":{}}']) {
+    fs.writeFileSync(f, bad);
+    assert.deepEqual(m.view().mods.filter(x => x.id.startsWith('a b')).map(x => x.status), ['uploaded'], bad);
+  }
+});
