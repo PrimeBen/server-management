@@ -1085,7 +1085,7 @@ function selectGame(id) {
 function routeGame(id, sec) {
   selectGame(id);
   const g = games.find(x => x.id === id);
-  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups']] : [])]
+  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups']] : [])]
     .map(([k, n]) => `<a href="#g/${id}/${k}" ${k === sec ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-g'; });
   document.querySelectorAll('#view-g [data-sec]').forEach(el => { el.hidden = el.dataset.sec !== sec; });
@@ -1117,6 +1117,7 @@ async function loadGame(fresh, changed) {
   if (!$('#gAdmin').hidden && gSec === 'overview') loadAdmin();
   if (fresh) renderAutostart();
   if (gSec === 'backups') loadBackups(fresh);
+  if (gSec === 'world' && fresh) loadWorld();
   setState($('#gState'), c.missing?.length ? `Es fehlt auf dem Server: ${c.missing.join(', ')}. Im Panel-Ordner ausführen: sudo bash install.sh` : c.installed ? `Installiert${c.version ? `: ${c.version}` : ''}${c.note ? `. ${c.note}` : ''}` : 'Noch nicht installiert', c.missing?.length ? 'bad' : c.installed ? 'ok' : '');
   $('#gUpdate').hidden = !d.updateHint?.newer;
   $('#gUpdate').textContent = d.updateHint?.note || '';
@@ -1770,3 +1771,72 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && sy
 api('/api/me').then(r => { if (r.authed) boot(); else { earlyGames = null; showLogin(); } });
 // PWA: zum Einschalten die Zeilen darunter einkommentieren (nur über HTTPS oder auf localhost, sonst lehnt der Browser ab)
 // if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// --- Minecraft: Welt & Regeln -------------------------------------------
+const WORLD_GROUPS = { world: 'Welten', server: 'Server', mobs: 'Spawning und Dimensionen', perf: 'Leistung und Netzwerk' };
+const RULE_TEXT = { true: '\u2713', false: '\u2715' };
+let wData = null;
+const wToggle = (attr, key, on) => `<button type="button" class="wtog ${on ? 'on' : 'off'}" ${attr}="${esc(key)}" data-orig="${on}" data-val="${on}" aria-pressed="${on}"><span aria-hidden="true">${RULE_TEXT[on]}</span><span class="sr">${on ? 'An' : 'Aus'}</span></button>`;
+const wStep = (attr, key, val, min, max) => `<span class="wstep"><button type="button" data-step="-1" aria-label="Weniger">\u2212</button><input type="number" ${attr}="${esc(key)}" data-orig="${esc(val)}" value="${esc(val)}" min="${min}" max="${max}"><button type="button" data-step="1" aria-label="Mehr">+</button></span>`;
+const wCard = (label, ctrl, raw, help) => `<div class="wcard"><div class="wrow"><span class="wlabel">${esc(label)}</span>${ctrl}</div>${help ? `<small class="muted">${esc(help)}</small>` : ''}<code class="wraw">${esc(raw)}</code></div>`;
+const wChips = (list, on) => list.length ? list.map(n => `<span class="chip">${esc(n)}${on === undefined ? '' : `<button type="button" data-dp="${esc(n)}" data-en="${!on}" aria-label="${on ? 'Deaktivieren' : 'Aktivieren'}: ${esc(n)}">${on ? '\u00d7' : '+'}</button>`}</span>`).join('') : '<span class="muted">keine</span>';
+function renderWorld(d) {
+  wData = d;
+  const fieldCard = f => {
+    const attr = 'data-p';
+    const ctrl = f.type === 'bool' ? wToggle(attr, f.key, String(f.value) === 'true')
+      : f.type === 'enum' ? `<select ${attr}="${esc(f.key)}" data-orig="${esc(f.value)}">${f.options.map(([v, n]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+      : f.type === 'int' ? wStep(attr, f.key, f.value, f.min, f.max)
+      : `<input ${attr}="${esc(f.key)}" data-orig="${esc(f.value)}" value="${esc(f.value)}" maxlength="${f.max}" ${f.locked ? 'readonly' : ''}>`;
+    return wCard(f.label, ctrl, `${f.key}: ${f.value === '' ? '(leer)' : f.value}`, f.help);
+  };
+  const group = g => `<h2>${WORLD_GROUPS[g]}</h2><div class="wgrid">${d.fields.filter(f => f.group === g).map(fieldCard).join('')}</div>`;
+  const w = d.world;
+  const dp = w.datapacks;
+  const info = `<div class="wcard wide"><span class="wlabel">Aktivierte Funktionen</span><div class="chips">${wChips(w.features)}</div><code class="wraw">enabled_features: [${esc(w.features.join(', '))}]</code></div>
+    <div class="wcard wide"><span class="wlabel">Aktivierte Datapacks</span><div class="chips">${wChips(dp.enabled, true)}</div><code class="wraw">DataPacks.Enabled: [${esc(dp.enabled.join(', '))}]</code></div>
+    <div class="wcard wide"><span class="wlabel">Deaktivierte Datapacks</span><div class="chips">${wChips(dp.disabled, false)}</div><code class="wraw">DataPacks.Disabled: [${esc(dp.disabled.join(', '))}]</code></div>
+    ${w.bonusChest === null ? '' : wCard('Bonustruhe', `<span class="muted">${w.bonusChest ? 'Ja' : 'Nein'}</span>`, `bonus_chest: ${w.bonusChest}`, 'Wird nur beim Erzeugen der Welt festgelegt.')}`;
+  const rules = d.rules.map(r => wCard(r.key, !r.available ? '<span class="muted">nicht verfügbar</span>' : r.type === 'bool' ? wToggle('data-r', r.key, r.value) : wStep('data-r', r.key, r.value, 0, 2147483647), `${r.key}: ${r.value}${r.known ? '' : ' (Standard)'}`)).join('');
+  setHTML($('#gWorld'), `<p class="muted">Einstellungen aus der Datei gelten ab dem nächsten Start. Spielregeln und Datapacks wirken sofort, aber nur, solange der Server läuft. Version: ${esc(d.version || '–')}.</p>
+    ${group('world')}<div class="wgrid">${info}</div>
+    <h2>Spielregeln</h2>${d.rulesNote ? `<p class="muted">${esc(d.rulesNote)}</p>` : ''}${d.running ? '' : '<p class="muted">Der Server ist aus: Spielregeln lassen sich erst ändern, wenn er läuft.</p>'}
+    ${w.savedAt ? `<p class="muted">Welt gespeichert am ${esc(new Date(w.savedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }))}. Die Werte können neuer sein, als in der Datei steht.</p>` : ''}
+    <div class="wgrid three">${rules}</div>
+    ${group('server')}${group('mobs')}${group('perf')}
+    <p class="warn muted">Hinweis: Spieler ohne gekauftes Minecraft kommen nur auf den Server, wenn „Nur echte Minecraft-Accounts“ (online-mode) unter „Einstellungen“ aus ist. Das ist unsicher: jeder kann sich dann als beliebiger Spieler ausgeben, auch als Operator.</p>
+    <div class="wbar"><button class="btn primary" type="button" id="wSave">Speichern</button> <span class="state" id="wState" role="status"></span></div>`);
+}
+async function loadWorld() {
+  const id = currentGame;
+  showLoading($('#gWorld'));
+  try { const d = await api(`/api/g/${id}/world`); if (id === currentGame && gSec === 'world') renderWorld(d); }
+  catch (e) { setHTML($('#gWorld'), `<p class="state bad">${esc(e.message)}</p>`); }
+}
+const wVal = el => el.classList.contains('wtog') ? el.dataset.val : el.value;
+$('#gWorld').addEventListener('click', async e => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.classList.contains('wtog')) {
+    const on = t.dataset.val !== 'true';
+    t.dataset.val = on; t.classList.toggle('on', on); t.classList.toggle('off', !on); t.setAttribute('aria-pressed', on);
+    t.firstElementChild.textContent = RULE_TEXT[on]; t.lastElementChild.textContent = on ? 'An' : 'Aus';
+  } else if (t.dataset.step) {
+    const i = t.parentNode.querySelector('input');
+    i.value = Math.min(+i.max, Math.max(+i.min, (+i.value || 0) + +t.dataset.step));
+  } else if (t.dataset.dp !== undefined) {
+    try { await post(`/api/g/${currentGame}/world`, { datapack: { name: t.dataset.dp, enable: t.dataset.en === 'true' } }); setState($('#wState'), 'Gesendet. Die Liste aktualisiert sich nach dem nächsten Speichern der Welt.', 'ok'); }
+    catch (err) { setState($('#wState'), err.message, 'bad'); }
+  } else if (t.id === 'wSave') {
+    const props = {}, rules = {};
+    for (const el of $('#gWorld').querySelectorAll('[data-p],[data-r]')) {
+      if (el.readOnly || wVal(el) === el.dataset.orig) continue;
+      (el.dataset.p !== undefined ? props : rules)[el.dataset.p ?? el.dataset.r] = wVal(el);
+    }
+    try {
+      await post(`/api/g/${currentGame}/world`, { props, rules });
+      setState($('#wState'), 'Gespeichert', 'ok');
+      loadWorld();
+    } catch (err) { setState($('#wState'), err.message, 'bad'); }
+  }
+});
