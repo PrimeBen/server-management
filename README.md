@@ -129,7 +129,7 @@ sudo systemctl restart mxb-panel # Panel neu starten
 npm run set-password            # Panel-Passwort ändern (fragt nach, mindestens 8 Zeichen)
 ```
 
-`npm run set-password` nur bei gestopptem Panel ausführen. Das laufende Panel kennt sonst weiter das alte Passwort und schreibt es beim nächsten Speichern zurück:
+Das laufende Panel kennt das neue Passwort erst nach einem Neustart (bis dahin gilt noch das alte). Am besten so:
 
 ```bash
 sudo systemctl stop mxb-panel
@@ -179,6 +179,6 @@ Der Service Worker legt nur die Oberfläche (Seite, Skript, Stil, Symbole) ab un
 
 ```bash
 npm install
-npm test      # Tests für INI, Link-Erkennung, Datei-Sortierung, Spiel-Download, UPnP, Live-Timing
+npm test      # alle Tests in test/ (node:test, nur lokale Fake-Server)
 npm start     # Panel auf http://localhost:8095 (vorher: npm run set-password -- test123)
 ```
