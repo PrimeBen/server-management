@@ -18,7 +18,8 @@ function exec(file, args, opts) {
   }));
 }
 // First meaningful line of git's error output, for messages
-const detail = e => (e.stderr || e.message || '').split('\n').map(s => s.trim()).find(Boolean) || '';
+// (git prints progress such as "From <url>" first; the reason starts with fatal:/error:/hint:)
+const detail = e => { const l = (e.stderr || e.message || '').split('\n').map(s => s.trim()).filter(Boolean); return l.find(s => /^(fatal|error):/i.test(s)) || l[0] || ''; };
 
 // https and ssh spellings of the same repository compare equal
 const sameRepo = u => String(u).trim().replace(/^git@([^:]+):/, 'https://$1/').replace(/^ssh:\/\/git@/, 'https://').replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase();
@@ -97,8 +98,9 @@ function createUpdater({
     await fetchOrigin();
     const old = await git(['rev-parse', 'HEAD']);
     if (Number(await git(['rev-list', '--count', 'HEAD..origin/main'])) === 0) return { updated: false, message: 'Das Panel ist schon auf dem neuesten Stand.' };
-    try { await git(['pull', '--ff-only', 'origin', 'main'], 60e3); }
-    catch (e) { throw new Error(`git pull hat nicht geklappt: ${detail(e)}. Im Panel-Ordner gibt es vermutlich eigene Commits. Prüfe mit "git status".`); }
+    // merge instead of pull: also works on a detached HEAD (fetchOrigin has just updated origin/main)
+    try { await git(['merge', '--ff-only', 'origin/main'], 60e3); }
+    catch (e) { throw new Error(`git pull hat nicht geklappt: ${detail(e).replace(/\.+$/, "")}. Im Panel-Ordner gibt es vermutlich eigene Commits. Prüfe mit "git status".`); }
     const changed = await git(['diff', '--name-only', old, 'HEAD', '--', 'package.json', 'package-lock.json']);
     if (changed) {
       // --no-save: npm must not rewrite package-lock.json, otherwise the next update sees a local change
