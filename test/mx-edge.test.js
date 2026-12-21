@@ -70,3 +70,15 @@ test('files: stock track ids with spaces, missing tracks folder, listInstalled o
   assert.deepStrictEqual(files.listInstalled(path.join(root, 'nope')), { tracks: [], bikes: [] });
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('files: a ZIP with several tracks keeps all of them, only a player version with a server twin is left out', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+  const src = path.join(tmp, 'src'), mods = path.join(tmp, 'mods');
+  for (const f of ['Mods/Strecke Ä1.pkz', 'Mods/Strecke Ä1 Server.pkz', 'Mods/Other.pkz', 'Mods/._junk.pkz']) {
+    fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true });
+    fs.writeFileSync(path.join(src, f), 'x');
+  }
+  files.placeTree(src, 'track', 'motocross', mods);
+  assert.deepStrictEqual(fs.readdirSync(path.join(mods, 'tracks', 'motocross')).sort(), ['Other.pkz', 'Strecke Ä1 Server.pkz']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
