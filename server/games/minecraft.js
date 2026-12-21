@@ -650,7 +650,10 @@ const hashed = new Map(); // file + size + mtime -> sha512, so unchanged jars ar
 function hashOf(name) {
   const st = fs.statSync(modPath(name));
   const k = `${name}:${st.size}:${st.mtimeMs}`;
-  if (!hashed.has(k)) hashed.set(k, sha512(fs.readFileSync(modPath(name))));
+  if (!hashed.has(k)) {
+    if (hashed.size >= 500) hashed.delete(hashed.keys().next().value); // every changed jar adds a key: bounded
+    hashed.set(k, sha512(fs.readFileSync(modPath(name))));
+  }
   return hashed.get(k);
 }
 const TTL = 5 * 60e3;
