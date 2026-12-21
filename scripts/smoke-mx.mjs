@@ -114,6 +114,14 @@ const pr = await api('POST', '/api/config', { values: {}, gamePort: 80 });
 expectFail.pop();
 ok(pr.s === 400 && /1024/.test(pr.j.error), 'invalid port refused by the server');
 await shot('setup-open-light');
+// one-click setup job UI, fed with fake jobs (the real run needs the network)
+await go('#setup', 800);
+const steps = [['system','Programme prüfen','ok',''],['game','MX Bikes laden und entpacken','run','wird entpackt …'],['wine','Wine einrichten','','' ],['track','Erste Strecke installieren','fail','<b>x</b> & Co'],['start','Server starten','skip','nur auf dem Linux-Server']].map(([key,name,state,note])=>({key,name,state,note}));
+await ev(`renderSetupJob({id:'setup',title:'Einrichtung',state:'lädt',progress:0.4,bytes:1e9,steps:${JSON.stringify(steps)}})`); await wait(200); await scan(); await shot('setup-job-light');
+ok(!(await ev(`!!document.querySelector('#autoSteps b')`)), 'setup step note is escaped');
+await ev(`renderSetupJob({id:'setup',title:'Einrichtung',state:'fertig',progress:1,steps:${JSON.stringify(steps)},result:{port:54210,ips:['192.168.1.5'],upnp:false,external:null,cgnat:true}})`); await wait(200); await scan(); await shot('setup-done-light');
+await ev(`renderSetupJob({id:'setup',title:'Einrichtung',state:'fehler',error:'Zu wenig Speicher <i>',steps:${JSON.stringify(steps)}})`); await wait(200); await scan();
+ok(!(await ev(`!!document.querySelector('#autoDone i')`)), 'setup error text is escaped');
 // one-click setup: form validation only (no real run: needs the network)
 ok(await ev(`document.querySelector('#autoForm [name=name]').required`), 'auto form name required');
 
@@ -240,6 +248,37 @@ for (const hsh of ['#server', '#installed']) { await go(hsh, 900); await scan();
 await size(1280);
 for (const hsh of ['#setup', '#live', '#server', '#mods', '#installed']) { await go(hsh, 900); await scan(); await shot(hsh.slice(1) + '-dark'); }
 
+// ---- uploads and API edge cases (node side) ----
+{
+  const { execFileSync } = await import('child_process');
+  const ck = await panel.login();
+  const src = path.join(out, 'zsrc'); fs.rmSync(src, { recursive: true, force: true });
+  for (const f of ['Pack/Neue Strecke ü.pkz', 'Pack/Zweite.pkz', 'Pack/Zweite Server.pkz']) w(path.join(src, f));
+  const zip = path.join(out, 'm.zip'); fs.rmSync(zip, { force: true });
+  execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-cf', zip, '-C', src, '.']);
+  const up = await panel.request('PUT', '/api/upload/mod?kind=track&category=enduro&name=' + encodeURIComponent('Mäx Mods.zip'), { cookie: ck, body: fs.readFileSync(zip) });
+  ok(up.status === 200 && up.json().placed.length === 2, 'zip upload placed 2 tracks: ' + up.text);
+  ok(fs.existsSync(path.join(game, 'mods', 'tracks', 'enduro', 'Neue Strecke ü.pkz')), 'unicode track name kept');
+  const bad = await panel.request('PUT', '/api/upload/mod?kind=bike&name=x.exe', { cookie: ck, body: 'x' });
+  ok(bad.status === 400 && /Dateiformat/.test(bad.text), 'unknown extension refused');
+  const rot = await panel.json('POST', '/api/rotation', { tracks: Array(11).fill('a').map((x, i) => x + i) }, { cookie: ck });
+  ok(rot.status === 400 && /10/.test(rot.text), '11 tracks refused by the server');
+  const rot2 = await panel.json('POST', '/api/rotation', { tracks: ['Glen Helen', 'Neue Strecke ü', 'Missing Track'] }, { cookie: ck });
+  ok(rot2.status === 200, 'rotation with stock, mod and missing track saved');
+  const inst = (await panel.request('GET', '/api/installed', { cookie: ck })).json();
+  ok(JSON.stringify(inst.rotation) === JSON.stringify(['Glen Helen', 'Neue Strecke ü', 'Missing Track']), 'rotation round trip: ' + JSON.stringify(inst.rotation));
+  const del = await panel.request('DELETE', '/api/mods/track?category=enduro&file=' + encodeURIComponent('Neue Strecke ü.pkz'), { cookie: ck });
+  ok(del.status === 200, 'delete mod with unicode name');
+  const inst2 = (await panel.request('GET', '/api/installed', { cookie: ck })).json();
+  ok(!inst2.rotation.includes('Neue Strecke ü'), 'deleted track dropped from rotation');
+  const trav = await panel.request('DELETE', '/api/mods/bike?file=' + encodeURIComponent('../../mxbikes.exe'), { cookie: ck });
+  ok(trav.status === 400 && fs.existsSync(path.join(game, 'mxbikes.exe')), 'path traversal refused');
+  fs.rmSync(path.join(game, 'results'), { recursive: true, force: true });
+  const res = await panel.request('GET', '/api/results', { cookie: ck });
+  ok(res.status === 200 && res.json().length === 0, 'results folder missing: empty list');
+  const empty = await panel.json('POST', '/api/bikes/allowed', { bikes: [], category: '' }, { cookie: ck });
+  ok(empty.status === 200 && !/allowed_bikes = [^\r\n]/.test(fs.readFileSync(path.join(game, 'dedicated.ini'), 'latin1')), 'no bikes ticked: allowed_bikes empty');
+}
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no problems');
 ws.close(); edge.kill(); await panel.stop();
 process.exit(problems.length ? 1 : 0);
