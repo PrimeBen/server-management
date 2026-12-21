@@ -20,7 +20,7 @@ function inlineScriptHashes(html) {
 
 function csp() {
   let hashes = [];
-  try { hashes = inlineScriptHashes(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8')); } catch {}
+  try { hashes = inlineScriptHashes(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8')); } catch {} // no index.html: no extra hashes
   return [
     "default-src 'self'",
     `script-src 'self' ${hashes.join(' ')}`.trim(),
@@ -91,7 +91,7 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
       const origin = req.headers.origin;
       if (origin) {
         let host = '';
-        try { host = new URL(origin).host; } catch {}
+        try { host = new URL(origin).host; } catch {} // malformed Origin: stays empty and is refused
         // behind a reverse proxy the Host header is the proxy's own and the Origin is the public name: with a trusted proxy that name must be one we allow
         const viaProxy = process.env.MXB_TRUST_PROXY === '1' && hostAllowed(host, extraHosts(settings()));
         if (host !== req.headers.host && !viaProxy) return API_JSON(res, 403, 'Anfrage von einer anderen Seite abgelehnt');

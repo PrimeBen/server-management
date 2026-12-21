@@ -178,7 +178,7 @@ async function claimLoop(c) {
   fs.rmSync(claimFile(), { force: true });
   changed();
   // 3) agent and tunnels; their errors show up separately (agentError, claim.error) but the link stands
-  await startAgent().catch(() => {});
+  await startAgent().catch(() => {}); // agent errors are shown through agentError
   if (c.game && afterLink) {
     c.phase = 'Tunnel'; changed();
     try { c.result = await afterLink(c.game); } catch (e) { c.error = e.message; }
@@ -249,7 +249,7 @@ function agentLog(n = 8) {
       fs.readSync(fd, buf, 0, len, size - len);
       file = buf.toString('utf8').split(/\r?\n/).filter(l => l.trim());
     } finally { fs.closeSync(fd); }
-  } catch {}
+  } catch {} // no log file yet
   return [...file.slice(-n), ...agent.log.filter(l => !l.startsWith('[Panel]')).slice(-n)].slice(-n);
 }
 // "[Panel] playit beendet (Code 1)." or "[Panel] Fehler beim Start: …", pushed by proc.js
@@ -297,7 +297,7 @@ agent.events.on('status', s => {
   changed();
   setTimeout(() => {
     if (agent.status().running || agent.wasStopped() || !secret()) return;
-    startAgent().catch(() => {});
+    startAgent().catch(() => {}); // agent errors are shown through agentError
   }, cfg.restartMs ?? 10000).unref?.();
 });
 
@@ -360,7 +360,7 @@ async function untilAgentOnline(fn) {
         // waiting only helps while the agent runs or starts; a stopped one is started once, else its error counts
         const preview = process.platform === 'win32' && !cfg.command;
         if (!preview && !agent.status().running && !agentJob) {
-          await startAgent().catch(() => {});
+          await startAgent().catch(() => {}); // agent errors are shown through agentError
           if (!agent.status().running) throw new Error(agentError || e.message);
         }
         if (!waits) { waits = true; agentWaiting++; changed(); }
@@ -513,7 +513,7 @@ function customAdd(input) {
     } catch (e) {
       if (!e.message.startsWith('playit.gg hat noch keine Adresse')) { // else it exists and gets its address later
         saveCustom(customs().filter(c => c.name !== def.name));
-        await deleteByName(customName(def.name)).catch(() => {});
+        await deleteByName(customName(def.name)).catch(() => {}); // best effort cleanup of a tunnel that may not exist
       }
       if (e.reason && !MESSAGES[e.reason]) { // unknown reason from playit (tunnel limit, ...): log it, show plain text
         console.warn(`[Panel] playit: Tunnel „${def.name}“ abgelehnt: ${e.message}`);

@@ -234,7 +234,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   let installedMemo = null;
   app.get('/api/installed', async (req, res) => {
     try {
-      for (const kind of ['track', 'bike']) mxb.list(kind, store.paths.cache).catch(() => {});
+      for (const kind of ['track', 'bike']) mxb.list(kind, store.paths.cache).catch(() => {}); // background refresh; the list falls back to the cache
       const m = installedMemo;
       if (m && m.gameDir === store.get().gameDir && m.config === store.paths.configPath() &&
         mtimes(m.watch).every((t, i) => t === m.stamp[i])) return await sendJson(req, res, m.body, true);
@@ -436,7 +436,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
           fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
           fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
           let free = Infinity;
-          try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
+          try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {} // free space is optional
           if (free < NEEDED_BYTES) throw new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`);
           let v;
           await installGameFolder(async dest => {

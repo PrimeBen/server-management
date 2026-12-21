@@ -42,7 +42,7 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: cap(content), username: 'Server Management', allowed_mentions: { parse: [] } }),
     });
-    if (res.status !== 429) res.body?.cancel?.().catch(() => {});
+    if (res.status !== 429) res.body?.cancel?.().catch(() => {}); // body already consumed
     return res;
   }
   async function deliver(url, content) {
@@ -78,8 +78,8 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
       const c = get();
       if (!c.webhook || !c.events[kind]) return;
       queue.push(text);
-      pump().catch(() => {});
-    } catch {}
+      pump().catch(() => {}); // pump logs its own failures
+    } catch {} // notifications must never break the start/stop path
   }
   // For the test button: direct, no queue, reports the HTTP status.
   async function test(url = get().webhook) {
@@ -142,7 +142,7 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
       if (!h?.newer || !h.latest || get().seen?.[id] === h.latest) return;
       event('update', `${g.name}: Neue Version verfügbar (${clean(h.latest)}, installiert: ${clean(h.have)})`);
       store.save({ notify: { ...config(), seen: { ...config().seen, [id]: h.latest } } });
-    } catch {}
+    } catch {} // notifications must never break the caller
   }
   return { event, test, wire, idle, updateCheck };
 }

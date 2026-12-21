@@ -196,14 +196,14 @@ function createService({ connect, getConfig = config, onInteraction, commands, l
       if (mine !== gen) return state;
       state = 'fehler'; error = scrub(e, c.token);
       log(`[Panel] Discord-Bot: ${error}`);
-      if (!e.permanent) timer = setTimeout(() => attempt().catch(() => {}), retryMs).unref();
+      if (!e.permanent) timer = setTimeout(() => attempt().catch(() => {}), retryMs).unref(); // attempt reports its own failure
     }
     return state;
   }
   async function stop() {
     gen++; clearTimeout(timer);
     const k = conn; conn = null; state = 'aus'; error = '';
-    try { await k?.destroy(); } catch {}
+    try { await k?.destroy(); } catch {} // already gone is fine
   }
   return {
     start: () => attempt(false), stop, status: () => ({ state, error }),
@@ -233,11 +233,11 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     const before = config();
     save(req.body || {});
     const c = config();
-    if (c.enabled !== before.enabled || c.token !== before.token) svc.reload().catch(() => {});
+    if (c.enabled !== before.enabled || c.token !== before.token) svc.reload().catch(() => {}); // reload reports its own failure
     return view(svc, installed);
   }));
   app.post('/api/discord-bot/test', wrap(() => svc.test()));
-  svc.start().catch(() => {});
+  svc.start().catch(() => {}); // start reports its own failure
   return svc;
 }
 

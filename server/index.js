@@ -260,7 +260,7 @@ app.get('/api/system', wrap(() => {
   const games = {};
   for (const [id, g] of Object.entries(GAMES)) { const u = g.proc.status().running && require('./procstat').usage(g.proc.pid()); if (u) games[id] = u; }
   let disk = null;
-  try { const st = fs.statfsSync(store.paths.data); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
+  try { const st = fs.statfsSync(store.paths.data); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {} // disk info is optional
   return { games, cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime(), problems: store.problems.map(p => p.msg) };
 }));
 
