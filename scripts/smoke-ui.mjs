@@ -58,8 +58,11 @@ const FAKE = `http://127.0.0.1:${fake.address().port}`;
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-smoke-'));
 const mcDir = path.join(data, 'games', 'minecraft');
 fs.mkdirSync(path.join(mcDir, 'server', 'mods'), { recursive: true });
-fs.writeFileSync(path.join(mcDir, 'state.json'), JSON.stringify({ mcVersion: '1.21.4', loaderVersion: '0.16.9' }));
-fs.writeFileSync(path.join(mcDir, 'server', 'fabric-server-launch.jar'), '');
+const FRESH = !!process.env.SMOKE_FRESH; // Minecraft not installed yet: only the version choice scenario runs
+if (!FRESH) {
+  fs.writeFileSync(path.join(mcDir, 'state.json'), JSON.stringify({ mcVersion: '1.21.4', loaderVersion: '0.16.9' }));
+  fs.writeFileSync(path.join(mcDir, 'server', 'fabric-server-launch.jar'), '');
+}
 fs.writeFileSync(path.join(mcDir, 'server', 'mods', 'lithium-1.0.jar'), OLD);
 for (const n of ['odd [name] ä&.jar', 'off.jar.disabled']) fs.writeFileSync(path.join(mcDir, 'server', 'mods', n), 'x' + n);
 fs.mkdirSync(path.join(data, 'playit'), { recursive: true });
@@ -136,7 +139,7 @@ const CLICKS = `(async () => {
   return done;
 })()`;
 
-const pages = process.env.SMOKE_PAGES?.split(',') || ['setup', 'server', 'mods', 'installed', 'settings', 'g/minecraft/overview', 'g/minecraft/settings', 'g/minecraft/world', 'g/minecraft/content', 'g/minecraft/backups', 'g/assetto/overview'];
+const pages = process.env.SMOKE_PAGES?.split(',') || (FRESH ? ['g/minecraft/overview'] : ['setup', 'server', 'mods', 'installed', 'settings', 'g/minecraft/overview', 'g/minecraft/settings', 'g/minecraft/world', 'g/minecraft/content', 'g/minecraft/backups', 'g/assetto/overview']);
 for (const theme of ['dark', 'light']) {
   for (const [w, h] of [[1440, 1000], [390, 844]]) {
     await viewport(w, h);
@@ -175,6 +178,18 @@ for (const theme of ['dark', 'light']) {
 const val = (sel, v) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
 const txt = sel => ev(`document.querySelector(${JSON.stringify(sel)})?.innerText`);
 await viewport(1440, 1000);
+if (FRESH) {
+  where = 'scenario version choice'; await send('Page.navigate', { url: B + '/#g/minecraft/overview' }); await wait(2500);
+  const opts = await ev(`[...document.querySelectorAll('#mcPre option')].map(o => o.textContent)`);
+  if (opts?.join('|') !== 'Immer die neueste|1.21.5 (neueste)|1.21.4') bad(where, 'options: ' + opts);
+  await ev(`(() => { const s = document.querySelector('#mpSel'); s.value = '1.21.4'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(800);
+  await send('Page.reload'); await wait(2500);
+  if (await ev(`document.querySelector('#mpSel')?.value`) !== '1.21.4') bad(where, 'choice not kept after reload');
+  await shot('scenario-version-choice');
+  ws.close(); edge.kill(); panel.kill('SIGKILL'); fake.close();
+  console.log('findings:', findings.length); setTimeout(() => { fs.rmSync(data, { recursive: true, force: true }); process.exit(findings.length ? 1 : 0); }, 800);
+  await wait(5000);
+}
 where = 'scenario playit'; await send('Page.navigate', { url: B + '/#settings' }); await wait(2500);
 await val('#ptForm [name=name]', 'dynmap'); await val('#ptForm [name=port]', '8123');
 await ev(`document.querySelector('#ptForm').requestSubmit()`); await wait(1500);
@@ -197,6 +212,22 @@ if (!/Lithium\s*2\.0/.test(await txt('#mmList') || '')) bad(where, 'update-all d
 await ev(`document.querySelector('[data-mm=rollback]')?.click()`); await wait(2500);
 if (!/Lithium\s*1\.0/.test(await txt('#mmList') || '')) bad(where, 'rollback did not bring 1.0 back: ' + await txt('#mmList') + ' / ' + await txt('#mmState'));
 await shot('scenario-mods');
+where = 'scenario jobs';
+{
+  const n = await ev(`document.querySelectorAll('#jobs .job-x').length`);
+  if (!n) bad(where, 'no finished job with an x');
+  else {
+    await shot('scenario-jobs');
+    const first = await ev(`document.querySelector('#jobs .job-x').dataset.job`);
+    await ev(`document.querySelector('#jobs .job-x').click()`); await wait(800);
+    await send('Page.reload'); await wait(2500);
+    if (await ev(`!!document.querySelector('#jobs .job-x[data-job=${JSON.stringify(first)}]')`)) bad(where, 'removed job came back after reload');
+    const left = await ev(`document.querySelectorAll('#jobs .job-x').length`);
+    if ((left > 1) !== await ev(`!!document.querySelector('#jobs .job-clear')`)) bad(where, 'clear-all link only with 2+ finished jobs');
+    await ev(`(document.querySelector('#jobs .job-clear') || document.querySelector('#jobs .job-x'))?.click()`); await wait(800);
+    if (await ev(`document.querySelectorAll('#jobs .job-x').length`)) bad(where, 'x buttons left after clear-all');
+  }
+}
 ws.close(); edge.kill(); panel.kill('SIGKILL'); fake.close();
 if (/Error|Unhandled/.test(panelOut)) bad('panel stderr', panelOut.slice(0, 500));
 console.log('screenshots:', out, '\nfake hits:', hits.length, '\nfindings:', findings.length);

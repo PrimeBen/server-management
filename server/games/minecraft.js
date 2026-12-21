@@ -453,6 +453,8 @@ function saveSettings(values = {}) {
   if ('mcVersion' in values) {
     const v = String(values.mcVersion).trim();
     if (v && !/^[\w.\-]+$/.test(v)) throw new Error('Ungültige Minecraft-Version');
+    // shortcut: checked against Fabric's list only while it is cached (offline the shape check above has to do)
+    if (v && hint.games.length && !hint.games.some(g => g.version === v)) throw new Error(`Unbekannte Minecraft-Version: ${v}`);
     patch.wantedVersion = v;
   }
   fs.mkdirSync(serverDir(), { recursive: true });

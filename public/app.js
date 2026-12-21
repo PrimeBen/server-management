@@ -148,13 +148,21 @@ function renderJobs() {
   const done = all.filter(j => !jobRunning(j)).slice(-5);
   const list = all.filter(j => jobRunning(j) || done.includes(j));
   setHTML($('#jobs'), (list.length ? '<h2 class="jobs-head">Aufgaben</h2>' : '') + list.map(j => `
-    <div class="job"><b>${esc(j.title)}</b>${j.state === 'lädt' ? esc(j.steps ? j.steps.find(x => x.state === 'run')?.name || '' : j.step || '') : ''}
+    <div class="job">${jobRunning(j) ? '' : `<button class="job-x" type="button" data-job="${esc(j.id)}" aria-label="Aufgabe ausblenden" title="Ausblenden">×</button>`}<b>${esc(j.title)}</b>${j.state === 'lädt' ? esc(j.steps ? j.steps.find(x => x.state === 'run')?.name || '' : j.step || '') : ''}
       ${j.state === 'lädt' ? (j.progress || !j.bytes ? `<progress max="1" value="${j.progress || 0}"></progress>` : `${(j.bytes / 2 ** 20).toFixed(0)} MB geladen`) : ''}
       ${j.state === 'entpackt' ? 'Wird entpackt …' : ''}
       ${j.state === 'fertig' ? 'Installiert' : ''}
       ${j.state === 'fehler' ? `<p class="err">${esc(j.error)}</p>` : ''}
-    </div>`).join(''));
+    </div>`).join('') + (list.filter(j => !jobRunning(j)).length > 1 ? '<button class="job-clear" type="button">Alle erledigten entfernen</button>' : ''));
 }
+// Running jobs have no x: the server refuses (409), the job would only come back with its next update.
+$('#jobs').addEventListener('click', async e => {
+  const one = e.target.closest('.job-x'), all = e.target.closest('.job-clear');
+  if (!one && !all) return;
+  try { await api(one ? `/api/jobs/${encodeURIComponent(one.dataset.job)}` : '/api/jobs', { method: 'DELETE' }); } catch { return; }
+  if (one) jobs.delete(one.dataset.job); else for (const [id, j] of jobs) if (!jobRunning(j)) jobs.delete(id);
+  renderJobsSoon();
+});
 function connectEvents() {
   es?.close();
   es = new EventSource('/api/events');
@@ -185,6 +193,7 @@ function connectEvents() {
   es.addEventListener('gstatus', e => { const d = JSON.parse(e.data); setStatus(d, d.game); if (d.game === currentGame) loadGameSoon(); });
   es.addEventListener('glog', e => { const d = JSON.parse(e.data); if (d.game === currentGame) appendTo($('#gConsole'), d.line); });
   es.addEventListener('playit', e => renderReach(JSON.parse(e.data)));
+  es.addEventListener('job-removed', e => { jobs.delete(JSON.parse(e.data).id); renderJobsSoon(); });
   es.addEventListener('job', e => {
     const j = JSON.parse(e.data);
     const prev = jobs.get(j.id);
@@ -1180,6 +1189,7 @@ async function loadGame(fresh, changed) {
   const c = d.checks;
   setHTML($('#gInstallRow'), `<button class="btn primary" id="btnGAuto">${d.status.running ? 'Alles prüfen' : c.installed ? 'Einrichten und starten' : 'Alles einrichten und starten'}</button>
     ${c.installed ? '<button class="btn" id="btnGInstall">Aktualisieren</button>' : ''}`);
+  renderMcPre(c, fresh);
   if (jobs.has(`auto-${id}`)) renderSteps($('#gSteps'), jobs.get(`auto-${id}`));
   else $('#gSteps').hidden = true;
   $('#gAdmin').hidden = !(id === 'minecraft' && c.installed);
@@ -1242,7 +1252,7 @@ $('#gCmdForm').addEventListener('submit', async e => {
 function renderSettings(fields, installed) {
   const f = $('#gSettings');
   if (!installed && !fields.length) { f.innerHTML = '<p class="muted">Installier den Server zuerst unter „Übersicht“.</p>'; return; }
-  if (installed && currentGame === 'minecraft') fields = fields.filter(x => x.key !== 'mcVersion'); // the version picker above replaces the text field
+  if (currentGame === 'minecraft') fields = fields.filter(x => x.key !== 'mcVersion'); // the pickers (Übersicht before, here after the install) replace the text field
   f.innerHTML = fields.map(x => {
     const id = `gs-${x.key}`;
     const hint = x.hint ? `<span class="muted">${esc(x.hint)}</span>` : '';
@@ -1407,6 +1417,27 @@ $('#mmList').addEventListener('click', async e => {
     setState($('#mmState'), d.mm === 'toggle' ? 'Gilt ab dem nächsten Start des Servers' : 'Erledigt', 'ok');
     loadMcMods(true);
   } catch (err) { setState($('#mmState'), err.message, 'bad'); }
+});
+
+// Version choice before the first install (Übersicht): "Alles einrichten" and "Installieren" read the saved choice.
+let mpList, mpSnap = false; // undefined: not asked yet, null: could not be loaded
+async function renderMcPre(c, fresh) {
+  const box = $('#mcPre');
+  box.hidden = currentGame !== 'minecraft' || c.installed;
+  if (box.hidden) return;
+  if (fresh || mpList === undefined) { mpList = undefined; try { mpList = (await api('/api/g/minecraft/version')).versions; } catch { mpList = null; } }
+  if (box.hidden || currentGame !== 'minecraft') return;
+  const sel = c.wanted || '', stable = (mpList || []).filter(x => x.stable);
+  const opts = (mpList || []).filter(x => x.stable || mpSnap || x.version === sel);
+  setHTML(box, '<label for="mpSel">Minecraft-Version</label><select id="mpSel"><option value="">Immer die neueste</option>'
+    + opts.map(x => `<option value="${esc(x.version)}"${x.version === sel ? ' selected' : ''}>${esc(x.version)}${x === stable[0] ? ' (neueste)' : x.stable ? '' : ' (Snapshot)'}</option>`).join('') + '</select>'
+    + (mpList ? `<label class="check"><input type="checkbox" id="mpSnap"${mpSnap ? ' checked' : ''}> Snapshots anzeigen</label>` : '<span class="muted">Die Versionsliste lässt sich gerade nicht laden. Es wird die neueste Version installiert.</span>'));
+}
+$('#mcPre').addEventListener('change', async e => {
+  if (e.target.id === 'mpSnap') { mpSnap = e.target.checked; return renderMcPre(gData.checks); }
+  if (e.target.id !== 'mpSel') return;
+  try { await post('/api/g/minecraft/settings', { values: { mcVersion: e.target.value } }); gData.checks.wanted = e.target.value; setState($('#gState'), 'Noch nicht installiert', ''); }
+  catch (err) { setState($('#gState'), err.message, 'bad'); }
 });
 
 // Version picker (Einstellungen): list from Fabric, compatibility preview from Modrinth, confirm with the consequences.
