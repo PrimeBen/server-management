@@ -6,6 +6,8 @@ const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { extract } = require('./files');
 const { idleFetch, germanError } = require('./net');
+const { limit } = require('./safeget');
+const MAX_INSTALLER = 8e9; // the game is about 2 GB; this only stops a link that never ends
 
 const PAGE = 'https://mx-bikes.com/?page=downloads';
 
@@ -58,7 +60,7 @@ async function installGame(dest, onProgress = () => {}, page = PAGE, onUnpack = 
   // Saved to a file first: bsdtar reading a ZIP from a pipe produced corrupt files in testing; from a file it is reliable.
   const zip = dest + '.zip';
   try {
-    await pipeline(body, skipToZip(), fs.createWriteStream(zip));
+    await pipeline(body, limit(MAX_INSTALLER, 'Der Installer ist größer als 8 GB. Das lädt das Panel nicht.'), skipToZip(), fs.createWriteStream(zip));
     onUnpack();
     await extract(zip, dest);
   } catch (e) {

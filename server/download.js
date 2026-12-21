@@ -53,6 +53,7 @@ async function megaToFile(url, dir, onProgress, idleMs) {
   const f = File.fromURL(url);
   await within(f.loadAttributes(), idleMs, 'MEGA antwortet nicht. Bitte später noch mal versuchen.');
   if (f.directory) throw new Error('MEGA-Ordner kann das Panel nicht laden. Lade die Dateien selbst herunter und unter „Auf dem Server“ hoch.');
+  if (f.size > MAX_DOWNLOAD) throw new Error('Die Datei ist größer als 4 GB. Das lädt das Panel nicht.');
   const file = path.join(dir, safeName(f.name));
   const stream = f.download();
   let timer;
@@ -60,7 +61,7 @@ async function megaToFile(url, dir, onProgress, idleMs) {
   arm();
   stream.on('data', arm);
   stream.on('progress', p => onProgress(p.bytesTotal ? p.bytesLoaded / p.bytesTotal : 0, p.bytesLoaded));
-  try { await pipeline(stream, fs.createWriteStream(file)); }
+  try { await pipeline(stream, limit(MAX_DOWNLOAD, 'Die Datei ist größer als 4 GB. Das lädt das Panel nicht.'), fs.createWriteStream(file)); }
   finally { clearTimeout(timer); }
   return file;
 }

@@ -173,6 +173,7 @@ function prepareConfig() {
 
 let live = null, admin = null;
 function openClients() {
+  closeClients(); // a start between process end and its status event must not leave timers behind
   const s = store.get();
   live = new LiveTiming(LIVE_PORT, s.livePassword);
   live.on('update', st => events.emit('live', st));

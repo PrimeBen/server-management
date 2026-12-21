@@ -5,6 +5,8 @@ const path = require('path');
 
 const HIDDEN = new Set(['.import', '.wiederherstellung']); // the panel's own staging folders at the top
 const bad = () => new Error('Ungültiger Pfad');
+// Windows drops trailing dots and spaces ("..." becomes ".."), treats ":" as an alternate data stream and reserves device names.
+const winBad = p => process.platform === 'win32' && (/[:*?"<>|]|[. ]$/.test(p) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p));
 
 function create({ serverDir, proc }) {
   // rel is "a/b" below the server folder; ".." and absolute paths are refused, and so is any link on the way.
@@ -12,6 +14,8 @@ function create({ serverDir, proc }) {
     const r = String(rel || '').replace(/\\/g, '/');
     if (/\0/.test(r) || r.startsWith('/') || /^[a-z]:/i.test(r) || r.split('/').includes('..')) throw bad();
     const parts = r.split('/').filter(p => p && p !== '.');
+    if (HIDDEN.has(parts[0])) throw bad(); // the panel's staging folders: a delete here could break a pending import
+    if (parts.some(winBad)) throw bad();
     let cur = path.resolve(serverDir());
     for (const p of parts) {
       cur = path.join(cur, p);
@@ -23,7 +27,7 @@ function create({ serverDir, proc }) {
   const stopped = () => { if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server'); };
   const cleanName = n => {
     const name = String(n || '');
-    if (!name || name === '.' || name === '..' || name.length > 255 || /[\\/\0]/.test(name)) throw new Error('Ungültiger Dateiname');
+    if (!name || name === '.' || name === '..' || name.length > 255 || /[\\/\0]/.test(name) || winBad(name)) throw new Error('Ungültiger Dateiname');
     return name;
   };
 

@@ -254,7 +254,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 .split > div > label { margin-bottom: 12px; }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); } /* 1fr alone grows with a wide table and the page scrolls sideways */
   .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .split, .grid2, .results { grid-template-columns: 1fr; }
   .content { padding: 24px 16px; }

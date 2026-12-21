@@ -7,6 +7,8 @@ Diese Version bringt den Umzug von Exaroton und einen Dateimanager für Minecraf
 - Minecraft: Seite „Dateien“ wie bei Exaroton: durch den Serverordner klicken, Dateien herunterladen, hochladen, löschen, Ordner anlegen.
 - Minecraft: Import von einem Exaroton-Server aus einer ZIP: Welt, Config-Dateien der Mods, `server.properties` (mit Resource-Pack), Whitelist, Banliste und Icon. Die Welt wird vorher als Backup gesichert. Siehe [exaroton-import.md](exaroton-import.md).
 - Panel: Passwort bei jedem Öffnen verlangen (Zahnrad → Anmeldungen), ausgeschaltet als Standard.
+- Panel: Zahnrad → „Logs herunterladen (.txt)“ mit der Konsole von Panel und Spielen. Passwörter, Schlüssel und Webhook-URLs sind geschwärzt, Spielernamen und IPs nicht.
+- MX Bikes: `Beitreten.bat` für Freunde (Steam-Startoption `-directconnect` mit der IP des playit-Tunnels), Knopf „Admin“ auf der Seite „Live“, Hinweis zum Admin-Passwort, und das Panel prüft am Live-Timing, ob „Session starten“ wirklich wirkt.
 
 ## Besser
 

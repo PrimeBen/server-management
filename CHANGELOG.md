@@ -19,12 +19,20 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
 ### Verbessert
 
+- MX Bikes: Das Panel verbindet sich mit Live-Timing und Remote-Admin neu, wenn der Server 45 Sekunden nicht mehr antwortet. Vorher liefen Befehle danach ins Zeitlimit. Ein falsches Passwort füllt die Konsole nicht mehr alle 2 Sekunden.
+- MX Bikes: „Session starten“ sagt „nicht prüfbar“, wenn keine Live-Daten da sind, statt „vom Server bestätigt“.
+- Mods: MEGA- und Installer-Downloads haben ein Größenlimit. Ein Bike-Archiv mit Ordner `tracks` bricht nicht mehr ab, und „Foo2“ gilt nicht mehr als Player-Version von „Foo Server“.
+- Assetto Corsa: Auch der RCON-Port wird geprüft (sonst der nächste freie). Ein „Stopp“ während der Portprüfung wirkt. Uploads und Löschen gehen nur bei gestopptem Server, ein Auto aus der Startliste lässt sich nicht löschen. „Speichern“ im Rennen-Formular behält GUID, Ballast, Team und Fahrername.
 - Assetto Corsa: Vor dem Start prüft das Panel, ob UDP/TCP 9600 und HTTP 8081 frei sind, und nennt sonst den belegten Port samt Befehl zum Finden (`sudo ss -tulpn`). Vorher stürzte der Server mit „address already in use“ ab und das Panel meldete nur „beendet (Code 0)“.
 
 ### Behoben
 
 - MX Bikes: Der Beitritts-Hinweis nannte einen „Direkt verbinden“-Knopf, den das Spiel nicht hat. Jetzt steht dort die Steam-Startoption `-directconnect IP:Port` mit dem Port des playit-Tunnels und dem Befehl `nslookup`, um die IP zu finden (das Spiel nimmt dort keinen Namen und kein Beitrittspasswort).
 - playit.gg: Ein Tunnel ohne Spieltyp (MX Bikes) wird mit einer Beschreibung neu angelegt, wenn playit ihn mit `TunnelTypeRequiresDescription` ablehnt. Das Format stammt aus öffentlichen playit-Clients und ist nicht gegen playit selbst geprüft.
+- MX Bikes: Zeichen außerhalb von Latin-1 (€, ł, Emojis) in Servername und Passwort wurden zu falschen Buchstaben. Jetzt steht dort „?“. „Alles einrichten“ überschreibt ein gesetztes Passwort nicht mehr mit einem leeren Feld.
+- MX Bikes: Der Knopf „Beitreten.bat“ erscheint nur noch mit playit. Admin-Aktionen wie `constructor` werden abgelehnt. Die Live-Seite scrollt am Handy nicht mehr waagerecht.
+- Logs: Schlüssel in JSON (`"token": "…"`), `Bearer`-Werte und `-pass`-Argumente werden geschwärzt.
+- Dateien (Minecraft): Die Ordner `.import` und `.wiederherstellung` sind per Pfad nicht erreichbar. Unter Windows sind Namen wie `CON`, `datei:strom` und Namen mit Punkt am Ende gesperrt.
 
 ## 2.1.0 (21.12.2026)
 

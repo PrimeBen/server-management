@@ -16,11 +16,12 @@ class UdpClient extends EventEmitter {
     this.sock = dgram.createSocket('udp4');
     // only this machine; not the exact port: under Wine the game may answer from another one
     this.sock.on('message', (buf, from) => {
-      if (from.address === '127.0.0.1') this.onPacket(buf.toString('latin1').split('\n'));
+      if (from.address === '127.0.0.1') { this.lastRx = Date.now(); this.onPacket(buf.toString('latin1').split('\n')); }
     });
     this.sock.on('error', () => {});
     this.timer = setInterval(() => this.tick(), 2000);
     this.lastKeepAlive = 0;
+    this.lastRx = Date.now();
     this.tick();
   }
   // A send after close() (e.g. from a pending timer) would throw and crash the panel.
@@ -29,13 +30,15 @@ class UdpClient extends EventEmitter {
     try { this.sock.send(packet(...lines), this.port, '127.0.0.1'); } catch {} // socket may be closed already
   }
   tick() {
+    // The server forgets silent clients (restart, timeout): without any answer for 45 s connect again, or every command times out.
+    if (this.connected && Date.now() - this.lastRx > 45000) this.connected = false;
     if (!this.connected) return this.send('CONNECT', this.password);
     if (Date.now() - this.lastKeepAlive > 15000) { this.lastKeepAlive = Date.now(); this.send('KEEPALIVE'); }
   }
   onPacket(lines) {
     const head = lines[0];
-    if (head === 'OK' && !this.connected) { this.connected = true; this.lastKeepAlive = Date.now(); this.emit('connected'); this.onConnected?.(); }
-    else if (head === 'WRONGPASSWORD' || head === 'FULL') this.emit('refused', head);
+    if (head === 'OK' && !this.connected) { this.connected = true; this.refusedWhy = null; this.lastKeepAlive = Date.now(); this.emit('connected'); this.onConnected?.(); }
+    else if ((head === 'WRONGPASSWORD' || head === 'FULL') && this.refusedWhy !== head) { this.refusedWhy = head; this.emit('refused', head); } // CONNECT repeats every 2 s: report once
     return head;
   }
   close() {

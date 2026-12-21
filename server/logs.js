@@ -11,8 +11,11 @@ for (const k of ['log', 'warn', 'error']) {
 
 // shortcut: patterns for what this panel is known to print (admin password, secret_key, tokens, webhooks); an unknown secret would get through.
 const redact = text => String(text)
-  .replace(/(passwor[dt]\w*[^:=\n]*[:=]\s*)("[^"\n]*"|\S+)/gi, '$1***')
-  .replace(/((?:secret|token|key|auth)\w*\s*[:=]\s*)("[^"\n]*"|\S+)/gi, '$1***')
+  .replace(/(authorization\s*[:=]\s*).*/gi, '$1***')
+  .replace(/(["']?passwor[dt]\w*["']?[^:=\n]*[:=]\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi, '$1***')
+  .replace(/(["']?(?:secret|token|key|auth)\w*["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi, '$1***')
+  .replace(/\b(Bearer|Basic)\s+\S+/gi, '$1 ***')
+  .replace(/(\s-{1,2}pass(?:word)?[ =])\S+/gi, '$1***')
   .replace(/https:\/\/(?:\w+\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi, 'https://discord.com/api/webhooks/***');
 
 function report({ version, games }) {

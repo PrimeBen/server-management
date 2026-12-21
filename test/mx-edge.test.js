@@ -151,3 +151,32 @@ test('admin: makeadmin needs a rider number, then goes through the same "server 
     assert.match((await post({ action: 'session', session: 'race1' })).json().error, /Server läuft nicht/);
   } finally { await p.stop(); }
 });
+
+test('admin: prototype names are no actions; a session switch without live data says "not checkable"', async () => {
+  const { startPanel } = require('./panel-harness');
+  const p = await startPanel();
+  try {
+    const cookie = await p.login();
+    const post = body => p.json('POST', '/api/admin', body, { cookie });
+    for (const action of ['constructor', 'toString', '__proto__']) assert.match((await post({ action })).json().error, /Unbekannte Aktion/, action);
+  } finally { await p.stop(); }
+});
+
+test('ini: characters outside latin1 become "?" instead of a wrong letter', () => {
+  const ini = require('../server/ini');
+  const f = path.join(require('./tmp')('mxbp-ini-'), 'a.ini');
+  const cfg = ini.parse('[connection]\nname=x\n');
+  ini.set(cfg, 'connection', 'name', 'Café € ł');
+  ini.writeFile(f, cfg);
+  assert.match(fs.readFileSync(f, 'latin1'), /name\s*=\s*Café \? \?/);
+});
+
+test('mods: a bike archive with a "tracks" folder does not crash; "Foo2" is not the twin of "Foo Server"', () => {
+  const files = require('../server/files');
+  const mk = names => { const d = require('./tmp')('mxbp-pt-'); for (const n of names) { fs.mkdirSync(path.dirname(path.join(d, 'in', n)), { recursive: true }); fs.writeFileSync(path.join(d, 'in', n), 'x'); } return d; };
+  const a = mk(['tracks/Foo.pkz']);
+  assert.doesNotThrow(() => files.placeTree(path.join(a, 'in'), 'bike', undefined, path.join(a, 'mods')));
+  const b = mk(['Foo Server.pkz', 'Foo.pkz', 'Foo2.pkz']);
+  const placed = files.placeTree(path.join(b, 'in'), 'track', 'motocross', path.join(b, 'mods')).map(p => path.basename(p)).sort();
+  assert.deepEqual(placed, ['Foo Server.pkz', 'Foo2.pkz']);
+});

@@ -41,6 +41,10 @@ Auf jeder Antwort: `Content-Security-Policy` (`default-src 'self'`, Skripte nur 
 
 Weitere Änderungen ohne Fund im engeren Sinn: Das Anmelden nimmt nur Zeichenketten bis 1000 Zeichen an (ein JSON-Objekt oder eine Liste als Passwort ist kein Passwort), Fehlermeldungen in Jobs und Einrichtungsschritten gehen durch dieselbe Bereinigung wie die Routen, `install.sh` bricht ab, wenn es als root laufen würde (`ALLOW_ROOT=1` zum Übergehen).
 
+## Logs herunterladen
+
+Zahnrad → „Logs herunterladen (.txt)“ braucht die Anmeldung. Die Datei enthält die Konsole des Panels und der Spiele. Passwörter, Schlüssel, Tokens, `Bearer`-Werte und Discord-Webhook-URLs werden geschwärzt. Die Schwärzung kennt nur diese Muster: ein unbekanntes Geheimnis, Spielernamen und IP-Adressen bleiben stehen. Vor dem Weitergeben die Datei kurz ansehen.
+
 ## Geprüft, kein Fund
 
 - Alle `/api`-Routen sind hinter der Anmeldung (Ausnahmen: `login`, `logout`, `me`). Der Test liest die Routen aus dem Quelltext, neue Routen sind also automatisch abgedeckt.

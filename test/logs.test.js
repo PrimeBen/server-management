@@ -28,3 +28,8 @@ test('logs: the download needs the login and is a text attachment', async t => {
   assert.match(r.text, /^Server Management \d+\.\d+\.\d+/);
   assert.match(r.text, /===== Panel =====/);
 });
+
+test('logs: JSON keys, bearer tokens and -pass arguments are blanked', () => {
+  const t = redact('{"token": "abc123"} Authorization: Bearer xyz789 start -pass hunter2 ok');
+  for (const s of ['abc123', 'xyz789', 'hunter2']) assert.ok(!t.includes(s), s);
+});

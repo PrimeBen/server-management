@@ -103,6 +103,7 @@ function watching(fn) {
 
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
 function placeTree(root, kind, category, modsDir) {
+  if (!TRACK_CATEGORIES.includes(category)) category = 'motocross'; // a bike archive with a "tracks" folder has no category
   const placed = [];
   const target = kind === 'track' ? path.join(modsDir, 'tracks', category) : path.join(modsDir, 'bikes');
   const pkzs = [];
@@ -132,7 +133,7 @@ function placeTree(root, kind, category, modsDir) {
   // archive (a ZIP with several mods) stay: only a player version that has a server twin is left out.
   const stem = p => path.basename(p).replace(/\.pkz$/i, '').replace(/server/gi, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
   const servers = kind === 'track' ? pkzs.filter(p => /server/i.test(path.basename(p))) : [];
-  const twin = p => servers.some(sv => { const a = stem(sv), b = stem(p); return a.startsWith(b) || b.startsWith(a); });
+  const twin = p => servers.some(sv => stem(sv) === stem(p)); // "Foo2" is another track than "Foo Server"
   for (const p of pkzs) if (!servers.length || servers.includes(p) || !twin(p)) placed.push(move(p, path.join(target, path.basename(p))));
 
   // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s).

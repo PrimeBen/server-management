@@ -153,6 +153,7 @@ function updateHint() {
 let installing = false; // start() must not run while the server files are being replaced
 async function install(...args) {
   if (installing) throw new Error('Läuft schon');
+  if (starting) throw new Error('Der Server startet gerade, bitte kurz warten');
   installing = true;
   try { return await installFiles(...args); } finally { installing = false; }
 }
@@ -261,7 +262,7 @@ async function busyPorts(p) {
   return (await Promise.all(wanted.map(async ([proto, port]) => (await canBind(port, proto) ? null : { proto, port })))).filter(Boolean);
 }
 
-let starting = false;
+let starting = false, abortStart = false;
 function start() {
   if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
   if (process.platform !== 'linux') throw new Error('Assetto Corsa läuft im Panel nur auf dem Linux-Server');
@@ -270,20 +271,25 @@ function start() {
   if (!c || !fs.existsSync(cfgPath('entry_list.ini'))) throw new Error(NO_CFG);
   if (proc.status().running || starting) throw new Error('Assetto Corsa läuft bereits');
   starting = true;
-  return busyPorts(ports()).then(busy => {
+  abortStart = false;
+  return busyPorts(ports()).then(async busy => {
     if (busy.length) throw new Error(`${busy.map(b => `Port ${b.port} (${b.proto.toUpperCase()})`).join(' und ')} ${busy.length > 1 ? 'sind' : 'ist'} belegt. Läuft noch ein alter AssettoServer oder ein anderes Programm? Auf dem Server siehst du es mit: sudo ss -tulpn | grep ${busy[0].port}`);
-    launch(c);
+    // RCON is not a game port, but the same crash happens when something else holds it: take the next free one
+    let rp = rconPort();
+    for (let i = 0; i < 20 && !(await canBind(rp, 'tcp')); i++) rp++;
+    if (abortStart) return; // "Stopp" arrived while the ports were checked: there was no process to stop yet
+    if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
+    launch(c, rp);
   }).finally(() => { starting = false; });
 }
 
-function launch(c) {
+function launch(c, rp = rconPort()) {
   // RCON authenticates with ADMIN_PASSWORD: an empty one would let anyone in.
   if (!cfgGet(c, 'SERVER', 'ADMIN_PASSWORD')) {
     const pw = crypto.randomBytes(9).toString('base64url');
     patchCfg([['SERVER', 'ADMIN_PASSWORD', pw]]);
     proc.push(`[Panel] Admin-Passwort war leer und wurde gesetzt: ${pw}`);
   }
-  const rp = rconPort();
   saveState({ rconPort: rp });
   writeRconPort(rp);
   const { ramMb } = resources.get('assetto');
@@ -300,7 +306,7 @@ function launch(c) {
 // thread and no PGO instrumentation overhead, for a small server on few cores. Unmeasured, see docs/laufzeit.md.
 const DOTNET_TUNING = { DOTNET_gcServer: '0', DOTNET_gcConcurrent: '0', DOTNET_TieredPGO: '0' };
 
-const stop = () => proc.stop();
+const stop = () => { if (starting) abortStart = true; return proc.stop(); };
 
 // Minimal Source RCON client as AssettoServer speaks it: int32 LE size, int32 id, int32 type, ASCII body, \0\0.
 // Successful commands often send no reply, so a quiet server resolves after `wait` ms.
@@ -611,6 +617,10 @@ function remove(id) {
   if (m[1] === 'track' && m[2].toLowerCase() === activeTrack().toLowerCase()) {
     throw new Error('Auf dieser Strecke fährt gerade das Rennen. Wähl unter „Rennen“ erst eine andere Strecke, dann kannst du sie löschen.');
   }
+  if (m[1] === 'car' && entryCars().some(c => c.toLowerCase() === m[2].toLowerCase())) {
+    throw new Error('Dieses Auto steht in der Startliste. Nimm es unter „Rennen“ erst heraus, dann kannst du es löschen.');
+  }
+  if (proc.status().running) throw new Error('Stopp erst den Server, dann kannst du Inhalte löschen.');
   fs.rmSync(path.join(dir(), 'content', m[1] === 'car' ? 'cars' : 'tracks', safeId(m[2])), { recursive: true, force: true });
 }
 
@@ -727,7 +737,7 @@ const DEFAULT_CFG = {
 const crlf = lines => Buffer.from(lines.join('\r\n') + '\r\n', 'latin1'); // as the Windows tools write it
 
 // Folder names land in ini lines: no line breaks, and no ";" (CARS separator).
-const iniSafe = v => !/[\x00-\x1f;\[\]]/.test(v);
+const iniSafe = v => !/[^\x20-\x7e]|[;\[\]]/.test(v); // printable ASCII: the file is latin1, other letters would turn into "?" and no longer match the folder
 
 function setLineup({ track, layout = '', cars = {} } = {}) {
   if (!track || !iniSafe(track) || !iniSafe(String(layout || ''))) throw new Error('Ungültiger Name');
@@ -748,13 +758,25 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   if (!total) throw new Error('Mindestens ein Auto mit Plätzen auswählen');
   if (total > 64) throw new Error('Höchstens 64 Plätze insgesamt');
 
+  // Saving the form must not wipe what was set by hand: slots of a car that stays keep GUID, ballast, team and name.
+  const old = {};
+  try {
+    for (const s of ini.parse(fs.readFileSync(cfgPath('entry_list.ini'), 'latin1'))) {
+      const m = ini.get([s], s.name, 'MODEL');
+      if (/^CAR_\d+$/i.test(s.name) && m) (old[m.toLowerCase()] ??= []).push(k => ini.get([s], s.name, k));
+    }
+  } catch {} // no list yet
   const entries = [];
   let car = 0;
   for (const [id, n] of pick) {
     const skins = skinsOf(id);
     for (let k = 0; k < n; k++) {
-      entries.push(`[CAR_${car++}]`, `MODEL=${id}`, `SKIN=${skins.length ? skins[k % skins.length] : ''}`,
-        'SPECTATOR_MODE=0', 'DRIVERNAME=', 'TEAM=', 'GUID=', 'BALLAST=0', 'RESTRICTOR=0', '');
+      const was = old[id.toLowerCase()]?.[k];
+      const keep = (key, d) => { const v = was?.(key); return v == null ? d : v; };
+      const skin = keep('SKIN', '');
+      entries.push(`[CAR_${car++}]`, `MODEL=${id}`, `SKIN=${skin && skins.includes(skin) ? skin : skins.length ? skins[k % skins.length] : ''}`,
+        `SPECTATOR_MODE=${keep('SPECTATOR_MODE', '0')}`, `DRIVERNAME=${keep('DRIVERNAME', '')}`, `TEAM=${keep('TEAM', '')}`,
+        `GUID=${keep('GUID', '')}`, `BALLAST=${keep('BALLAST', '0')}`, `RESTRICTOR=${keep('RESTRICTOR', '0')}`, '');
     }
   }
   fs.mkdirSync(cfgPath(''), { recursive: true });
@@ -775,8 +797,12 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   return lineup();
 }
 
+let uploading = false;
 async function upload(filePath, origName = '') {
   if (!/\.(tar\.gz|tgz|tar|zip|7z|rar)$/i.test(origName || filePath)) throw new Error(`Bitte eine .zip, .7z, .rar oder .tar.gz hochladen. ${PACK_HELP}`);
+  if (proc.status().running) throw new Error('Stopp erst den Server, dann lädst du Inhalte hoch.');
+  if (uploading || installing) throw new Error('Es läuft gerade schon ein Upload oder eine Installation. Bitte kurz warten.');
+  uploading = true;
   fs.mkdirSync(store.paths.tmp, { recursive: true });
   const tmp = fs.mkdtempSync(path.join(store.paths.tmp, 'ac-'));
   try {
@@ -800,6 +826,7 @@ async function upload(filePath, origName = '') {
     const cars = [...new Set(entryCars())];
     return [`Strecke: ${trackId(cfgGet(c, 'SERVER', 'TRACK')) || '?'}`, ...cars.map(m => `Auto: ${m}`)];
   } finally {
+    uploading = false;
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(filePath, { force: true });
   }

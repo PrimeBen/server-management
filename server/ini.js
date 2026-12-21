@@ -151,6 +151,8 @@ function patch(text, section, key, value) {
   return lines.join(nl);
 }
 
-const writeFile = (p, sections) => fs.writeFileSync(p, Buffer.from(serialize(sections), 'latin1'));
+// The game reads the file as latin1: characters outside it become "?" (Buffer would keep only the low byte: "€" -> "¬").
+const latin1 = t => t.replace(/[^\u0000-\u00ff]/gu, '?');
+const writeFile = (p, sections) => fs.writeFileSync(p, Buffer.from(latin1(serialize(sections)), 'latin1'));
 
 module.exports = { patch, readFile, writeFile, parse, serialize, get, set, remove, getRotation, setRotation, defaultConfig, MAX_TRACKS };

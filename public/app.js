@@ -352,7 +352,7 @@ function renderSetupJob(j) {
   const host = r.upnp && r.external ? r.external : 'deine öffentliche IP';
   done.innerHTML = r.cgnat ? `
     <p>Der Server ist eingerichtet, aber von außen kommt niemand drauf. Dein Anschluss hat keine eigene öffentliche IPv4-Adresse (CGNAT oder DS-Lite, häufig bei Kabel und Glasfaser). Verbinde unten unter „Erreichbarkeit“ playit.gg. Oder frag deinen Anbieter nach einer öffentlichen IPv4-Adresse („Dual Stack“, oft kostenlos) und drück danach noch mal auf „Alles einrichten“.</p>` : `
-    <p>Fertig. Im Spiel findest du den Server im Serverbrowser unter seinem Namen. Zum direkten Verbinden:</p>
+    <p>Fertig. Im Spiel findest du den Server im Serverbrowser unter seinem Namen. Wenn das nicht klappt, startest du MX Bikes in Steam mit der Startoption <code>-directconnect</code> und dieser Adresse (nur die IP, kein Name):</p>
     <p class="addr">${esc(host.includes(":") ? host : `${host}:${r.port}`)}</p>
     ${r.upnp ? '' :'<p>Das Panel konnte den Port nicht selbst freigeben. Die Anleitung für deinen Router steht unten unter „Port freigeben“. Bei einer FRITZ!Box reicht oft: unter „Internet“ → „Freigaben“ beim Server „Selbstständige Portfreigaben erlauben“ anhaken und noch mal auf „Alles einrichten“ drücken. Ohne Router geht es mit playit.gg unter „Erreichbarkeit“.</p>'}
     ${j.steps.find(x => x.key === 'start')?.state === 'ok'
@@ -985,6 +985,7 @@ async function adminAction(body, label) {
   try {
     const r = await post('/api/admin', body);
     if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Verbindung zum Remote-Admin kann das Panel nicht prüfen, ob es angekommen ist.`);
+    else if (r.changed === null) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt. Das Panel sieht keine Live-Daten und kann nicht prüfen, ob die Session wechselt.`);
     else if (r.changed === false) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt, aber die Session hat sich nicht geändert. Schreib im Spiel als Admin im Chat zum Vergleich: !start race1`, 'bad');
     else setState($('#adminState'), `${label}: vom Server bestätigt`, 'ok');
     return true;

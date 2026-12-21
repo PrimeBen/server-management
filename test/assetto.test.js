@@ -671,3 +671,16 @@ test('busyPorts: finds ports something already listens on (TCP and UDP), free po
     assert.deepEqual(await ac._test.busyPorts({ udp: u, tcp: t, http: t }), []);
   } finally { try { tcp.close(); } catch {} try { udp.close(); } catch {} }
 });
+
+test('setLineup keeps GUID, ballast and name of slots that stay; remove() refuses a car in the lineup', () => {
+  const l0 = ac.lineup();
+  const track = l0.track, layout = l0.layout, car = l0.cars[0].id;
+  ac.setLineup({ track, layout, cars: { [car]: 2 } });
+  const file = path.join(ac._test.dir(), 'cfg', 'entry_list.ini');
+  fs.writeFileSync(file, fs.readFileSync(file, 'latin1').replace('GUID=', 'GUID=7656119').replace('BALLAST=0', 'BALLAST=30').replace('DRIVERNAME=', 'DRIVERNAME=Ben'), 'latin1');
+  ac.setLineup({ track, layout, cars: { [car]: 3 } });
+  const e = fs.readFileSync(file, 'latin1');
+  assert.match(e, /\[CAR_0\]\r\nMODEL=\w+\r\nSKIN=\w*\r\nSPECTATOR_MODE=0\r\nDRIVERNAME=Ben\r\nTEAM=\r\nGUID=7656119\r\nBALLAST=30/);
+  assert.match(e, /\[CAR_2\]/);
+  assert.throws(() => ac.content.remove(`car:${car}`), /Startliste/);
+});

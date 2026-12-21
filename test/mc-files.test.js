@@ -56,3 +56,11 @@ test('download path, upload replaces a file, mkdir, delete; changes need a stopp
   f.remove('a');
   assert.ok(!fs.existsSync(path.join(root, 'a')));
 });
+
+test('the panel staging folders are not reachable by path', () => {
+  put('.import/y');
+  for (const p of ['.import', '.import/y', '.wiederherstellung']) {
+    assert.throws(() => f.list(p), /Ungültiger Pfad/, p);
+    assert.throws(() => f.remove(p), /Ungültiger Pfad|Stoppe/, p);
+  }
+});
