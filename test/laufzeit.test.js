@@ -1,7 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-laufzeit-'));
+process.env.MXB_DATA = require('./tmp')('mxbs-laufzeit-');
 
 const test = require('node:test');
 const assert = require('node:assert');

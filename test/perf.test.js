@@ -8,7 +8,7 @@ const createSessions = require('../server/sessions');
 const createJobs = require('../server/jobs');
 
 test('mxb-mods cache: parsed once, re-read when the file changes', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+  const dir = require('./tmp')('mxbs-');
   const file = path.join(dir, 'tracks.json');
   fs.writeFileSync(file, JSON.stringify([{ id: 1 }]));
   const a = mxb.cached('track', dir);
@@ -71,7 +71,7 @@ test('GET /api/installed: cached while nothing changed, rebuilt after every kind
   const { spawn, execFileSync } = require('child_process');
   const http = require('http');
   const INDEX = path.join(__dirname, '..', 'server', 'index.js');
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-inst-'));
+  const DATA = require('./tmp')('mxbp-inst-');
   const port = await require('./free-port')();
   const game = path.join(DATA, 'game'), mods = path.join(game, 'mods');
   for (const d of ['tracks/motocross', 'bikes']) fs.mkdirSync(path.join(mods, d), { recursive: true });
@@ -152,7 +152,7 @@ test('static files: index.html links app.js and style.css with a version, only t
   const http = require('http');
   const zlib = require('zlib');
   const INDEX = path.join(__dirname, '..', 'server', 'index.js');
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-static-'));
+  const DATA = require('./tmp')('mxbp-static-');
   const port = await require('./free-port')();
   const env = { ...process.env, MXB_DATA: DATA, PORT: String(port) };
   execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });

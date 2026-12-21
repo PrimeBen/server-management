@@ -11,7 +11,7 @@ const INDEX = path.join(__dirname, '..', 'server', 'index.js');
 const freePort = require('./free-port');
 
 test('events: logging out the others ends their live connection; init carries every game; sessions survive a restart', async () => {
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-ev-'));
+  const DATA = require('./tmp')('mxbp-ev-');
   const PORT = await freePort();
   const env = { ...process.env, MXB_DATA: DATA, PORT: String(PORT) };
   execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });
@@ -64,7 +64,7 @@ test('events: logging out the others ends their live connection; init carries ev
 });
 
 test('events: lines of a busy console are batched, but arrive in order and exactly once (also for a client joining midway)', async () => {
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-ev-'));
+  const DATA = require('./tmp')('mxbp-ev-');
   const port = await freePort();
   const env = { ...process.env, MXB_DATA: DATA, PORT: String(port) };
   execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });

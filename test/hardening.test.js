@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-hard-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-hard-');
 const mc = require('../server/games/minecraft');
 const dataDir = path.join(process.env.MXB_DATA, 'games', 'minecraft');
 const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));

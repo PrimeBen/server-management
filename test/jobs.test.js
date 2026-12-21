@@ -20,7 +20,7 @@ test('jobs: pruning keeps unpacking jobs, late updates for pruned jobs are dropp
 });
 
 test('sessions: kept on disk as hashes, survive a restart, alive() does not count as use', () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-sess-')), 'sessions.json');
+  const file = path.join(require('./tmp')('mxbp-sess-'), 'sessions.json');
   let t = 1000;
   const a = createSessions({ file, now: () => t });
   a.add('token-one');

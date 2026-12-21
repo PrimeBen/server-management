@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const EventEmitter = require('events');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-sched-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-sched-');
 const store = require('../server/store');
 const schedule = require('../server/schedule');
 const supervisor = require('../server/supervisor');

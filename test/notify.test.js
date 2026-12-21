@@ -6,7 +6,7 @@ const path = require('path');
 const http = require('http');
 const EventEmitter = require('events');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-nt-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-nt-');
 const notify = require('../server/notify');
 const supervisor = require('../server/supervisor');
 

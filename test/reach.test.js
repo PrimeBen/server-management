@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-reach-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-reach-');
 const store = require('../server/store');
 const playit = require('../server/playit');
 const upnp = require('../server/upnp');

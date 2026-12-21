@@ -62,7 +62,7 @@ test('packs: old sources.json entries without url group by page, mod names with 
 });
 
 test('files: stock track ids with spaces, missing tracks folder, listInstalled on an empty mods folder', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-edge-'));
+  const root = require('./tmp')('mxbp-edge-');
   assert.deepStrictEqual(files.stockTracks(root), []); // no tracks/ folder
   fs.mkdirSync(path.join(root, 'tracks', 'Big Hill'), { recursive: true });
   fs.writeFileSync(path.join(root, 'tracks', 'Old Track.pkz'), '');
@@ -72,7 +72,7 @@ test('files: stock track ids with spaces, missing tracks folder, listInstalled o
 });
 
 test('files: a ZIP with several tracks keeps all of them, only a player version with a server twin is left out', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+  const tmp = require('./tmp')('mxbp-zip-');
   const src = path.join(tmp, 'src'), mods = path.join(tmp, 'mods');
   for (const f of ['Mods/Strecke Ä1.pkz', 'Mods/Strecke Ä1 Server.pkz', 'Mods/Other.pkz', 'Mods/._junk.pkz']) {
     fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true });

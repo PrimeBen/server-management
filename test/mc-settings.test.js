@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-mcs-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-mcs-');
 const mc = require('../server/games/minecraft');
 const { parseNbt, RULES, modernNames } = require('../server/games/mc-settings');
 

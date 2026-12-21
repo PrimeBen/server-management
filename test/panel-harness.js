@@ -11,7 +11,7 @@ const PASSWORD = 'geheim1234';
 
 async function startPanel({ env: extra = {}, setup } = {}) {
   const port = await require('./free-port')();
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-sec-'));
+  const data = require('./tmp')('mxbp-sec-');
   const env = { ...process.env, MXB_DATA: data, PORT: String(port), PANEL_PASSWORD: PASSWORD, ...extra };
   execFileSync(process.execPath, [INDEX, '--set-password', PASSWORD], { env });
   if (setup) setup(data);

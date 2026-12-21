@@ -9,7 +9,7 @@ const { createUpdater } = require('../server/update');
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
 function setup(panelName) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mxb-upd-edge-')));
+  const root = fs.realpathSync(require('./tmp')('mxb-upd-edge-'));
   const origin = path.join(root, 'origin.git');
   git(root, 'init', '--bare', '-b', 'main', origin);
   const dev = path.join(root, 'dev');
