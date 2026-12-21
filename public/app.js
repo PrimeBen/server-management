@@ -194,7 +194,7 @@ function connectEvents() {
     renderJobsSoon();
     if (j.id === 'setup') renderSetupJob(j);
     if (j.id === `auto-${currentGame}`) { renderSteps($('#gSteps'), j); if (j.state !== 'lädt') loadGameSoon('content'); }
-    if (j.state === 'fertig' && location.hash === '#installed') loadInstalled();
+    if (j.state === 'fertig' && location.hash === '#installed') loadInstalled(true);
     if (/^(install|content)-/.test(j.id) && j.state !== 'lädt' && currentGame !== 'mxbikes') loadGameSoon('content');
   });
 }
@@ -483,6 +483,19 @@ const iniGet = (sections, key) => {
   return e ? e[1] : '';
 };
 
+// Only the fields the user changed go to the server: untouched keys stay as they are in the file (no blanks written
+// for keys that were missing, no sections added).
+function changedCfg(form) {
+  const values = {};
+  for (const el of form.elements) {
+    if (!el.name || !el.name.includes('.') || el.closest('[hidden]')) continue;
+    const was = iniGet(cfgCache.sections, el.name);
+    const now = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
+    if (now !== (el.type === 'checkbox' ? (was === '1' ? '1' : '0') : was)) values[el.name] = now;
+  }
+  return values;
+}
+
 async function loadBasics(port) {
   const submit = $('#basicsForm [type="submit"]');
   submit.disabled = true;
@@ -504,12 +517,8 @@ async function loadBasics(port) {
 $('#basicsForm').addEventListener('submit', async e => {
   e.preventDefault();
   if (e.target.querySelector('[type="submit"]').disabled) return;
-  const values = {};
-  let gamePort;
-  for (const el of e.target.elements) {
-    if (!el.name) continue;
-    if (el.name === 'gamePort') gamePort = el.value; else values[el.name] = el.value;
-  }
+  const values = changedCfg(e.target);
+  const gamePort = e.target.elements.gamePort.value;
   try {
     const r = await post('/api/config', { values, gamePort });
     setState($('#basicsState'), r?.restart ? 'Gespeichert. Der neue Port gilt nach einem Neustart des Servers.' : 'Gespeichert', 'ok');
@@ -530,7 +539,12 @@ async function loadServer() {
     for (const el of $('#cfgForm').elements) {
       if (!el.name) continue;
       const v = iniGet(cfgCache.sections, el.name);
-      if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v;
+      if (el.type === 'checkbox') el.checked = v === '1';
+      else {
+        // a stored value the list does not offer (e.g. conditions = 5) is shown and kept, not blanked
+        if (el.tagName === 'SELECT' && v !== '' && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v));
+        el.value = v;
+      }
     }
     $('#rawCfg').value = cfgCache.raw;
     showRaceLength();
@@ -547,11 +561,7 @@ $('[name="race.race_length_format"]').addEventListener('change', showRaceLength)
 $('#cfgForm').addEventListener('submit', async e => {
   e.preventDefault();
   if ($('#cfgForm [type="submit"]').disabled) return;
-  const values = {};
-  for (const el of e.target.elements) {
-    if (!el.name || el.closest('[hidden]')) continue; // hidden race-length fields stay untouched
-    values[el.name] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
-  }
+  const values = changedCfg(e.target); // hidden race-length fields stay untouched
   try { await post('/api/config', { values }); setState($('#cfgState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); loadServer(); }
   catch (err) { setState($('#cfgState'), err.message, 'bad'); }
 });
@@ -687,12 +697,18 @@ let installed = { tracks: [], bikes: [], stockTracks: [], trackPacks: [], bikePa
 let rotation = [];
 const openPacks = new Set(); // pack keys the user opened: stay open when the list is drawn again
 
-async function loadInstalled() {
+// keep: a refresh in the background (a finished install) must not throw away what is ticked or typed and not saved yet.
+let rotDirty = false;
+async function loadInstalled(keep = false) {
   for (const el of [$('#trackList'), $('#bikeList')]) if (!el.childElementCount) el.innerHTML = LOADING;
+  const prev = installed.category ?? '';
+  const ticked = new Set([...document.querySelectorAll('[data-bike]:checked')].map(c => c.dataset.bike));
+  const bikesDirty = keep && installed.bikes.length && [...document.querySelectorAll('[data-bike]')].some(c => c.checked !== installed.allowedBikes.includes(c.dataset.bike));
   try { installed = await api('/api/installed'); }
   catch (e) { return setState($('#rotState'), e.message, 'bad'); }
-  rotation = [...installed.rotation]; // tracks that aren't installed stay and show as "nicht installiert"
-  $('#category').value = installed.category;
+  if (!(keep && rotDirty)) { rotation = [...installed.rotation]; rotDirty = false; } // tracks that aren't installed stay and show as "nicht installiert"
+  if (!(keep && $('#category').value !== prev)) $('#category').value = installed.category;
+  if (bikesDirty) installed.allowedBikes = [...ticked];
   renderTracks();
   renderBikes();
 }
@@ -792,6 +808,7 @@ $('#trackList').addEventListener('change', e => {
     if (rotation.length >= 10) { e.target.checked = false; return setState($('#rotState'), 'Höchstens 10 Strecken', 'bad'); }
     rotation.push(n);
   } else rotation = rotation.filter(x => x !== n);
+  rotDirty = true;
   renderTracks();
 });
 
@@ -806,6 +823,7 @@ async function onListClick(e) {
   if (up) {
     const i = rotation.indexOf(up);
     [rotation[i - 1], rotation[i]] = [rotation[i], rotation[i - 1]];
+    rotDirty = true;
     return renderTracks();
   }
   const pack = e.target.dataset.delpack;
@@ -830,7 +848,7 @@ $('#trackList').addEventListener('click', onListClick);
 $('#bikeList').addEventListener('click', onListClick);
 
 $('#btnRotation').addEventListener('click', async () => {
-  try { await post('/api/rotation', { tracks: rotation }); setState($('#rotState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
+  try { await post('/api/rotation', { tracks: rotation }); rotDirty = false; setState($('#rotState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
   catch (e) { setState($('#rotState'), e.message, 'bad'); }
 });
 $('#btnBikes').addEventListener('click', async () => {

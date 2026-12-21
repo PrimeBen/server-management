@@ -1,0 +1,117 @@
+// Edge cases found by the MX Bikes bug hunt (scripts/smoke-mx.mjs): garbled packets, odd ini files, pack grouping.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const ini = require('../server/ini');
+const { LiveTiming } = require('../server/live');
+const { groupPacks, superseded } = require('../server/modsources');
+const files = require('../server/files');
+
+test('live timing: garbled packets do not make "undefined" riders or NaN times', () => {
+  const live = new LiveTiming(54931, 'x');
+  live.close();
+  live.parse(['LAP', '']); // no fields
+  live.parse(['ENTRY', '', '']);
+  live.parse(['LAP', '5', '0', 'abc', 'xyz', '']);
+  live.parse(['LASTLAP', '5', 'q', 'zz', '']);
+  live.parse(['EVENT', 'RACE', '']); // cut off after the type
+  assert.deepStrictEqual(Object.keys(live.state.riders), ['5']);
+  const r = live.state.riders[5];
+  assert.deepStrictEqual([r.laps, r.last, r.best, r.lastLapAt], [1, 0, 0, 0]);
+  assert.strictEqual(live.state.event.track, '');
+  live.parse(['ENTRY', '__proto__', 'x', 'y', '']);
+  assert.strictEqual(Object.getPrototypeOf(live.state.riders), null);
+});
+
+test('ini: BOM, CRLF, duplicate keys, odd spacing, spaces in track ids', () => {
+  const cfg = ini.parse('\uFEFF[Event]\r\n  Track   =   Hawkstone Park  \r\ntrack=second\r\n[events]\r\ntrack2\t=\tMy Track 2\r\n');
+  assert.strictEqual(ini.get(cfg, 'event', 'track'), 'Hawkstone Park'); // first of two duplicates wins
+  assert.deepStrictEqual(ini.getRotation(cfg), ['Hawkstone Park', 'My Track 2']);
+  ini.setRotation(cfg, ['A b', 'C']);
+  assert.match(ini.serialize(cfg), /track = A b\n/i);
+  assert.doesNotMatch(ini.serialize(cfg), /second/); // the duplicate key is gone
+  assert.strictEqual(ini.patch('\uFEFF[mods]\r\nfolder=a\r\n', 'mods', 'folder', 'Z:\\x'), '\uFEFF[mods]\r\nfolder=Z:\\x\r\n');
+});
+
+test('ini: more than 10 tracks in the file are read up to 10, saving keeps layouts of the kept ones', () => {
+  const lines = ['[event]', 'track=t1', 'track_layout=L1', '[events]'];
+  for (let i = 2; i <= 14; i++) lines.push(`track${i}=t${i}`, `track${i}_layout=L${i}`);
+  const cfg = ini.parse(lines.join('\n'));
+  assert.strictEqual(ini.getRotation(cfg).length, 10);
+  ini.setRotation(cfg, ['t3', 't1']);
+  assert.strictEqual(ini.get(cfg, 'event', 'track_layout'), 'L3');
+  assert.strictEqual(ini.get(cfg, 'events', 'track2_layout'), 'L1');
+});
+
+test('packs: old sources.json entries without url group by page, mod names with unicode and spaces', () => {
+  const items = ['Bike ä 1.pkz', 'Bike ä 2.pkz', 'Solo.pkz', 'NoSource.pkz'].map(file => ({ file, name: file.replace('.pkz', '') }));
+  const src = {
+    'Bike ä 1.pkz': { title: 'Pack', link: 'https://x/p/' }, 'Bike ä 2.pkz': { title: 'Pack', link: 'https://x/p/' },
+    'Solo.pkz': { title: 'Solo', link: 'https://x/s/', url: 'u' },
+  };
+  const packs = groupPacks(items, src);
+  assert.strictEqual(packs.length, 1);
+  assert.deepStrictEqual(packs[0].files, ['Bike ä 1.pkz', 'Bike ä 2.pkz']);
+  assert.ok(!items[2].pack && !items[3].pack);
+  // a new single-link version replaces old url-less files only when the page has one download
+  const placed = ['New.pkz'];
+  assert.deepStrictEqual(superseded(src, { postUrl: 'https://x/p/', url: 'u2', offered: ['u2'], placed }), ['Bike ä 1.pkz', 'Bike ä 2.pkz']);
+  assert.deepStrictEqual(superseded(src, { postUrl: 'https://x/p/', url: 'u2', offered: ['u2', 'u3'], placed }), []);
+});
+
+test('files: stock track ids with spaces, missing tracks folder, listInstalled on an empty mods folder', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-edge-'));
+  assert.deepStrictEqual(files.stockTracks(root), []); // no tracks/ folder
+  fs.mkdirSync(path.join(root, 'tracks', 'Big Hill'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tracks', 'Old Track.pkz'), '');
+  assert.deepStrictEqual(files.stockTracks(root).map(t => t.name), ['Big Hill', 'Old Track']);
+  assert.deepStrictEqual(files.listInstalled(path.join(root, 'nope')), { tracks: [], bikes: [] });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('files: a ZIP with several tracks keeps all of them, only a player version with a server twin is left out', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+  const src = path.join(tmp, 'src'), mods = path.join(tmp, 'mods');
+  for (const f of ['Mods/Strecke Ä1.pkz', 'Mods/Strecke Ä1 Server.pkz', 'Mods/Other.pkz', 'Mods/._junk.pkz']) {
+    fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true });
+    fs.writeFileSync(path.join(src, f), 'x');
+  }
+  files.placeTree(src, 'track', 'motocross', mods);
+  assert.deepStrictEqual(fs.readdirSync(path.join(mods, 'tracks', 'motocross')).sort(), ['Other.pkz', 'Strecke Ä1 Server.pkz']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('startup: game-alt left by an interrupted game swap is restored, game-neu is removed', async () => {
+  const { startPanel } = require('./panel-harness');
+  let game;
+  const p = await startPanel({ setup: d => {
+    game = path.join(d, 'game');
+    fs.mkdirSync(path.join(d, 'game-alt', 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'game-alt', 'mxbikes.exe'), '');
+    fs.mkdirSync(path.join(d, 'game-neu'), { recursive: true });
+    const f = path.join(d, 'panel.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), gameDir: game }));
+  } });
+  try {
+    const cookie = await p.login();
+    const c = (await p.request('GET', '/api/setup', { cookie })).json();
+    assert.strictEqual(path.resolve(c.game), path.resolve(game));
+    assert.ok(fs.existsSync(path.join(game, 'mxbikes.exe')));
+    assert.ok(!fs.existsSync(game + '-alt') && !fs.existsSync(game + '-neu'));
+  } finally { await p.stop(); }
+});
+
+test('supervisor: after 3 crashes in 10 minutes there is no restart any more and the user is told', async () => {
+  const EventEmitter = require('events');
+  const supervisor = require('../server/supervisor');
+  const s = { events: new EventEmitter(), starts: 0, lines: [], status: () => ({ running: false }), wasStopped: () => false, push: l => s.lines.push(l), start: () => { s.starts++; } };
+  supervisor.set('loop', { restart: true });
+  const given = [];
+  supervisor.watch({ loop: s }, { restartDelay: 10, bootDelay: 0, onCrash: (id, i) => given.push(i) });
+  for (let i = 0; i < 5; i++) { s.events.emit('status', { running: false }); await new Promise(r => setTimeout(r, 30)); }
+  assert.strictEqual(s.starts, 3);
+  assert.ok(given.some(g => g.giveup));
+  assert.ok(s.lines.some(l => /3-mal in 10 Minuten/.test(l)));
+});

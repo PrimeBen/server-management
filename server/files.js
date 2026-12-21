@@ -93,7 +93,7 @@ function move(src, dest) {
 // watching(fn): runs fn and also returns every folder it listed, so a caller can cache the result and check the
 // folders' mtimes later (a folder's mtime changes when an entry is added, removed or renamed in it).
 let listed = null;
-const entries = dir => { listed?.push(dir); return fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith('__MACOSX')); };
+const entries = dir => { listed?.push(dir); return fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith('__MACOSX') && !e.name.startsWith('._')); };
 function watching(fn) {
   const outer = listed;
   listed = [];
@@ -127,9 +127,12 @@ function placeTree(root, kind, category, modsDir) {
     }
   })(root, 0);
 
-  // A track archive often has both versions; the server only needs the server one.
-  const server = kind === 'track' ? pkzs.filter(p => /server/i.test(path.basename(p))) : [];
-  for (const p of server.length ? server : pkzs) placed.push(move(p, path.join(target, path.basename(p))));
+  // A track archive often has both versions; the server only needs the server one. Other tracks in the same
+  // archive (a ZIP with several mods) stay: only a player version that has a server twin is left out.
+  const stem = p => path.basename(p).replace(/\.pkz$/i, '').replace(/server/gi, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const servers = kind === 'track' ? pkzs.filter(p => /server/i.test(path.basename(p))) : [];
+  const twin = p => servers.some(sv => { const a = stem(sv), b = stem(p); return a.startsWith(b) || b.startsWith(a); });
+  for (const p of pkzs) if (!servers.length || servers.includes(p) || !twin(p)) placed.push(move(p, path.join(target, path.basename(p))));
 
   // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s).
   if (!placed.length) {

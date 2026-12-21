@@ -40,7 +40,11 @@ function set(ini, section, key, value) {
   let s = findSection(ini, section);
   if (!s) { s = { name: section, entries: [] }; ini.push(s); }
   const e = s.entries.find(([k, v]) => v !== null && k.toLowerCase() === key.toLowerCase());
-  if (e) e[1] = String(value); else s.entries.push([key, String(value)]);
+  if (e) {
+    e[1] = String(value);
+    // a second copy of the key further down (hand edit) would win in the game and undo this change
+    s.entries = s.entries.filter(x => x === e || x[1] === null || x[0].toLowerCase() !== key.toLowerCase());
+  } else s.entries.push([key, String(value)]);
 }
 
 function remove(ini, section, keyRegex) {

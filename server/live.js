@@ -81,24 +81,28 @@ class LiveTiming extends UdpClient {
   rider(num) { return (this.state.riders[num] ??= { num, name: `#${num}`, bike: '', laps: 0, last: 0, best: 0, lastLapAt: 0, status: '' }); }
   apply(type, f) {
     const s = this.state;
+    // a cut-off or garbled packet: no rider number means no rider (not an "undefined" row), missing fields are empty
+    if (/^(ENTRY|ENTRYREMOVE|DRIVERSTATUS|LAP|LASTLAP)$/.test(type) && !f[0]) return;
+    f = Array.from({ length: Math.max(f.length, 4) }, (_, i) => f[i] ?? '');
+    const ms = v => Math.max(0, Number(v) || 0); // NaN would reach the page as "NaN"
     switch (type) {
       case 'EVENT': s.event = { type: f[0], name: f[1], track: f[2] }; break;
       case 'SESSION': s.session = { name: f[0], state: f[1] }; break;
       case 'WEATHER': s.weather = { conditions: f[0], temp: f[1] }; break;
-      case 'ENTRY': Object.assign(this.rider(f[0]), { name: f[1], bike: f[2] }); break;
+      case 'ENTRY': Object.assign(this.rider(f[0]), { name: f[1] || `#${f[0]}`, bike: f[2] }); break;
       case 'ENTRYREMOVE': delete s.riders[f[0]]; break;
       case 'DRIVERSTATUS': this.rider(f[0]).status = f[1]; break;
       // LAP is the only lap counter; BESTLAP may be the session best, so each rider's best is computed here.
       case 'LAP': {
         const r = this.rider(f[0]);
-        const t = Number(f[3]);
+        const t = ms(f[3]);
         r.laps++;
-        r.lastLapAt = Number(f[2]) || 0;
+        r.lastLapAt = ms(f[2]);
         r.last = t;
         if (f[1] === '0' && t > 0 && (!r.best || t < r.best)) r.best = t;
         break;
       }
-      case 'LASTLAP': this.rider(f[0]).last = Number(f[2]); break;
+      case 'LASTLAP': this.rider(f[0]).last = ms(f[2]); break;
       case 'END': this.clearLaps(); break;
     }
     if (type === 'SESSION' && f[0] && f[0] !== this.lastSession) {
