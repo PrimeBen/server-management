@@ -227,9 +227,10 @@ ok((await ev(`document.querySelector('#category').value`)) === 'MX2 draft', 'uns
 // delete pack that the rotation uses
 await ev(`window.confirm=()=>true`);
 await go('#installed', 800);
-await ev(`(()=>{const d=[...document.querySelectorAll('#trackList details[data-pack]')][0];d&&d.querySelector('[data-delpack]').click()})()`); await wait(900);
+const key = (await api('GET', '/api/installed')).j.trackPacks[0].key;
+const del = await api('DELETE', '/api/packs/track?key=' + encodeURIComponent(key)); ok(del.s === 200, 'pack delete answered ' + del.s);
 const cfgNow = (await api('GET', '/api/config')).j.raw;
-ok(!/Pack Track/.test(cfgNow.split('[events]')[1] || '') || !(await ev(`!!document.querySelector('[data-delpack=track]')`)) , 'rotation no longer names deleted pack tracks');
+ok(!/Pack Track/.test(cfgNow) && !fs.existsSync(path.join(game, 'mods', 'tracks', 'motocross', 'Pack Track 1.pkz')), 'deleted pack: files gone and rotation no longer names its tracks');
 // upload: unknown extension
 await shot('installed-after-light');
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
