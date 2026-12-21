@@ -234,7 +234,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   let installedMemo = null;
   app.get('/api/installed', async (req, res) => {
     try {
-      for (const kind of ['track', 'bike']) mxb.list(kind, store.paths.cache).catch(() => {});
+      for (const kind of ['track', 'bike']) mxb.list(kind, store.paths.cache).catch(() => {}); // background refresh; the list falls back to the cache
       const m = installedMemo;
       if (m && m.gameDir === store.get().gameDir && m.config === store.paths.configPath() &&
         mtimes(m.watch).every((t, i) => t === m.stamp[i])) return await sendJson(req, res, m.body, true);
@@ -249,8 +249,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   });
 
 
+  // a list from the page: anything else would end in "map is not a function"
+  const stringList = v => { if (v !== undefined && !Array.isArray(v)) throw new Error('Erwartet wird eine Liste'); return (v || []).map(String); };
   app.post('/api/rotation', wrap(req => {
-    const tracks = (req.body?.tracks || []).map(String);
+    const tracks = stringList(req.body?.tracks);
     const cfg = readConfig();
     ini.setRotation(cfg, tracks);
     writeConfig(cfg);
@@ -258,7 +260,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
 
   app.post('/api/bikes/allowed', wrap(req => {
     const cfg = readConfig();
-    ini.set(cfg, 'event', 'allowed_bikes', (req.body?.bikes || []).map(String).join('/'));
+    ini.set(cfg, 'event', 'allowed_bikes', stringList(req.body?.bikes).join('/'));
     if (req.body?.category !== undefined) ini.set(cfg, 'event', 'category', String(req.body.category));
     writeConfig(cfg);
   }));
@@ -434,7 +436,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
           fs.rmSync(store.paths.defaultGameDir + '-neu', { recursive: true, force: true });
           fs.rmSync(store.paths.defaultGameDir + '-neu.zip', { force: true });
           let free = Infinity;
-          try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {}
+          try { const st = fs.statfsSync(store.paths.data); free = st.bavail * st.bsize; } catch {} // free space is optional
           if (free < NEEDED_BYTES) throw new Error(`Zu wenig Speicher: ${(free / 1e9).toFixed(1)} GB frei, nötig sind etwa 6 GB`);
           let v;
           await installGameFolder(async dest => {

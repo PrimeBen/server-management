@@ -61,7 +61,7 @@ async function list(kind, cacheDir) {
   try {
     const m = readCache(file);
     if (Date.now() - m.mtimeMs < CACHE_HOURS * 3600e3) return m.items;
-  } catch {}
+  } catch {} // no or damaged cache: fetch anew
   const stale = cached(kind, cacheDir);
   loading[kind] ??= (async () => {
     const q = `${SITE}/wp-json/wp/v2/posts?categories=${SOURCES[kind]}&per_page=100&_embed=wp:featuredmedia` +

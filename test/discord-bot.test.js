@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-bot-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-bot-');
 const bot = require('../server/discord-bot');
 const transport = require('../server/discord-transport');
 const { startPanel } = require('./panel-harness');

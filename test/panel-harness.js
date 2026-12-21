@@ -10,8 +10,8 @@ const INDEX = process.env.MXB_INDEX || path.join(__dirname, '..', 'server', 'ind
 const PASSWORD = 'geheim1234';
 
 async function startPanel({ env: extra = {}, setup } = {}) {
-  const port = 18000 + Math.floor(Math.random() * 2000);
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-sec-'));
+  const port = await require('./free-port')();
+  const data = require('./tmp')('mxbp-sec-');
   const env = { ...process.env, MXB_DATA: data, PORT: String(port), PANEL_PASSWORD: PASSWORD, ...extra };
   execFileSync(process.execPath, [INDEX, '--set-password', PASSWORD], { env });
   if (setup) setup(data);

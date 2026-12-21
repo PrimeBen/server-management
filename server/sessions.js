@@ -14,7 +14,7 @@ module.exports = function createSessions({ ttl = 30 * 864e5, max = 200, now = Da
     try {
       const d = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (d.pw === pw) for (const [k, t] of d.sessions) if (/^[0-9a-f]{64}$/.test(k) && Number.isFinite(t)) seen.set(k, t);
-    } catch {}
+    } catch {} // no or damaged sessions file: everyone logs in again
   }
   let dirty = false;
   function save() {

@@ -23,7 +23,7 @@ function ustar(entries) {
   blocks.push(Buffer.alloc(1024));
   return Buffer.concat(blocks);
 }
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-x-'));
+const tmp = () => require('./tmp')('mxbp-x-');
 const make = (entries, name = 'a.tar') => { const d = tmp(); const f = path.join(d, name); fs.writeFileSync(f, ustar(entries)); return { d, f, out: path.join(d, 'out') }; };
 
 test('extract: an ordinary archive still unpacks', async () => {

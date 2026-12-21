@@ -6,7 +6,7 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-mc-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-mc-');
 const mc = require('../server/games/minecraft');
 const { patchProps, parseProps, parseList, resolve, firstStable } = mc._internal;
 
@@ -163,7 +163,7 @@ test('minecraft: saveSettings writes white-list explicitly and validates', () =>
 
 test('minecraft: javaBin finds the JDK folder for the major version', () => {
   if (process.platform === 'win32') return assert.equal(mc._internal.javaBin(25), 'java');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jvm-'));
+  const root = require('./tmp')('jvm-');
   for (const d of ['java-21-openjdk-arm64', 'java-25-openjdk-arm64']) {
     fs.mkdirSync(path.join(root, d, 'bin'), { recursive: true });
     fs.writeFileSync(path.join(root, d, 'bin', 'java'), '');
@@ -194,7 +194,7 @@ test('minecraft: java on PATH counts when its version is new enough', () => {
     pathJava.at = 0;
     assert.equal(pathJavaMajor(), 0);
     if (process.platform !== 'win32') {
-      const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'jvm-'));
+      const empty = require('./tmp')('jvm-');
       pathJava.run = () => ({ stderr: 'openjdk version "21.0.2"' });
       pathJava.at = 0;
       assert.equal(mc._internal.findJava(21, empty), 'java');
@@ -686,7 +686,7 @@ test('minecraft: zip intake takes jars from any depth, skips duplicates, refuses
   fs.rmSync(path.join(sd, 'mods'), { recursive: true, force: true });
   fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ mcVersion: '26.1' }));
   const zip = tree => {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+    const d = require('./tmp')('mxbp-zip-');
     for (const [rel, data] of Object.entries(tree)) { fs.mkdirSync(path.dirname(path.join(d, 'src', rel)), { recursive: true }); fs.writeFileSync(path.join(d, 'src', rel), data); }
     const f = path.join(d, 'pack.zip');
     execFileSync(require('../server/files').TAR, ['-a', '-cf', f, '-C', path.join(d, 'src'), '.']);
@@ -699,7 +699,7 @@ test('minecraft: zip intake takes jars from any depth, skips duplicates, refuses
   await assert.rejects(mc.content.upload(zip({ 'readme.txt': 'nothing' }), 'empty.zip'), /keine \.jar-Dateien/);
   await assert.rejects(mc.content.upload(path.join(sd, 'mods', 'a.jar'), 'kaputt.zip'), /./); // not a zip at all
   if (process.platform !== 'win32') { // a link out of the folder is refused by files.extract
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+    const d = require('./tmp')('mxbp-zip-');
     fs.mkdirSync(path.join(d, 'src'));
     fs.symlinkSync('/etc', path.join(d, 'src', 'evil.jar'));
     const f = path.join(d, 'l.zip');

@@ -26,7 +26,7 @@ class UdpClient extends EventEmitter {
   // A send after close() (e.g. from a pending timer) would throw and crash the panel.
   send(...lines) {
     if (this.closed) return;
-    try { this.sock.send(packet(...lines), this.port, '127.0.0.1'); } catch {}
+    try { this.sock.send(packet(...lines), this.port, '127.0.0.1'); } catch {} // socket may be closed already
   }
   tick() {
     if (!this.connected) return this.send('CONNECT', this.password);
@@ -43,7 +43,7 @@ class UdpClient extends EventEmitter {
     if (this.connected) this.send('DISCONNECT');
     this.closed = true;
     this.connected = false;
-    setTimeout(() => { try { this.sock.close(); } catch {} }, 100);
+    setTimeout(() => { try { this.sock.close(); } catch {} }, 100); // already closed
   }
 }
 

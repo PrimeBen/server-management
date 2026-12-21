@@ -10,7 +10,7 @@ const { tagClass } = require('../server/mxbmods');
 const { groupPacks } = require('../server/modsources');
 
 const game = layout => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+  const root = require('./tmp')('mxbs-');
   for (const f of layout) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), 'x'); }
   return root;
 };

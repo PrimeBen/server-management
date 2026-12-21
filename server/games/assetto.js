@@ -65,7 +65,7 @@ async function refreshReleases() {
 // Options for the select: "latest" (newest release, prereleases included), that release, then older stables.
 function versionOptions() {
   const cache = cachedReleases();
-  if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {});
+  if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {}); // background refresh; offline keeps the cached list
   const list = cache?.list || [];
   const newest = list[0]?.tag;
   const label = tag => {
@@ -133,7 +133,7 @@ function checks() {
 // Hint for newer versions from the cached release list (refreshes in the background, never throws).
 function updateHint() {
   const cache = cachedReleases();
-  if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {});
+  if ((!cache || Date.now() - cache.at > RELEASES_TTL) && Date.now() > nextTry) refreshReleases().catch(() => {}); // background refresh; offline keeps the cached list
   const have = state().version || '';
   const list = cache?.list || [];
   const top = list[0], stable = list.find(r => !r.pre);
@@ -241,7 +241,7 @@ function downloadAllowed(url) {
 function writeRconPort(port) {
   const file = cfgPath('extra_cfg.yml');
   let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch {}
+  try { text = fs.readFileSync(file, 'utf8'); } catch {} // no file: empty text
   const line = `RconPort: ${port}`;
   const out = /^RconPort:.*$/m.test(text) ? text.replace(/^RconPort:.*$/m, line) : text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n';
   if (out !== text) fs.writeFileSync(file, out);
@@ -556,7 +556,7 @@ const ls = sub => subdirs(contentDir(sub));
 function uiName(file) {
   let t;
   try { t = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch { return ''; }
-  try { return String(JSON.parse(t.replace(/[\r\n\t]+/g, ' ').replace(/,\s*([}\]])/g, '$1')).name || '').trim(); } catch {}
+  try { return String(JSON.parse(t.replace(/[\r\n\t]+/g, ' ').replace(/,\s*([}\]])/g, '$1')).name || '').trim(); } catch {} // not readable: no name
   return (t.match(/"name"\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1] || '').trim();
 }
 const carName = id => uiName(path.join(contentDir('cars', id), 'ui', 'ui_car.json')) || id;

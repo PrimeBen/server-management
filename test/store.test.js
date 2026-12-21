@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const DATA = process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-store-'));
+const DATA = process.env.MXB_DATA = require('./tmp')('mxbp-store-');
 const file = n => path.join(DATA, n);
 // panel.json damaged, with a good backup; autostart.json damaged without one
 fs.writeFileSync(file('panel.json'), '{"gameDir": "/srv/game", "passw');

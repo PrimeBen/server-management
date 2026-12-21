@@ -8,10 +8,11 @@ const http = require('http');
 const { spawn, execFileSync } = require('child_process');
 
 const INDEX = path.join(__dirname, '..', 'server', 'index.js');
-const PORT = 18000 + Math.floor(Math.random() * 2000);
+const freePort = require('./free-port');
 
 test('events: logging out the others ends their live connection; init carries every game; sessions survive a restart', async () => {
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-ev-'));
+  const DATA = require('./tmp')('mxbp-ev-');
+  const PORT = await freePort();
   const env = { ...process.env, MXB_DATA: DATA, PORT: String(PORT) };
   execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });
   let panel;
@@ -63,8 +64,8 @@ test('events: logging out the others ends their live connection; init carries ev
 });
 
 test('events: lines of a busy console are batched, but arrive in order and exactly once (also for a client joining midway)', async () => {
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-ev-'));
-  const port = PORT + 1;
+  const DATA = require('./tmp')('mxbp-ev-');
+  const port = await freePort();
   const env = { ...process.env, MXB_DATA: DATA, PORT: String(port) };
   execFileSync(process.execPath, [INDEX, '--set-password', 'geheim123'], { env });
   const panel = spawn(process.execPath, ['-r', path.join(__dirname, '..', 'scripts', 'bench-hook.cjs'), INDEX], { env, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });

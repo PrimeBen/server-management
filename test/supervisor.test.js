@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const EventEmitter = require('events');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-sv-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-sv-');
 const supervisor = require('../server/supervisor');
 
 const fake = () => {

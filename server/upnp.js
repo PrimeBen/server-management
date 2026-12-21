@@ -76,7 +76,7 @@ async function openPort(port, target, protos = ['UDP', 'TCP']) {
   const mapped = check.match(/<NewInternalClient>([^<]+)</)?.[1];
   if (mapped && mapped !== client) throw new Error(`Der Port ist schon an ein anderes Gerät (${mapped}) vergeben`);
   let external = '';
-  try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {}
+  try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {} // router may not answer: external address stays empty
   return { client, external, cgnat: PRIVATE.test(external) };
 }
 
@@ -99,9 +99,9 @@ async function checkPort(port, target, proto = 'UDP') {
   const svc = await findService(await discover(target));
   const client = await localAddressFor(new URL(svc.control).hostname);
   let mapped = '';
-  try { mapped = (await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto })).match(/<NewInternalClient>([^<]+)</)?.[1] || ''; } catch {}
+  try { mapped = (await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto })).match(/<NewInternalClient>([^<]+)</)?.[1] || ''; } catch {} // no mapping: stays empty
   let external = '';
-  try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {}
+  try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {} // router may not answer: external address stays empty
   return { mapped: mapped === client, other: mapped && mapped !== client ? mapped : '', external, cgnat: PRIVATE.test(external) };
 }
 

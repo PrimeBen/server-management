@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-games-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-games-');
 const store = require('../server/store');
 const mx = require('../server/games/mxbikes');
 const games = [mx, require('../server/games/minecraft'), require('../server/games/assetto')];

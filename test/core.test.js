@@ -44,7 +44,7 @@ test('mxb-mods: track type to folder', () => {
 });
 
 test('files: archive layout is sorted into mods folders', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-'));
+  const tmp = require('./tmp')('mxbp-');
   const src = path.join(tmp, 'src'), mods = path.join(tmp, 'mods');
   const mk = (p, c = 'x') => { fs.mkdirSync(path.dirname(path.join(src, p)), { recursive: true }); fs.writeFileSync(path.join(src, p), c); };
   mk('Pack/Track.pkz'); mk('Pack/TrackServer.pkz'); mk('Pack/tyres/mytyre.pkz');
@@ -67,7 +67,7 @@ test('files: archive layout is sorted into mods folders', () => {
 });
 
 test('ini: files are written as latin1 for the Windows game and old UTF-8 files still read', () => {
-  const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-')), 'x.ini');
+  const p = path.join(require('./tmp')('mxbp-'), 'x.ini');
   ini.writeFile(p, ini.parse('[connection]\nname = Spaß Fahrer\n'));
   assert.equal(fs.readFileSync(p).includes(Buffer.from('Spa\xdf', 'latin1')), true);
   assert.equal(ini.get(ini.readFile(p), 'connection', 'name'), 'Spaß Fahrer');
@@ -128,7 +128,7 @@ test('packs: a second download from the same page does not delete the first (B3)
 
 test('stock tracks: read from <gameDir>/tracks (folders, .pkz, category folders), nothing if missing', () => {
   const { stockTracks } = require('../server/files');
-  const game = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbg-'));
+  const game = require('./tmp')('mxbg-');
   assert.deepEqual(stockTracks(game), []);
   assert.deepEqual(stockTracks(''), []);
   const mk = p => { fs.mkdirSync(path.dirname(path.join(game, p)), { recursive: true }); fs.writeFileSync(path.join(game, p), 'x'); };
@@ -170,7 +170,7 @@ test('ini: comment lines survive parse/serialize and do not count as keys (B35)'
 
 test('game swap: mods, config and results move over; a cut-off swap is finished next time (B16)', () => {
   const { swapGameFolder, recoverGameSwap } = require('../server/files');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+  const root = require('./tmp')('mxbs-');
   const base = path.join(root, 'game'), fresh = base + '-neu';
   const put = (p, c = 'x') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); };
   const keep = ['mods', 'dedicated.ini', 'results'];

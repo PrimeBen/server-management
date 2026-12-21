@@ -37,13 +37,13 @@ async function orphansGone(maxMs = 30000) {
 function killOrphan(pidFile, looksLike, cwd, { read, cwd: cwdOf, kill, later } = sys) {
   let pid;
   try { pid = Number(read(pidFile)); } catch { return false; }
-  try { fs.rmSync(pidFile, { force: true }); } catch {}
+  try { fs.rmSync(pidFile, { force: true }); } catch {} // pid file may not exist
   if (!Number.isInteger(pid) || pid <= 1 || !cwd || process.platform === 'win32') return false;
   try {
     if (!looksLike.test(read(`/proc/${pid}/cmdline`).replace(/\0/g, ' '))) return false;
     if (path.resolve(cwdOf(pid)) !== path.resolve(cwd)) return false;
   } catch { return false; }
-  const signal = sig => { try { kill(-pid, sig); } catch { try { kill(pid, sig); } catch {} } };
+  const signal = sig => { try { kill(-pid, sig); } catch { try { kill(pid, sig); } catch {} } }; // process already gone
   if (kill === sys.kill) orphans.add(pid);
   signal('SIGTERM');
   later(() => signal('SIGKILL'));
@@ -80,10 +80,10 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
     startedAt = Date.now();
     p.stdin.on('error', () => {});
     readLines(p, filter ? l => { if (filter(l) !== false) push(l); } : push);
-    if (pidFile && p.pid) try { fs.mkdirSync(path.dirname(pidFile), { recursive: true }); fs.writeFileSync(pidFile, String(p.pid)); } catch {}
+    if (pidFile && p.pid) try { fs.mkdirSync(path.dirname(pidFile), { recursive: true }); fs.writeFileSync(pidFile, String(p.pid)); } catch {} // pid file is only a restart aid
     const ended = msg => {
       if (proc !== p) return;
-      if (pidFile) try { fs.rmSync(pidFile, { force: true }); } catch {}
+      if (pidFile) try { fs.rmSync(pidFile, { force: true }); } catch {} // pid file may not exist
       proc = null;
       // after the last output lines, which readline may still deliver in this tick
       setImmediate(() => { push(msg); events.emit('status', status()); });
@@ -111,7 +111,7 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
     push(`[Panel] ${name} wird gestoppt …`);
     events.emit('status', status());
     const kill = sig => {
-      try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, sig); } catch {}
+      try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, sig); } catch {} // process already gone
     };
     if (stopCommand) {
       p.stdin.write(stopCommand + '\n');

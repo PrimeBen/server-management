@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-hist-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-hist-');
 const history = require('../server/history');
 const MIN = 60e3, DAY = 24 * 60 * MIN;
 const pt = (t, cpu = 10, ram = 1000, mask = 1, mx = null) => [t, cpu, ram, mask, mx, null, null];

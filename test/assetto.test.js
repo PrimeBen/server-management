@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 // store.js fixes the data dir at load time: point it at a temp dir before anything requires it.
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-ac-'));
+process.env.MXB_DATA = require('./tmp')('mxbs-ac-');
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -15,7 +15,7 @@ const ac = require('../server/games/assetto');
 // settingsFields() refreshes the release list in the background: never let that reach GitHub.
 ac._test.urls.list = 'http://127.0.0.1:1/releases';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+const tmp = () => require('./tmp')('mxbs-');
 const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
 const cfgFile = () => path.join(ac._test.dir(), 'cfg', 'server_cfg.ini');
 

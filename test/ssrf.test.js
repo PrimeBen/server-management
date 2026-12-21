@@ -23,7 +23,7 @@ test('ssrf: a download link to a private address, a name that resolves to loopba
   const port = await listen(secret);
   const redirector = http.createServer((req, res) => { res.writeHead(302, { Location: `http://127.0.0.1:${port}/x.zip` }); res.end(); });
   const rport = await listen(redirector);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-ssrf-'));
+  const dir = require('./tmp')('mxbp-ssrf-');
   try {
     await assert.rejects(download({ url: `http://127.0.0.1:${port}/x.zip`, host: 'direct' }, dir), /eigenen Netz/);
     await assert.rejects(download({ url: `http://localhost:${port}/x.zip`, host: 'direct' }, dir), /eigenen Netz/);

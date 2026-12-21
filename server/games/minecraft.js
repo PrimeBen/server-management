@@ -120,7 +120,7 @@ const pathJava = { run: () => spawnSync('java', ['-version'], { encoding: 'utf8'
 function pathJavaMajor() {
   if (Date.now() - pathJava.at < 60000) return pathJava.major;
   let r = {};
-  try { r = pathJava.run() || {}; } catch {}
+  try { r = pathJava.run() || {}; } catch {} // no java on PATH
   pathJava.major = parseJavaMajor(`${r.stderr || ''}${r.stdout || ''}`);
   pathJava.at = Date.now();
   return pathJava.major;
@@ -132,7 +132,7 @@ function pathJavaMajor() {
 function findJava(major, root = '/usr/lib/jvm') {
   if (process.platform === 'win32' || !major) return 'java';
   let dirs = [];
-  try { dirs = fs.readdirSync(root); } catch {}
+  try { dirs = fs.readdirSync(root); } catch {} // no folder: nothing found
   const found = dirs.map(d => ({ d, v: Number((d.match(/-(?:1\.)?(\d+)(?=[.-]|$)/) || [])[1]) }))
     .filter(x => x.v >= major && fs.existsSync(path.join(root, x.d, 'bin', 'java')))
     .sort((a, b) => a.v - b.v || a.d.localeCompare(b.d));
@@ -217,7 +217,7 @@ async function refreshHint() {
   try {
     const [games, loaders] = await Promise.all([getJson(`${api.fabric}/versions/game`), getJson(`${api.fabric}/versions/loader`)]);
     Object.assign(hint, { at: Date.now(), mc: firstStable(games) || '', loader: firstStable(loaders) || '', games });
-  } catch {}
+  } catch {} // offline: the old hint stays, retry in 10 minutes
 }
 const cmpVer = (a, b) => {
   const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -254,7 +254,7 @@ const worldExists = () => worldFolders().some(f => fs.existsSync(path.join(serve
 function disableUploads(trackedFiles) {
   const off = path.join(serverDir(), 'mods-deaktiviert');
   let names = [];
-  try { names = fs.readdirSync(modsDir()).filter(f => f.endsWith('.jar') && !trackedFiles.includes(f)); } catch {}
+  try { names = fs.readdirSync(modsDir()).filter(f => f.endsWith('.jar') && !trackedFiles.includes(f)); } catch {} // no mods folder yet
   for (const n of names) {
     fs.mkdirSync(off, { recursive: true });
     let dest = path.join(off, n);
@@ -623,7 +623,7 @@ async function projectInfo(v) {
 // What is in mods/: .jar and switched-off .jar.disabled files.
 function diskMods() {
   let names = [];
-  try { names = fs.readdirSync(modsDir()); } catch {}
+  try { names = fs.readdirSync(modsDir()); } catch {} // no mods folder yet
   return names.filter(n => /\.jar(\.disabled)?$/.test(n)).map(n => ({ name: n, file: n.replace(/\.disabled$/, ''), disabled: n.endsWith('.disabled') }));
 }
 
@@ -650,7 +650,10 @@ const hashed = new Map(); // file + size + mtime -> sha512, so unchanged jars ar
 function hashOf(name) {
   const st = fs.statSync(modPath(name));
   const k = `${name}:${st.size}:${st.mtimeMs}`;
-  if (!hashed.has(k)) hashed.set(k, sha512(fs.readFileSync(modPath(name))));
+  if (!hashed.has(k)) {
+    if (hashed.size >= 500) hashed.delete(hashed.keys().next().value); // every changed jar adds a key: bounded
+    hashed.set(k, sha512(fs.readFileSync(modPath(name))));
+  }
   return hashed.get(k);
 }
 const TTL = 5 * 60e3;
@@ -856,7 +859,7 @@ function worldFolders() {
 
 function listBackups() {
   let names = [];
-  try { names = fs.readdirSync(backupDir()).filter(f => f.endsWith('.tar.gz')); } catch {}
+  try { names = fs.readdirSync(backupDir()).filter(f => f.endsWith('.tar.gz')); } catch {} // no backups yet
   return names.map(name => {
     const st = fs.statSync(path.join(backupDir(), name));
     return { name, size: st.size, date: st.mtime.toISOString(), t: st.mtimeMs };
@@ -904,7 +907,7 @@ async function createBackupUnlocked(reason) {
     fs.rmSync(file + '.tmp', { force: true });
     throw e;
   } finally {
-    if (running) try { proc.write('save-on'); } catch {}
+    if (running) try { proc.write('save-on'); } catch {} // server already gone
   }
   // only the daily ones are limited: manual, pre-restore and pre-update backups stay until deleted by hand
   for (const b of listBackups().filter(b => AUTO_RE.test(b.name)).slice(KEEP)) fs.rmSync(path.join(backupDir(), b.name), { force: true });

@@ -1,7 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-laufzeit-'));
+process.env.MXB_DATA = require('./tmp')('mxbs-laufzeit-');
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -26,6 +26,10 @@ test('procstat: parses stat with a tricky name, CPU from two readings, null off 
   assert.deepStrictEqual(usage(7, o), { cpu: null, rssMb: 3072 });
   t = 10000; ticks = 1000 + 200; // 2 s of CPU in 10 s on 4 cores = 5 %
   assert.strictEqual(usage(7, o).cpu, 5);
+  let reads = 0;
+  const c = { read: () => { reads++; return { ticks: 5, rss: 1048576 }; }, now: () => t, cpus: 1, linux: true };
+  t = 50000; usage(8, c); t = 50500; usage(8, c);
+  assert.strictEqual(reads, 1, 'polls within 2 s reuse the last reading');
   assert.strictEqual(usage(7, { ...o, linux: false }), null);
 });
 

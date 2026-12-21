@@ -64,6 +64,10 @@ test('errors: a file error inside a route shows no path of the server', async t 
   assert.equal(r.status, 400);
   assert.ok(!/mxbp-sec|ENOENT|gibt/.test(r.text), r.text);
   assert.match(r.json().error, /Fehler aufgetreten \([0-9a-f]{6}\)/);
+  // a wrong type gets a German message, not "map is not a function"
+  const bad = await p.json('POST', '/api/rotation', { tracks: 'x' }, { cookie });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json().error, 'Erwartet wird eine Liste');
   // a German message of the panel itself passes unchanged
   const x = await p.json('POST', '/api/settings/password', { current: 'falsch', next: 'neues-passwort' }, { cookie });
   assert.equal(x.json().error, 'Das aktuelle Passwort stimmt nicht');

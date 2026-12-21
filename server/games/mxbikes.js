@@ -54,7 +54,7 @@ function linkDocumentsMods() {
       if (fs.readdirSync(link).length) return; // real folder with content: leave it alone
       fs.rmdirSync(link);
     }
-  } catch {}
+  } catch {} // no link yet: it is created below
   fs.symlinkSync(modsDir, link);
 }
 
@@ -97,7 +97,7 @@ function runWineboot() {
     const p = spawn('xvfb-run', ['-a', wine, 'wineboot', '-i'], { env: wineEnv(), detached: true });
     readLines(p, push);
     // a hanging first-time setup must not block the setup forever
-    const timer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} }, 5 * 60e3);
+    const timer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} }, 5 * 60e3); // process already gone
     p.on('error', e => { clearTimeout(timer); reject(e); });
     p.on('exit', (code, sig) => {
       clearTimeout(timer);

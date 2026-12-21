@@ -14,7 +14,7 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
 
 // origin (bare), a "dev" clone that pushes new commits, and the "panel" clone that gets updated
 function repos() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mxb-update-')));
+  const root = fs.realpathSync(require('./tmp')('mxb-update-'));
   const origin = path.join(root, 'origin.git');
   git(root, 'init', '--bare', '-b', 'main', origin);
   const clone = name => {

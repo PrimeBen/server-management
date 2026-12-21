@@ -36,7 +36,7 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
     total += Number(m[2]);
   }
   let free = Infinity;
-  try { const st = fs.statfsSync(dest); free = st.bavail * st.bsize; } catch {}
+  try { const st = fs.statfsSync(dest); free = st.bavail * st.bsize; } catch {} // no free-space info: no limit check
   if (total > limits.maxBytes || total > free - limits.reserve) throw refuse(`Entpackt wären es ${(total / 1e9).toFixed(1)} GB, so viel Platz ist nicht frei`);
 
   await new Promise((resolve, reject) => {
@@ -47,7 +47,7 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
     });
     let full = false;
     const watch = setInterval(() => {
-      try { const st = fs.statfsSync(dest); if (st.bavail * st.bsize < limits.reserve / 2) { full = true; child.kill(); } } catch {}
+      try { const st = fs.statfsSync(dest); if (st.bavail * st.bsize < limits.reserve / 2) { full = true; child.kill(); } } catch {} // best effort check while unpacking
     }, 500);
   });
 
@@ -58,7 +58,7 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
       if (++count > limits.maxFiles) throw refuse('zu viele Dateien');
       if (e.isSymbolicLink()) {
         let target = '';
-        try { target = fs.realpathSync(full); } catch {}
+        try { target = fs.realpathSync(full); } catch {} // not resolvable: keep the plain path
         const rel = path.relative(fs.realpathSync(dest), target);
         if (links === 'deny' || !target || rel.startsWith('..') || path.isAbsolute(rel)) throw refuse('Das Archiv enthält eine Verknüpfung, die aus dem Ordner zeigt');
       } else if (e.isDirectory()) walk(full);

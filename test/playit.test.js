@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 
-process.env.MXB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-playit-'));
+process.env.MXB_DATA = require('./tmp')('mxbp-playit-');
 const playit = require('../server/playit');
 playit.cfg.pollMs = 5;
 playit.cfg.agentPollMs = 10;

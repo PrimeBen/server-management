@@ -11,7 +11,7 @@ const { TAR } = require('../server/files');
 const { installGame } = require('../server/gameinstall');
 const upnp = require('../server/upnp');
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mxbs-'));
+const tmp = () => require('./tmp')('mxbs-');
 const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
 
 // mxbikes.ini exactly as the beta21g installer ships it
