@@ -1836,9 +1836,9 @@ async function loadSettings() {
   refreshPing();
   loadHistory();
   loadNotify();
-  loadBot();
   let r;
   try { r = await api('/api/settings'); } catch (e) { return setState($('#resState'), e.message, 'bad'); }
+  if (r.features?.discordBot) loadBot(); else $('#botSection').hidden = true; // no request while the bot switch is off
   $('#resHint').textContent = `Der Server-Rechner hat ${r.cpus} CPU-Kerne und ${(r.totalMb / 1024).toFixed(1).replace('.', ',')} GB Arbeitsspeicher. CPU-Kerne 0 = alle Kerne. Gilt ab dem nächsten Start.`;
   $('#resForm').innerHTML = r.games.map(g => `<div class="res-row" data-id="${g.id}">
       <span class="name">${esc(g.name)}</span>

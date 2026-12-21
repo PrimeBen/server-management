@@ -292,6 +292,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   // ---------- Resources (gear, bottom right) ----------
   app.get('/api/settings', wrap(() => ({
     cpus: resources.cpus(), totalMb: resources.totalMb(),
+    features: { discordBot: process.env.MXB_DISCORD_BOT === '1' }, // the page only asks for the bot section when this is on
     games: Object.values(GAMES).map(g => ({ id: g.id, name: g.name, ...resources.get(g.id), ram: g.id !== 'mxbikes' })), // MX Bikes under Wine has no RAM setting
   })));
   // Discord webhook: the URL is write-only, the page only learns whether one is set and its last 4 characters.
