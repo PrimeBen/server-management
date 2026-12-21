@@ -13,7 +13,12 @@ if [ "$RUN_USER" = "root" ] && [ "${ALLOW_ROOT:-}" != "1" ]; then
   echo "Wenn du es trotzdem als root willst: sudo ALLOW_ROOT=1 bash install.sh"
   exit 1
 fi
+# A re-run without PANEL_PORT keeps the port of the existing service instead of resetting it to 8095
+if [ -z "${PANEL_PORT:-}" ] && [ -f /etc/systemd/system/mxb-panel.service ]; then
+  PANEL_PORT=$(sed -n 's/^Environment=PORT=\([0-9]*\)$/\1/p' /etc/systemd/system/mxb-panel.service | head -n 1)
+fi
 PANEL_PORT="${PANEL_PORT:-8095}"
+case "$PANEL_PORT" in ''|*[!0-9]*) echo "PANEL_PORT muss eine Zahl sein."; exit 1;; esac
 
 # Another program (e.g. AMP on 8080) may already use the port; the panel would then fail to start.
 if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! systemctl is-active --quiet mxb-panel; then
@@ -99,7 +104,7 @@ LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target
 EOF
-# Network settings for game traffic (UDP/TCP buffers, BBR where the kernel has it). Skip: TUNE_NETWORK=0 sudo -E ./install.sh
+# Network settings for game traffic (UDP/TCP buffers, BBR where the kernel has it). Skip: sudo TUNE_NETWORK=0 bash install.sh
 # Undo: sudo rm /etc/sysctl.d/99-server-management.conf && sudo sysctl --system
 SYSCTL_FILE=/etc/sysctl.d/99-server-management.conf
 if [ "${TUNE_NETWORK:-1}" = "0" ]; then
