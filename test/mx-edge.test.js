@@ -115,3 +115,27 @@ test('supervisor: after 3 crashes in 10 minutes there is no restart any more and
   assert.ok(given.some(g => g.giveup));
   assert.ok(s.lines.some(l => /3-mal in 10 Minuten/.test(l)));
 });
+
+test('server form: "Standard" (empty) removes the key, other values and unknown keys stay', async () => {
+  const { startPanel } = require('./panel-harness');
+  let game;
+  const p = await startPanel({ setup: d => {
+    game = path.join(d, 'game');
+    fs.mkdirSync(game, { recursive: true });
+    fs.writeFileSync(path.join(game, 'mxbikes.exe'), '');
+    fs.writeFileSync(path.join(game, 'dedicated.ini'), '[connection]\nname = Test\nmaxclient = 12\n\n[weather]\nconditions = 2\ntemperature = 18\nsomething_else = keep\n\n[event]\ntrack = Practice\n');
+    const f = path.join(d, 'panel.json');
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), gameDir: game }));
+  } });
+  try {
+    const cookie = await p.login();
+    const r = await p.json('POST', '/api/config', { values: { 'weather.conditions': '', 'weather.temperature': '', 'connection.maxclient': '20' } }, { cookie });
+    assert.ok(r.status < 300, JSON.stringify(r));
+    const text = fs.readFileSync(path.join(game, 'dedicated.ini'), 'latin1');
+    assert.ok(!/^\s*conditions\s*=/m.test(text), 'conditions is gone: ' + text);
+    assert.ok(!/^\s*temperature\s*=/m.test(text), 'temperature is gone');
+    assert.match(text, /maxclient\s*=\s*20/);
+    assert.match(text, /something_else\s*=\s*keep/);
+    assert.match(text, /name\s*=\s*Test/);
+  } finally { await p.stop(); }
+});

@@ -153,4 +153,4 @@ function patch(text, section, key, value) {
 
 const writeFile = (p, sections) => fs.writeFileSync(p, Buffer.from(serialize(sections), 'latin1'));
 
-module.exports = { patch, readFile, writeFile, parse, serialize, get, set, getRotation, setRotation, defaultConfig, MAX_TRACKS };
+module.exports = { patch, readFile, writeFile, parse, serialize, get, set, remove, getRotation, setRotation, defaultConfig, MAX_TRACKS };
