@@ -2,7 +2,7 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
-## 2.1.0 (noch nicht veröffentlicht)
+## 2.1.0 (21.12.2026)
 
 ### Neu
 
@@ -20,6 +20,8 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
 ### Verbessert
 
+- Die Tests sind stabiler und räumen ihre Temp-Ordner auf. Sie nutzen keine festen Ports mehr.
+- Die CPU-Anzeige der laufenden Spiele liest `/proc` höchstens alle 2 Sekunden, und der Zwischenspeicher für Mod-Prüfsummen ist begrenzt.
 - Laufende Spielserver bekommen mehr Luft: Entpacken, Installieren und Backups laufen mit niedriger Priorität, Minecraft startet mit abgestimmten Java-Flags, Wine und AssettoServer mit eigenen Einstellungen. Dazu kommen Netzwerk-Einstellungen für Spielverkehr (abschaltbar mit `TUNE_NETWORK=0`).
 - Live-Verbindung des Panels ohne Verzögerung durch Nagle.
 - `install.sh`: Ein erneuter Lauf behält den bisherigen Panel-Port. `PANEL_PORT` muss eine Zahl sein.
@@ -27,6 +29,8 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 - Die Minecraft-Einstellungen zeigen vor der Installation einen Hinweis statt einer leeren Seite.
 - Die Versionswahl bricht bei der Snapshot-Checkbox nicht mehr um. Die Seitenleiste scrollt nicht mehr quer.
 - Das PC-Programm für Assetto Corsa nennt seine Größe ehrlich und nutzt eine Dateiliste statt `tar --exclude`.
+- Oberfläche: Der Zahnrad-Knopf verdeckt auf dem Handy keine Knöpfe mehr, kleine Knöpfe und Filter sind mindestens 32 Pixel hoch, und die Schalter auf „Welt & Regeln“ haben Namen für Screenreader. Die Seitenleiste streckt sich auf dem Handy nicht mehr über den Bildschirm, und die Konsole ist dort niedriger.
+- Fehlermeldungen: Ein nacktes „Fehler 404“ heißt jetzt „Das Panel antwortet mit Fehler 404. Versuche es gleich noch einmal.“
 - Das Server-Formular von MX Bikes schickt nur geänderte Felder. „Auf dem Server“ behält eine ungespeicherte Auswahl, wenn sich die Seite im Hintergrund aktualisiert.
 
 ### Behoben
@@ -38,10 +42,12 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 - Live-Timing: Kaputte Pakete erzeugen keine Fahrer ohne Namen oder mit `NaN` mehr. Doppelte Schlüssel in der `ini` werden richtig behandelt.
 - `install.sh` bricht nicht mehr ab, wenn der Panel-Ordner ein `%` enthält, kein Terminal da ist oder `hostname` fehlschlägt.
 - Die Seite „Welt & Regeln“ ließ sich nicht per Adresse öffnen. Ihre Karten brechen nicht mehr mitten im Wort um.
+- `POST /api/rotation` und `/api/bikes/allowed` melden bei falschem Eingabetyp „Erwartet wird eine Liste“ statt eines Programmfehlers.
 - Die Seite für die Bot-Einstellungen fragt nur noch bei eingeschaltetem Schalter. Ein leeres Seitensymbol löste einen 404 aus.
 
 ### Sicherheit
 
+- Alles seit 2.0.0 wurde noch einmal geprüft (Mod-Panel, ZIP-Annahme, Welt-Dateien, playit-Tunnel, Discord, Update). Es gab keinen ausnutzbaren Fund. Neue Tests prüfen, dass jede Route eine Anmeldung braucht, keine Geheimnisse in Antworten stehen und der Parser für Welt-Dateien mit bösen Eingaben klarkommt. Das Ergebnis steht in [docs/sicherheit.md](docs/sicherheit.md).
 - Der Discord-Bot ist standardmäßig nicht geladen. Sein Token wird nie angezeigt oder geloggt und liegt in `panel.json` (nur für den Besitzer lesbar).
 
 ### Was sich ändert

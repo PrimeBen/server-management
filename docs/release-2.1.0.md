@@ -1,7 +1,5 @@
 # Server Management 2.1.0
 
-Entwurf für die GitHub-Release-Notizen. Vor dem Veröffentlichen die Punkte aus den anderen Zweigen (Oberfläche, Sicherheit) ergänzen und das Datum setzen.
-
 Diese Version macht Minecraft und playit.gg ausgereifter und bringt Tuning für laufende Server. Neue Funktionen für MX Bikes gibt es kaum, dort ging es um Randfälle.
 
 ## Neu
@@ -23,8 +21,13 @@ Diese Version macht Minecraft und playit.gg ausgereifter und bringt Tuning für 
 - Minecraft startet mit abgestimmten Java-Flags, Wine und AssettoServer mit eigenen Einstellungen, dazu Netzwerk-Einstellungen für Spielverkehr.
 - Die Live-Verbindung des Panels hat keine Verzögerung durch Nagle mehr.
 
+## Sicherer
+
+- Alles seit 2.0.0 wurde noch einmal geprüft: Mod-Panel, ZIP-Annahme, Welt-Dateien, playit-Tunnel, Discord und Update. Es gab keinen ausnutzbaren Fund. Neue Tests sichern das ab, siehe `docs/sicherheit.md`.
+
 ## Behoben
 
+- Der Zahnrad-Knopf verdeckt auf dem Handy keine Knöpfe mehr, kleine Knöpfe sind mindestens 32 Pixel hoch.
 - „Welt & Regeln“ schreibt nichts, wenn eine Regel abgelehnt wird.
 - Ein unterbrochener Austausch der Spieldateien wird beim Start abgeschlossen.
 - Eine beschädigte `mods.json` bricht die Mod-Liste nicht mehr.
