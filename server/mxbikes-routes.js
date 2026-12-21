@@ -8,6 +8,7 @@ const { publicMessage } = require('./security');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
+const { bikeClass } = require('./bikeclass');
 const modsources = require('./modsources');
 const playit = require('./playit');
 const upnp = require('./upnp');
@@ -197,9 +198,12 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const { value: { tracks, bikes }, dirs: d1 } = files.watching(() => files.listInstalled(modsDir()));
     dirs.push(...d1);
     // The game's own tracks (no delete); a mod track with the same name wins.
-    const stock = files.watching(() => files.stockTracks(store.get().gameDir));
+    const stock = files.watching(() => files.stockScan(store.get().gameDir));
     dirs.push(...stock.dirs);
-    const stockTracks = stock.value.filter(s => !tracks.some(t => t.name === s.name));
+    // Nothing found in the game folder: offer PiBoSo's official names (the server finds them by full name).
+    const fromFolder = stock.value.tracks.length > 0;
+    const stockTracks = (fromFolder ? stock.value.tracks : files.STOCK_FALLBACK.map(name => ({ name, file: name, fallback: true })))
+      .filter(s => !tracks.some(t => t.name === s.name));
     // Update check against the cached mxb-mods list (refreshed in the background by the route when stale).
     const posts = {};
     for (const kind of ['track', 'bike']) for (const p of mxb.cached(kind, store.paths.cache)) posts[p.link] = p;
@@ -214,8 +218,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         post: post || null,
       });
     }
+    // Class of a bike: the one of its mxb-mods post, else guessed from the title or file name.
+    for (const b of bikes) b.cls = b.post?.cls || bikeClass(b.title || b.name);
     return { body: {
-      tracks, bikes, stockTracks,
+      tracks, bikes, stockTracks, stockSource: fromFolder ? 'folder' : 'fallback', stockFolder: stock.value.folder,
       trackPacks: modsources.groupPacks(tracks, src), bikePacks: modsources.groupPacks(bikes, src),
       rotation: ini.getRotation(cfg), allowedBikes: allowed, category: ini.get(cfg, 'event', 'category') || '',
     }, dirs };

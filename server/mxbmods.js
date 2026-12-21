@@ -6,6 +6,9 @@ const SITE = 'https://mxb-mods.com';
 const { UA, idleFetch, germanError } = require('./net');
 const SOURCES = { track: 22, bike: 45 }; // WordPress category ids: "Tracks", "New Bikes"
 const CACHE_HOURS = 12;
+const { bikeClass } = require('./bikeclass');
+// Bikes get a class guessed from the title (old cache files too).
+const tagClass = (file, items) => { if (/bikes\.json$/.test(file)) for (const i of items) i.cls ||= bikeClass(i.title); return items; };
 
 const decode = s => s
   .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n))
@@ -49,7 +52,7 @@ const memo = {}; // file -> { mtimeMs, items }: the track list is ~0.5 MB of JSO
 // Parsed cache file, re-read only when its mtime changes. Callers must not mutate the result.
 function readCache(file) {
   const { mtimeMs } = fs.statSync(file);
-  if (memo[file]?.mtimeMs !== mtimeMs) memo[file] = { mtimeMs, items: JSON.parse(fs.readFileSync(file, 'utf8')) };
+  if (memo[file]?.mtimeMs !== mtimeMs) memo[file] = { mtimeMs, items: tagClass(file, JSON.parse(fs.readFileSync(file, 'utf8'))) };
   return memo[file];
 }
 
@@ -71,6 +74,7 @@ async function list(kind, cacheDir) {
       for (let p = page; p < page + 4 && p <= first.pages; p++) batch.push(getJson(`${q}&page=${p}`));
       for (const r of await Promise.all(batch)) items.push(...r.data.map(slim));
     }
+    tagClass(file, items);
     fs.writeFileSync(file, JSON.stringify(items));
     return items;
   })().finally(() => { delete loading[kind]; });
@@ -115,4 +119,4 @@ function cached(kind, cacheDir) {
   try { return readCache(path.join(cacheDir, `${kind}s.json`)).items; } catch { return []; }
 }
 
-module.exports = { list, cached, details, parseDownloads, trackCategory, hostOf, UA };
+module.exports = { list, cached, details, parseDownloads, trackCategory, hostOf, UA, tagClass };

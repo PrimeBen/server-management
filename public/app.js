@@ -584,6 +584,7 @@ async function loadBrowse(kind) {
   browse.rendered = '';
   $('#search').value = browse.q = '';
   document.querySelectorAll('#kindChips .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.kind === kind));
+  $('#typeChips').setAttribute('aria-label', kind === 'track' ? 'Streckentyp' : 'Klasse');
   $('#typeChips').innerHTML = kind === 'track'
     ? [['', 'Alle'], ...Object.entries(TYPES)].map(([k, n]) => `<button class="chip" data-type="${k}" aria-pressed="${k === ''}">${n}</button>`).join('')
     : '';
@@ -593,12 +594,26 @@ async function loadBrowse(kind) {
     try { lists[kind] = await api(`/api/mxb/${kind}`); }
     catch (e) { return setState($('#browseState'), e.message, 'bad'); }
   }
+  if (kind === 'bike') bikeChips();
   if (browse.kind === kind) renderGrid(); // the user may have switched to the other list meanwhile
 }
 
+// Bike classes (same ids and order as server/bikeclass.js; the server guesses the class from the title).
+const BIKE_CLASSES = { mx1: 'MX1', mx2: 'MX2', mx3: 'MX3', c125: '125', c250: '250', c350: '350', c450: '450', c500: '500', mini: 'Minibike / Pitbike', supermoto: 'Supermoto', enduro: 'Enduro', freeride: 'Freeride', vintage: 'Vintage / Classic', electric: 'Elektro', snocross: 'Snocross', pack: 'Bike Pack', other: 'Sonstige' };
+const clsRank = c => { const i = Object.keys(BIKE_CLASSES).indexOf(c); return i < 0 ? 99 : i; };
+const clsName = c => BIKE_CLASSES[c] || BIKE_CLASSES.other;
+function bikeChips() {
+  const n = {};
+  for (const i of lists.bike || []) n[i.cls] = (n[i.cls] || 0) + 1;
+  $('#typeChips').innerHTML = [['', `Alle (${(lists.bike || []).length})`], ...Object.entries(BIKE_CLASSES).filter(([k]) => n[k]).map(([k, v]) => [k, `${v} (${n[k]})`])]
+    .map(([k, t]) => `<button class="chip" data-type="${k}" aria-pressed="${k === ''}">${esc(t)}</button>`).join('');
+}
 function filtered() {
   const q = browse.q.toLowerCase();
-  return (lists[browse.kind] || []).filter(i => (!browse.type || i.types.includes(browse.type)) && (!q || i.title.toLowerCase().includes(q)));
+  const bike = browse.kind === 'bike';
+  const out = (lists[browse.kind] || []).filter(i => (!browse.type || (bike ? i.cls === browse.type : i.types.includes(browse.type))) && (!q || i.title.toLowerCase().includes(q)));
+  // bikes: grouped by class (list order inside a class stays newest first)
+  return bike ? out.map((i, n) => [i, n]).sort((a, b) => clsRank(a[0].cls) - clsRank(b[0].cls) || a[1] - b[1]).map(x => x[0]) : out;
 }
 
 const PAGE = 48;
@@ -606,21 +621,26 @@ const card = i => `
     <button class="card" data-id="${esc(i.id)}">
       ${i.image ? `<img src="${esc(i.image)}" alt="" loading="lazy" decoding="async">` : '<div class="noimg"></div>'}
       <b>${esc(i.title)}</b>
-      <span>${esc(i.types.map(t => TYPES[t] || t).join(', ') || new Date(i.date).toLocaleDateString('de-DE'))}</span>
+      <span>${i.cls ? `<em class="cls">${esc(clsName(i.cls))}</em> ` : ''}${esc(i.types.map(t => TYPES[t] || t).join(', ') || new Date(i.date).toLocaleDateString('de-DE'))}</span>
     </button>`;
 let gridItems = [];
+// Cards from..to; bikes get a class heading wherever the class changes.
+function cards(from, to) {
+  return gridItems.slice(from, to).map((i, n) => (browse.kind === 'bike' && (from + n === 0 || gridItems[from + n - 1].cls !== i.cls)
+    ? `<h3 class="grid-group">${esc(clsName(i.cls))}</h3>` : '') + card(i)).join('');
+}
 function renderGrid() {
   gridItems = filtered();
   browse.rendered = browse.kind;
   setState($('#browseState'), `${gridItems.length} ${browse.kind === 'track' ? 'Strecken' : 'Bikes'}`);
-  $('#grid').innerHTML = gridItems.slice(0, browse.shown).map(card).join('');
+  $('#grid').innerHTML = cards(0, browse.shown);
   $('#btnMore').hidden = gridItems.length <= browse.shown;
 }
 // Next page is appended; the cards already shown stay as they are.
 function showMore() {
-  const next = gridItems.slice(browse.shown, browse.shown + PAGE);
+  const html = cards(browse.shown, browse.shown + PAGE);
   browse.shown += PAGE;
-  $('#grid').insertAdjacentHTML('beforeend', next.map(card).join(''));
+  $('#grid').insertAdjacentHTML('beforeend', html);
   $('#btnMore').hidden = gridItems.length <= browse.shown;
 }
 
@@ -773,7 +793,10 @@ function renderTracks() {
   for (const cat of [...new Set(rest.map(t => t.category))]) {
     restHtml += `<li class="group">${CAT_NAMES[cat] || cat}</li>` + withPacks(rest.filter(t => t.category === cat), installed.trackPacks || [], row, 'track');
   }
-  if (stockRest.length) restHtml += '<li class="group">Aus dem Spiel</li>' + stockRest.map(t => row(t)).join('');
+  const fb = installed.stockSource === 'fallback';
+  if (stockRest.length || installed.stockTracks?.length) restHtml += `<li class="group">${fb ? 'Aus dem Spiel (Standardstrecken)' : 'Aus dem Spiel'}</li>`
+    + `<li class="muted stock-note">${fb ? 'Namen laut PiBoSo, nicht im Spielordner gefunden' : `Gefunden in: ${esc(installed.stockFolder || '')}`}</li>`
+    + stockRest.map(t => row(t)).join('');
   $('#trackList').innerHTML = inRot.length || restHtml ? inRot.map(t => row(t)).join('') + restHtml : '<li class="empty">Noch keine Strecken. Installier welche unter „Mods finden“ oder lade sie unten hoch.</li>';
 }
 
@@ -789,15 +812,39 @@ function renderBikes() {
   // allowed in the config but not installed as a mod (e.g. typed in the text editor): shown so saving keeps them
   const missing = installed.allowedBikes.filter(n => !installed.bikes.some(b => b.name === n)).map(n => ({ name: n, file: n, missing: true }));
   const bikes = [...installed.bikes].sort((a, b) => (a.pack || '').localeCompare(b.pack || '') || a.name.localeCompare(b.name));
+  // a pack stays one entry, under the class of its first bike
+  const packCls = {};
+  for (const m of bikes) if (m.pack) packCls[m.pack] ??= m.cls;
+  const groups = {};
+  for (const m of bikes) (groups[m.pack ? packCls[m.pack] : m.cls] ??= []).push(m);
+  const html = Object.keys(groups).sort((a, b) => clsRank(a) - clsRank(b)).map(c => {
+    const items = groups[c], key = 'cls:' + c;
+    const all = items.every(b => installed.allowedBikes.includes(b.name));
+    return `<li class="pack"><details data-pack="${key}" ${closedCls.has(key) ? '' : 'open'}>
+      <summary><span class="name">${esc(clsName(c))}</span><span class="cat">${items.length} ${items.length === 1 ? 'Bike' : 'Bikes'}</span>
+        <button class="btn small" data-clsall="${esc(c)}" data-on="${all ? '0' : '1'}">${all ? 'Keine' : 'Alle'}</button></summary>
+      <ul class="mods sub">${withPacks(items, installed.bikePacks || [], row, 'bike')}</ul></details></li>`;
+  }).join('');
   $('#bikeList').innerHTML = bikes.length || missing.length
-    ? withPacks(bikes, installed.bikePacks || [], row, 'bike') + missing.map(b => row(b)).join('')
+    ? html + missing.map(b => row(b)).join('')
     : '<li class="empty">Keine Mod-Bikes installiert. Die Bikes aus dem Spiel sind immer erlaubt.</li>';
 }
+const closedCls = new Set(); // class groups the user folded
+$('#bikeList').addEventListener('click', e => {
+  const b = e.target.closest('[data-clsall]');
+  if (!b) return;
+  e.preventDefault(); // the button sits inside <summary>
+  const on = b.dataset.on === '1', det = b.closest('details');
+  det.querySelectorAll('[data-bike]').forEach(c => { c.checked = on; });
+  b.dataset.on = on ? '0' : '1';
+  b.textContent = on ? 'Keine' : 'Alle';
+});
 
 for (const el of [$('#trackList'), $('#bikeList')]) {
   el.addEventListener('toggle', e => {
     const key = e.target.dataset?.pack;
-    if (key) e.target.open ? openPacks.add(key) : openPacks.delete(key);
+    if (key?.startsWith('cls:')) e.target.open ? closedCls.delete(key) : closedCls.add(key);
+    else if (key) e.target.open ? openPacks.add(key) : openPacks.delete(key);
   }, true); // 'toggle' does not bubble
 }
 
