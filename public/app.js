@@ -1994,7 +1994,7 @@ $('#notForm').addEventListener('click', async e => {
     setState($('#notState'), r.ok ? `Testnachricht gesendet (HTTP ${r.status})` : `Discord hat die Nachricht abgelehnt (HTTP ${r.status})`, r.ok ? 'ok' : 'bad');
   } catch (err) { setState($('#notState'), err.message, 'bad'); }
 });
-// ---------- Discord bot (settings; the section stays hidden while the panel runs without MXB_DISCORD_BOT=1) ----------
+// ---------- Discord bot (settings; the section stays hidden when the panel runs with MXB_DISCORD_BOT=0) ----------
 const BOT_STATE = { aus: 'Aus', verbindet: 'Verbindet …', bereit: 'Verbunden', fehler: 'Fehler' };
 async function loadBot() {
   let r;

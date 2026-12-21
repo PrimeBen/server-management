@@ -187,14 +187,14 @@ test('Transport ohne discord.js: deutscher Hinweis', async () => {
   await assert.rejects(transport.connect({ token: TOKEN, onInteraction() {}, commands: [] }), e => e.permanent && /npm install discord\.js/.test(e.message));
 });
 
-test('Schalter aus: keine Route (404); an: Token wird nie ausgeliefert', async () => {
-  const off = await startPanel();
+test('MXB_DISCORD_BOT=0: keine Route (404); sonst wird der Token nie ausgeliefert', async () => {
+  const off = await startPanel({ env: { MXB_DISCORD_BOT: '0' } });
   try {
     const cookie = await off.login();
     assert.strictEqual((await off.json('GET', '/api/discord-bot', undefined, { cookie })).status, 404);
     assert.strictEqual((await off.json('POST', '/api/discord-bot/test', {}, { cookie })).status, 404);
   } finally { await off.stop(); }
-  const on = await startPanel({ env: { MXB_DISCORD_BOT: '1' } });
+  const on = await startPanel();
   try {
     const cookie = await on.login();
     assert.strictEqual((await on.json('GET', '/api/discord-bot')).status, 401);

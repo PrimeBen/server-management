@@ -37,7 +37,7 @@ test('route list is found', () => assert.ok(ROUTES.length > 80, String(ROUTES.le
 
 for (const bot of [false, true]) {
   test(`api: login needed everywhere, other origins refused, no secret in any GET (bot ${bot ? 'on' : 'off'})`, async () => {
-    const p = await startPanel({ env: bot ? { MXB_DISCORD_BOT: '1' } : {}, setup: plant });
+    const p = await startPanel({ env: bot ? {} : { MXB_DISCORD_BOT: '0' }, setup: plant });
     try {
       const cookie = await p.login();
       const hdr = { 'Content-Type': 'application/json' };

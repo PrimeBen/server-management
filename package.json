@@ -23,5 +23,8 @@
   "dependencies": {
     "express": "^4.21.2",
     "megajs": "^1.3.7"
+  },
+  "optionalDependencies": {
+    "discord.js": "^14.28.1"
   }
 }

@@ -21,7 +21,7 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 - CPU-Kerne und RAM pro Spiel begrenzen. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch.
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).
-- Vorbereitet, aber ausgeschaltet: ein Discord-Bot ([docs/discord-bot.md](docs/discord-bot.md)) und die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
+- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)) und die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
 
 ## Voraussetzungen
 
@@ -128,7 +128,7 @@ Einstellungen für den Dienst (`MXB_…`) trägst du mit `sudo systemctl edit mx
 - Namen: Das Panel antwortet nur auf IP-Adressen, `localhost`, den Namen des Rechners, Namen ohne Punkt und Namen auf `.local`, `.lan`, `.home`, `.home.arpa`, `.fritz.box`, `.internal` und `.ts.net` (Tailscale). Einen eigenen Namen wie `panel.example.org` trägst du mit `MXB_ALLOWED_HOSTS` ein (mehrere mit Komma) oder in `data/panel.json` als `"allowedHosts": ["panel.example.org"]`.
 - HTTPS-Proxy: Mit `MXB_TRUST_PROXY=1` bekommt das Login-Cookie das Merkmal `Secure`. Der Proxy muss `X-Forwarded-Proto` setzen. Mit nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;`. Der öffentliche Name muss in `MXB_ALLOWED_HOSTS` stehen. Hinter einem Proxy sieht das Panel nur dessen Adresse, die Sperre nach Fehlversuchen gilt dann für alle zusammen.
 - Update-Quelle: Das Panel aktualisiert sich nur von `https://github.com/PrimeBen/server-management.git`. Bei einem Fork setzt du `MXB_UPDATE_REPO=<adresse>`.
-- Der Discord-Bot lädt nur mit `MXB_DISCORD_BOT=1`.
+- Der Discord-Bot ist mit dem Panel installiert und bleibt aus, bis du ihn in den Einstellungen mit Token einschaltest. Mit `MXB_DISCORD_BOT=0` ist er ganz entfernt.
 
 ## Befehle
 

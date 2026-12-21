@@ -1,6 +1,6 @@
 // Discord bot (PREPARED, off by default, see docs/discord-bot.md). Slash commands to look at, start and stop the game servers.
 // Layers: createBot = pure command logic (tested with fakes), discord-transport.js = the optional discord.js adapter,
-// createService = connect/retry/stop, wire = config + routes, only called by index.js when MXB_DISCORD_BOT=1.
+// createService = connect/retry/stop, wire = config + routes, called by index.js unless MXB_DISCORD_BOT=0.
 // The token is a secret like the webhook URL: never sent back to the browser, never logged. The bot never runs console commands.
 const store = require('./store');
 const { clean } = require('./notify');
@@ -256,7 +256,7 @@ const view = (svc, installed) => {
   return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, installed: installed(), state: s.state, error: s.error };
 };
 
-// Called by index.js ONLY when MXB_DISCORD_BOT=1. Registers routes (after auth), starts the bot if enabled + token set.
+// Called by index.js unless MXB_DISCORD_BOT=0. Registers routes (after auth), starts the bot if enabled + token set.
 function wire(app, { wrap, GAMES, startGame, transport = require('./discord-transport') }) {
   const games = Object.fromEntries(Object.values(GAMES).map(g => [g.id, { name: g.name }]));
   const status = id => {
