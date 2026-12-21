@@ -102,3 +102,16 @@ test('startup: game-alt left by an interrupted game swap is restored, game-neu i
     assert.ok(!fs.existsSync(game + '-alt') && !fs.existsSync(game + '-neu'));
   } finally { await p.stop(); }
 });
+
+test('supervisor: after 3 crashes in 10 minutes there is no restart any more and the user is told', async () => {
+  const EventEmitter = require('events');
+  const supervisor = require('../server/supervisor');
+  const s = { events: new EventEmitter(), starts: 0, lines: [], status: () => ({ running: false }), wasStopped: () => false, push: l => s.lines.push(l), start: () => { s.starts++; } };
+  supervisor.set('loop', { restart: true });
+  const given = [];
+  supervisor.watch({ loop: s }, { restartDelay: 10, bootDelay: 0, onCrash: (id, i) => given.push(i) });
+  for (let i = 0; i < 5; i++) { s.events.emit('status', { running: false }); await new Promise(r => setTimeout(r, 30)); }
+  assert.strictEqual(s.starts, 3);
+  assert.ok(given.some(g => g.giveup));
+  assert.ok(s.lines.some(l => /3-mal in 10 Minuten/.test(l)));
+});
