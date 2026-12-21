@@ -57,11 +57,12 @@ const defaultMemory = () => Math.max(1024, Math.min(4096, Math.floor(os.totalmem
 const limits = { meta: 30000, idle: 90000 };
 const HUNG = 'Download hängt, bitte noch mal versuchen';
 
-async function getJson(url) {
+async function getJson(url, body) {
   const host = new URL(url).host;
   const fail = e => (e.name === 'TimeoutError' ? new Error(`${host} antwortet nicht, bitte noch mal versuchen`) : null);
   let res;
-  try { res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(limits.meta) }); }
+  const init = body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }; // POST for Modrinth's batch calls
+  try { res = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init.body && { 'Content-Type': 'application/json' }) }, signal: AbortSignal.timeout(limits.meta) }); }
   catch (e) { throw fail(e) || new Error(`Keine Verbindung zu ${host}: ${e.message}`); }
   if (!res.ok) throw new Error(`${host} antwortet mit Fehler ${res.status}`);
   try { return await res.json(); } catch (e) { throw fail(e) || new Error(`${host} schickt ungültige Daten`); }
@@ -204,21 +205,25 @@ function checks() {
 }
 
 // Hint for newer versions: answered from a cache (6 h, offline retry after 10 min), the lookup runs in the background.
-const hint = { at: 0, retry: 0, mc: '', loader: '' };
+const hint = { at: 0, retry: 0, mc: '', loader: '', games: [] };
 async function refreshHint() {
   hint.retry = Date.now() + 10 * 60e3;
   try {
     const [games, loaders] = await Promise.all([getJson(`${api.fabric}/versions/game`), getJson(`${api.fabric}/versions/loader`)]);
-    Object.assign(hint, { at: Date.now(), mc: firstStable(games) || '', loader: firstStable(loaders) || '' });
+    Object.assign(hint, { at: Date.now(), mc: firstStable(games) || '', loader: firstStable(loaders) || '', games });
   } catch {}
 }
+const cmpVer = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+};
 function updateHint() {
   if (Date.now() - hint.at > 6 * 3600e3 && Date.now() > hint.retry) refreshHint();
   const s = state();
   const out = { have: s.mcVersion || '', latest: hint.mc, newer: false, note: '' };
   if (!s.mcVersion || !hint.mc) return out;
-  const vNum = v => String(v).split('.').map(Number);
-  const cmp = (a, b) => { const x = vNum(a), y = vNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+  const cmp = cmpVer;
   if (/^\d+(\.\d+){1,2}$/.test(s.mcVersion) && cmp(hint.mc, s.mcVersion) > 0) {
     out.newer = true;
     out.note = `Neuere Version verfügbar: ${hint.mc} (installiert: ${s.mcVersion}). Unter „Einstellungen“ → Minecraft-Version wählen und auf „Aktualisieren“ klicken. Dabei sichert das Panel die Welt und installiert die Mods neu.`;
@@ -289,7 +294,8 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
     const tracked = readJson(modsFile(), {});
     const moved = disableUploads(Object.values(tracked).map(t => t.file));
     if (moved.length) notes.push(`Hochgeladene Mods liegen jetzt in mods-deaktiviert/, weil sie wohl nicht zu ${mc} passen: ${moved.join(', ')}.`);
-    for (const f of Object.values(tracked)) fs.rmSync(path.join(modsDir(), f.file), { force: true });
+    for (const f of Object.values(tracked)) for (const n of [f.file, f.file + '.disabled']) fs.rmSync(path.join(modsDir(), n), { force: true });
+    fs.rmSync(path.join(serverDir(), 'mods-alt'), { recursive: true, force: true }); // old-version jars are useless now
     writeJson(modsFile(), {});
     reload = Object.entries(tracked).filter(([id]) => id !== FABRIC_API).map(([id, t]) => [id, t.title || id]);
   }
@@ -449,17 +455,23 @@ const connectHint = address => address
 
 const q = v => encodeURIComponent(JSON.stringify(v));
 
-async function search(query = '', offset = 0) {
+const CATEGORIES = ['adventure', 'decoration', 'economy', 'equipment', 'food', 'game-mechanics', 'library', 'magic', 'management', 'minigame', 'mobs', 'optimization', 'social', 'storage', 'technology', 'transportation', 'utility', 'worldgen'];
+const SORTS = ['relevance', 'downloads', 'updated', 'newest'];
+async function search(query = '', offset = 0, opts = {}) {
   const mc = state().mcVersion;
   const facets = [['project_type:mod'], ['categories:fabric']];
+  if (CATEGORIES.includes(opts.category)) facets.push([`categories:${opts.category}`]);
   if (mc) facets.push([`versions:${mc}`]);
-  const url = `${api.modrinth}/search?query=${encodeURIComponent(query)}&facets=${q(facets)}&index=relevance&offset=${Number(offset) || 0}&limit=20`;
+  const index = SORTS.includes(opts.sort) ? opts.sort : 'relevance';
+  const url = `${api.modrinth}/search?query=${encodeURIComponent(query)}&facets=${q(facets)}&index=${index}&offset=${Number(offset) || 0}&limit=20`;
   const r = await getJson(url);
+  const tracked = readJson(modsFile(), {});
   return {
     hits: (r.hits || []).filter(h => h.server_side !== 'unsupported').map(h => ({
-      id: h.project_id, name: h.title, description: h.description, icon: h.icon_url, downloads: h.downloads,
+      id: h.project_id, name: h.title, description: h.description, icon: h.icon_url, downloads: h.downloads, installed: !!tracked[h.project_id],
     })),
     total: r.total_hits || 0,
+    next: (Number(offset) || 0) + (r.hits || []).length, // offset of the next page, hits without server support are cut after counting
   };
 }
 
@@ -520,6 +532,12 @@ async function installMod(projectId, onProgress) {
   return queued(() => installModNow(projectId, onProgress));
 }
 
+const sha512 = buf => crypto.createHash('sha512').update(buf).digest('hex');
+const modPath = n => path.join(modsDir(), n);
+const altDir = () => path.join(serverDir(), 'mods-alt');
+// a mod's name on disk: switched-off mods end in .jar.disabled
+const diskName = t => (t.disabled ? t.file + '.disabled' : t.file);
+
 async function installModNow(projectId, onProgress = () => {}) {
   const mc = state().mcVersion;
   if (!mc) throw new Error('Installiere zuerst den Minecraft-Server');
@@ -535,61 +553,263 @@ async function installModNow(projectId, onProgress = () => {}) {
     // Modrinth publishes sha512 and sha1 of every file: without one nothing is installed, with one it must match
     const [algo, want] = file.hashes?.sha512 ? ['sha512', file.hashes.sha512] : file.hashes?.sha1 ? ['sha1', file.hashes.sha1] : [];
     if (!want) throw new Error(`Mod ${v.name || v.project_id}: Modrinth nennt keine Prüfsumme, die Datei wird nicht installiert`);
+    const old = known[v.project_id];
+    // exactly this file is already there (a current dependency): nothing to download
+    if (old && algo === 'sha512' && old.hash === String(want).toLowerCase() && fs.existsSync(modPath(diskName(old)))) continue;
     const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
     if (crypto.createHash(algo).update(buf).digest('hex') !== String(want).toLowerCase()) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
-    const old = known[v.project_id];
-    const title = v.project_id === projectId || !old ? (await projectTitle(v)) : old.title;
-    got.push({ v, file, buf, title });
+    const info = v.project_id === projectId || !old ? await projectInfo(v) : old;
+    got.push({ v, file, buf, hash: sha512(buf), info });
   }
   // read again right before writing, without an await in between
   const tracked = readJson(modsFile(), {});
   const names = [];
-  for (const { v, file, buf, title } of got) {
+  for (const { v, file, buf, hash, info } of got) {
     const name = safeFile(file.filename);
     const old = tracked[v.project_id];
-    if (old && old.file !== name) fs.rmSync(path.join(modsDir(), old.file), { force: true });
-    fs.writeFileSync(path.join(modsDir(), name + '.tmp'), buf);
-    fs.renameSync(path.join(modsDir(), name + '.tmp'), path.join(modsDir(), name));
-    tracked[v.project_id] = { file: name, title, version: v.version_number || '' };
-    names.push(title);
+    let prev = old?.prev;
+    if (old && fs.existsSync(modPath(diskName(old)))) {
+      // the replaced jar stays once in mods-alt/ for "Zurücksetzen"; the one before it is dropped
+      fs.mkdirSync(altDir(), { recursive: true });
+      if (prev) fs.rmSync(path.join(altDir(), prev.file), { force: true });
+      fs.renameSync(modPath(diskName(old)), path.join(altDir(), old.file));
+      prev = { file: old.file, version: old.version, hash: old.hash, versionId: old.versionId };
+    }
+    const dest = modPath(old?.disabled ? name + '.disabled' : name);
+    fs.writeFileSync(dest + '.tmp', buf);
+    fs.renameSync(dest + '.tmp', dest);
+    tracked[v.project_id] = {
+      file: name, title: info.title, version: v.version_number || '', versionId: v.id, hash, icon: info.icon || '', description: info.description || '',
+      ...(old?.disabled && { disabled: true }), ...(prev && { prev }),
+    };
+    names.push(info.title);
   }
   writeJson(modsFile(), tracked);
   onProgress(1);
   return names;
 }
 
-async function projectTitle(v) {
-  try { return (await getJson(`${api.modrinth}/project/${encodeURIComponent(v.project_id)}`)).title || v.name; }
-  catch { return v.name || v.project_id; }
+async function projectInfo(v) {
+  try {
+    const p = await getJson(`${api.modrinth}/project/${encodeURIComponent(v.project_id)}`);
+    return { title: p.title || v.name, icon: p.icon_url || '', description: p.description || '' };
+  } catch { return { title: v.name || v.project_id, icon: '', description: '' }; }
+}
+
+// What is in mods/: .jar and switched-off .jar.disabled files.
+function diskMods() {
+  let names = [];
+  try { names = fs.readdirSync(modsDir()); } catch {}
+  return names.filter(n => /\.jar(\.disabled)?$/.test(n)).map(n => ({ name: n, file: n.replace(/\.disabled$/, ''), disabled: n.endsWith('.disabled') }));
 }
 
 function listMods() {
-  const tracked = readJson(modsFile(), {});
-  const byFile = Object.fromEntries(Object.values(tracked).map(t => [t.file, t]));
-  let files = [];
-  try { files = fs.readdirSync(modsDir()).filter(f => f.endsWith('.jar')); } catch {}
-  return files.map(f => ({ id: f, name: byFile[f] ? byFile[f].title : f, detail: byFile[f] ? byFile[f].version : 'hochgeladen' }));
+  const byFile = Object.fromEntries(Object.values(readJson(modsFile(), {})).map(t => [t.file, t]));
+  return diskMods().map(m => ({ id: m.name, name: byFile[m.file] ? byFile[m.file].title : m.file, detail: m.disabled ? 'deaktiviert' : byFile[m.file] ? byFile[m.file].version : 'hochgeladen' }));
 }
 
 const removeMod = id => queued(() => removeModNow(id));
 function removeModNow(id) {
   // the exact name from the mods/ listing: safeFile() would turn "a [1].jar" into a file that doesn't exist
-  let present = [];
-  try { present = fs.readdirSync(modsDir()); } catch {}
   const name = String(id);
-  if (name !== path.basename(name) || !name.endsWith('.jar') || !present.includes(name)) throw new Error('Mod nicht gefunden');
-  fs.rmSync(path.join(modsDir(), name), { force: true });
+  if (name !== path.basename(name) || !diskMods().some(m => m.name === name)) throw new Error('Mod nicht gefunden');
+  fs.rmSync(modPath(name), { force: true });
+  const base = name.replace(/\.disabled$/, '');
   const tracked = readJson(modsFile(), {});
-  for (const [k, t] of Object.entries(tracked)) if (t.file === name) delete tracked[k];
+  for (const [k, t] of Object.entries(tracked)) if (t.file === base) { if (t.prev) fs.rmSync(path.join(altDir(), t.prev.file), { force: true }); delete tracked[k]; }
   writeJson(modsFile(), tracked);
 }
 
+// --- mod panel: update detection, switch on/off, roll back -----------------
+
+const hashed = new Map(); // file + size + mtime -> sha512, so unchanged jars are read once
+function hashOf(name) {
+  const st = fs.statSync(modPath(name));
+  const k = `${name}:${st.size}:${st.mtimeMs}`;
+  if (!hashed.has(k)) hashed.set(k, sha512(fs.readFileSync(modPath(name))));
+  return hashed.get(k);
+}
+const TTL = 5 * 60e3;
+const check = { key: '', at: 0, data: null }; // data: base file name -> { from: hash, update, missing }
+
+// One batch call asks Modrinth who our jars are, one what the newest build for this game version is.
+// Recognised jars become managed (version, hash, icon filled in), the rest stays "hochgeladen".
+async function checkMods(force = false) {
+  const mc = state().mcVersion;
+  if (!mc) throw new Error('Installiere zuerst den Minecraft-Server');
+  const mods = diskMods().map(m => ({ ...m, hash: hashOf(m.name) }));
+  const key = mc + '|' + mods.map(m => m.hash).sort().join();
+  if (force || check.key !== key || Date.now() - check.at > TTL) {
+    const body = { hashes: [...new Set(mods.map(m => m.hash))], algorithm: 'sha512' };
+    let known = {}, latest = {};
+    if (body.hashes.length) {
+      [known, latest] = await Promise.all([
+        getJson(`${api.modrinth}/version_files`, body),
+        getJson(`${api.modrinth}/version_files/update`, { ...body, loaders: ['fabric'], game_versions: [mc] }),
+      ]);
+    }
+    const have = new Set([...Object.keys(readJson(modsFile(), {})), ...Object.values(known).map(v => v.project_id)]);
+    const missing = {};
+    for (const m of mods) {
+      const v = known[m.hash];
+      if (v) missing[m.file] = [...new Set((v.dependencies || []).filter(d => d.dependency_type === 'required' && d.project_id && !have.has(d.project_id)).map(d => d.project_id))];
+    }
+    const ids = [...new Set([...Object.values(known).map(v => v.project_id), ...Object.values(missing).flat()])];
+    const projects = {};
+    if (ids.length) for (const pr of await getJson(`${api.modrinth}/projects?ids=${q(ids)}`)) projects[pr.id] = pr;
+    await queued(async () => {
+      const tracked = readJson(modsFile(), {});
+      for (const m of mods) {
+        const v = known[m.hash];
+        const old = tracked[v?.project_id];
+        if (!v || (old && old.file !== m.file)) continue; // two jars of one mod: the first stays the managed one
+        const pr = projects[v.project_id] || {};
+        tracked[v.project_id] = { ...old, file: m.file, title: pr.title || old?.title || v.name || m.file, version: v.version_number || '', versionId: v.id, hash: m.hash,
+          icon: pr.icon_url || old?.icon || '', description: pr.description || old?.description || '' };
+        if (m.disabled) tracked[v.project_id].disabled = true; else delete tracked[v.project_id].disabled;
+      }
+      writeJson(modsFile(), tracked);
+    });
+    const data = {};
+    for (const m of mods) {
+      const k = known[m.hash], l = latest[m.hash];
+      // shortcut: a newer beta is ignored while a release is installed (installs pick releases first), upgrade with a per-project lookup
+      const newer = k && l && l.id !== k.id && String(l.date_published) > String(k.date_published) && (l.version_type === 'release' || k.version_type !== 'release');
+      data[m.file] = { from: m.hash, update: newer ? { id: l.id, version: l.version_number } : null, missing: (missing[m.file] || []).map(id => ({ id, title: projects[id]?.title || id })) };
+    }
+    Object.assign(check, { key, at: Date.now(), data });
+  }
+  return modsView();
+}
+
+// Offline: disk + mods.json + the last check (only for jars that did not change since).
+function modsView() {
+  const byFile = Object.fromEntries(Object.entries(readJson(modsFile(), {})).map(([id, t]) => [t.file, { id, ...t }]));
+  const mods = diskMods().map(m => {
+    const t = byFile[m.file], c = check.data?.[m.file];
+    const fresh = !!c && c.from === hashOf(m.name);
+    return {
+      id: m.name, projectId: t?.id || '', name: t?.title || m.file.replace(/\.jar$/, ''), version: t?.version || '', description: t?.description || '', icon: t?.icon || '',
+      status: m.disabled ? 'disabled' : !t ? 'uploaded' : !fresh ? 'unchecked' : c.update ? 'update' : 'current',
+      update: fresh && c.update ? c.update.version : '', missing: fresh ? c.missing : [], rollback: t?.prev ? t.prev.version || t.prev.file : '',
+    };
+  });
+  return { mc: state().mcVersion || '', checkedAt: check.at, mods };
+}
+
+async function updateAll(onProgress = () => {}) {
+  const tracked = readJson(modsFile(), {});
+  const ids = Object.keys(tracked).filter(id => check.data?.[tracked[id].file]?.update && !tracked[id].disabled);
+  if (!ids.length) throw new Error('Keine Updates gefunden. Klick zuerst auf „Nach Updates suchen“.');
+  const failed = [];
+  for (const [i, id] of ids.entries()) {
+    try { await installMod(id, p => onProgress((i + p) / ids.length)); } catch (e) { failed.push(`${tracked[id].title}: ${e.message}`); }
+  }
+  if (failed.length) throw new Error(`${ids.length - failed.length} von ${ids.length} aktualisiert. Fehler: ${failed.join('; ')}`);
+  return ids.map(id => tracked[id].title);
+}
+
+const setEnabled = (id, on) => queued(async () => {
+  const mod = diskMods().find(m => m.name === String(id));
+  if (!mod) throw new Error('Mod nicht gefunden');
+  if (mod.disabled === !on) return;
+  const target = on ? mod.file : mod.file + '.disabled';
+  if (fs.existsSync(modPath(target))) throw new Error(`Es gibt schon eine Datei ${target}`);
+  fs.renameSync(modPath(mod.name), modPath(target));
+  const tracked = readJson(modsFile(), {});
+  for (const t of Object.values(tracked)) if (t.file === mod.file) { if (on) delete t.disabled; else t.disabled = true; }
+  writeJson(modsFile(), tracked);
+});
+
+const rollbackMod = projectId => queued(async () => {
+  const tracked = readJson(modsFile(), {});
+  const t = tracked[String(projectId)];
+  const alt = t?.prev && path.join(altDir(), t.prev.file);
+  if (!alt || !fs.existsSync(alt)) throw new Error('Es ist keine ältere Version gespeichert');
+  fs.rmSync(modPath(diskName(t)), { force: true });
+  fs.renameSync(alt, modPath(t.prev.file + (t.disabled ? '.disabled' : '')));
+  const { prev, ...rest } = t;
+  tracked[projectId] = { ...rest, file: prev.file, version: prev.version || '', versionId: prev.versionId, hash: prev.hash };
+  writeJson(modsFile(), tracked);
+});
+
+// --- upload: one .jar or a .zip with many ----------------------------------
+
 async function upload(filePath, origName) {
   const name = safeFile(origName || filePath);
-  if (!name.toLowerCase().endsWith('.jar')) throw new Error('Bitte eine Fabric-Mod als .jar hochladen');
+  const zip = name.toLowerCase().endsWith('.zip');
+  if (!zip && !name.toLowerCase().endsWith('.jar')) throw new Error('Bitte eine Fabric-Mod als .jar hochladen, oder eine .zip mit Mods');
   fs.mkdirSync(modsDir(), { recursive: true });
-  fs.copyFileSync(filePath, path.join(modsDir(), name));
-  return [name];
+  const before = Object.keys(readJson(modsFile(), {})).length;
+  let out;
+  if (zip) out = await importZip(filePath);
+  else { fs.copyFileSync(filePath, modPath(name)); out = [name]; }
+  // recognise the new jars by hash, so they become managed; offline they simply stay "hochgeladen"
+  const known = await checkMods(true).then(() => Object.keys(readJson(modsFile(), {})).length - before, () => 0);
+  return zip && known > 0 ? [out[0].replace(/ übernommen/, ` übernommen (${known} von Modrinth erkannt)`)] : out;
+}
+
+// Unpacks into a temp folder (files.extract refuses links, path tricks and bombs), keeps every .jar at any depth.
+async function importZip(filePath) {
+  const tmp = fs.mkdtempSync(path.join(store.paths.tmp, 'mods-zip-'));
+  try {
+    await files.extract(filePath, tmp);
+    const jars = [];
+    (function walk(d) {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) { if (e.name !== '__MACOSX') walk(path.join(d, e.name)); }
+        else if (/\.jar$/i.test(e.name) && !e.name.startsWith('.')) jars.push(path.join(d, e.name));
+      }
+    })(tmp);
+    if (!jars.length) throw new Error('In der ZIP sind keine .jar-Dateien');
+    const taken = new Set(), skipped = [];
+    let n = 0;
+    for (const j of jars.sort()) {
+      const name = safeFile(path.basename(j));
+      if (taken.has(name)) { skipped.push(`${name}: kommt mehrfach in der ZIP vor`); continue; }
+      taken.add(name);
+      if (diskMods().some(m => m.file === name)) { skipped.push(`${name}: ist schon auf dem Server`); continue; }
+      fs.copyFileSync(j, modPath(name));
+      n++;
+    }
+    return [`${n} Mods übernommen${skipped.length ? `, ${skipped.length} übersprungen (${skipped.join('; ')})` : ''}`];
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// --- Minecraft version picker ----------------------------------------------
+
+// The game versions Fabric offers, newest first (kept with the update hint's cache).
+async function versions() {
+  if (!hint.games.length || Date.now() - hint.at > 6 * 3600e3) await refreshHint();
+  if (!hint.games.length) throw new Error('Die Minecraft-Versionen konnten nicht geladen werden, bitte noch mal versuchen');
+  return { installed: state().mcVersion || '', newest: hint.mc, versions: hint.games.map(g => ({ version: g.version, stable: !!g.stable })) };
+}
+
+const previews = new Map(); // target + hashes -> { at, found }
+// Which of the panel's mods have a build for the target version (one batch call), what a change would do to uploads.
+async function preview(target) {
+  const have = state().mcVersion;
+  if (!have) throw new Error('Installiere zuerst den Minecraft-Server');
+  const list = await versions();
+  const idx = v => list.versions.findIndex(x => x.version === v);
+  target = String(target);
+  if (idx(target) < 0) throw new Error(`Minecraft-Version "${target}" gibt es bei Fabric nicht`);
+  const tracked = Object.values(readJson(modsFile(), {})).filter(t => fs.existsSync(modPath(diskName(t))));
+  const withHash = tracked.map(t => ({ name: t.title || t.file, hash: hashOf(diskName(t)) }));
+  const key = target + '|' + withHash.map(m => m.hash).sort().join();
+  let hit = previews.get(key);
+  if (!hit || Date.now() - hit.at > TTL) {
+    const body = { hashes: withHash.map(m => m.hash), algorithm: 'sha512', loaders: ['fabric'], game_versions: [target] };
+    hit = { at: Date.now(), found: body.hashes.length ? await getJson(`${api.modrinth}/version_files/update`, body) : {} };
+    previews.set(key, hit);
+    if (previews.size > 20) previews.delete(previews.keys().next().value);
+  }
+  const trackedFiles = tracked.map(t => t.file);
+  return {
+    current: have, target, downgrade: idx(have) >= 0 && idx(target) > idx(have), world: worldExists(),
+    mods: withHash.map(m => ({ name: m.name, ok: !!hit.found[m.hash] })),
+    uploads: diskMods().filter(m => !m.disabled && !trackedFiles.includes(m.file)).map(m => m.file),
+  };
 }
 
 // --- backups ------------------------------------------------------------
@@ -766,6 +986,8 @@ module.exports = {
   admin: { lists: adminLists, action: adminAction, setWhitelist },
   worldPage,
   content: { list: listMods, remove: removeMod, search, install: installMod, upload },
+  mods: { view: modsView, check: checkMods, updateAll, setEnabled, rollback: rollbackMod },
+  version: { list: versions, preview },
   // for tests
-  api, limits, _internal: { dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
+  api, limits, _internal: { hint, dailyDue, getJson, getBuffer, parseProps, patchProps, parseList, resolve, firstStable, javaBin, findJava, parseJavaMajor, pathJavaMajor, pathJava, JVM_FLAGS },
 };

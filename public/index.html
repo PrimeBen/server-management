@@ -290,6 +290,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <button class="btn">Senden</button>
         </form>
       </div>
+      <div data-sec="settings"><div id="mcVersion" class="cfg narrow" hidden></div></div>
       <form data-sec="settings" id="gSettings" class="cfg narrow" hidden></form>
       <div data-sec="world" id="gWorld" class="world" hidden></div>
       <div data-sec="backups" hidden>
@@ -327,12 +328,30 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <progress id="gProgress" max="1" value="0" hidden></progress>
           <p class="state" id="gUploadState" role="status"></p>
         </div>
+        <div id="mcMods" hidden>
+          <h2 class="block">Installierte Mods</h2>
+          <div class="row">
+            <input type="search" id="mmFilter" placeholder="Installierte Mods filtern …" aria-label="Installierte Mods filtern" autocomplete="off">
+            <button class="btn" type="button" id="mmCheck">Nach Updates suchen</button>
+            <button class="btn primary" type="button" id="mmAll" hidden>Alle aktualisieren</button>
+          </div>
+          <p class="state" id="mmState" role="status"></p>
+          <ul class="mm-list" id="mmList"></ul>
+          <h2 class="block">Mods finden</h2>
+        </div>
         <div id="gSearch" hidden>
-          <input type="search" id="gQ" placeholder="Mods suchen …" aria-label="Mods suchen" autocomplete="off">
+          <div class="row">
+            <input type="search" id="gQ" placeholder="Mods suchen …" aria-label="Mods suchen" autocomplete="off">
+            <select id="gCat" aria-label="Kategorie" hidden></select>
+            <select id="gSort" aria-label="Sortierung" hidden>
+              <option value="relevance">Beste Treffer</option><option value="downloads">Meiste Downloads</option><option value="updated">Zuletzt aktualisiert</option><option value="newest">Neueste</option>
+            </select>
+          </div>
           <p class="state" id="gSearchState" role="status"></p>
           <div class="grid" id="gGrid"></div>
+          <p><button class="btn" type="button" id="gMore" hidden>Mehr laden</button></p>
         </div>
-        <h2 class="block">Installiert</h2>
+        <h2 class="block" id="gInstalledTitle">Installiert</h2>
         <ul class="mods" id="gContent"></ul>
         <p class="state" id="gContentState" role="status"></p>
       </div>

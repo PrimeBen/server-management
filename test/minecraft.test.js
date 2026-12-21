@@ -17,7 +17,7 @@ const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
 // Fake Fabric meta + Mojang + Modrinth on one port.
 async function fakeApis() {
   let base;
-  const fake = { apiGone: false };
+  const fake = { apiGone: false, batches: [], known: {}, latest: {}, projects: {} };
   const jars = { a: Buffer.from('jar-a'), b: Buffer.from('jar-b'), c: Buffer.from('jar-c'), api: Buffer.from('fabric-api'), bad: Buffer.from('corrupt') };
   const calls = [];
   const server = http.createServer((req, res) => handle(req, res));
@@ -77,10 +77,21 @@ async function fakeApis() {
         { project_id: 'Z', title: 'Client only', server_side: 'unsupported' },
       ] });
     }
+    if (u.pathname.startsWith('/modrinth/version_files')) { // batch calls: answers come from fake.known / fake.latest
+      let body = '';
+      req.on('data', c => { body += c; });
+      return req.on('end', () => {
+        const b = JSON.parse(body);
+        fake.batches.push({ path: u.pathname, body: b });
+        const src = u.pathname.endsWith('/update') ? fake.latest : fake.known;
+        json(Object.fromEntries(b.hashes.filter(h => src[h]).map(h => [h, src[h]])));
+      });
+    }
+    if (u.pathname === '/modrinth/projects') return json(JSON.parse(u.searchParams.get('ids')).filter(i => fake.projects[i]).map(i => fake.projects[i]));
     res.statusCode = 404; res.end();
   }
   Object.assign(mc.api, { fabric: `${base}/fabric`, mojang: `${base}/mojang/manifest.json`, modrinth: `${base}/modrinth` });
-  return Object.assign(fake, { server, calls, jars });
+  return Object.assign(fake, { server, calls, jars, versions, base });
 }
 
 test('minecraft: hanging connections end with a clear message and release the install lock', async () => {
@@ -237,7 +248,7 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
     await assert.rejects(mc.content.install('NONE'), /keine Fabric-Version/);
 
     const s = await mc.content.search('mod a', 0);
-    assert.deepEqual(s.hits, [{ id: 'A', name: 'Mod A', description: 'd', icon: 'i', downloads: 5 }]);
+    assert.deepEqual(s.hits, [{ id: 'A', name: 'Mod A', description: 'd', icon: 'i', downloads: 5, installed: true }]);
     const searchUrl = new URL(calls.find(u => u.startsWith('/modrinth/search')), 'http://x');
     assert.deepEqual(JSON.parse(searchUrl.searchParams.get('facets')), [['project_type:mod'], ['categories:fabric'], ['versions:26.1']]);
 
@@ -255,7 +266,7 @@ test('minecraft: install, dependency resolution, search, remove', async () => {
     fs.writeFileSync(up, 'u');
     await mc.content.upload(up, 'my mod.jar');
     assert.equal(mc.content.list().find(m => m.id === 'my mod.jar').detail, 'hochgeladen');
-    await assert.rejects(mc.content.upload(up, 'evil.zip'), /\.jar/);
+    await assert.rejects(mc.content.upload(up, 'evil.txt'), /\.jar/);
   } finally { server.close(); }
 });
 
@@ -559,4 +570,139 @@ test('minecraft: updateHint tells about a newer Minecraft version or Fabric load
     setState({ mcVersion: '1.21.5', loaderVersion: '0.16.10' });
     assert.equal(mc.updateHint().newer, false);
   } finally { mc.api.fabric = old; server.close(); fs.rmSync(path.join(dataDir, 'state.json'), { force: true }); }
+});
+
+const sha512 = b => crypto.createHash('sha512').update(b).digest('hex');
+const modsJson = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'mods.json'), 'utf8'));
+const verObj = (id, pid, num, date, extra = {}) => ({ id, project_id: pid, version_number: num, version_type: 'release', date_published: date, dependencies: [], ...extra });
+
+test('minecraft: update detection in one batch, update with rollback, switch off and on', async () => {
+  const fake = await fakeApis();
+  const sd = path.join(dataDir, 'server');
+  try {
+    fs.rmSync(path.join(sd, 'mods'), { recursive: true, force: true });
+    fs.rmSync(path.join(sd, 'mods-alt'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ mcVersion: '26.1', loaderVersion: '0.17.3', wantedVersion: '' }));
+    fs.writeFileSync(path.join(dataDir, 'mods.json'), '{}');
+    await mc.content.install('C');
+    fs.writeFileSync(path.join(sd, 'mods', 'zzz.jar'), 'zzz'); // uploaded by hand, Modrinth knows it
+    fs.writeFileSync(path.join(sd, 'mods', 'mine.jar'), 'mine'); // unknown to Modrinth
+    const hC = sha512(fake.jars.c), hZ = sha512('zzz');
+    fake.known = {
+      [hC]: verObj('c1', 'C', '1.0', '2026-01-01', { dependencies: [{ project_id: 'GONE', dependency_type: 'required' }] }),
+      [hZ]: verObj('z1', 'Z', '0.9', '2026-01-01'),
+    };
+    fake.latest = { [hC]: verObj('c2', 'C', '2.0', '2026-06-01'), [hZ]: fake.known[hZ] };
+    fake.projects = { C: { id: 'C', title: 'Mod C', icon_url: 'ic', description: 'dc' }, Z: { id: 'Z', title: 'Mod Z' }, GONE: { id: 'GONE', title: 'Fehlt' } };
+
+    let v = await mc.mods.check(true);
+    const by = n => v.mods.find(m => m.id === n);
+    assert.equal(fake.batches.length, 2, 'one call for who, one for the newest build');
+    assert.deepEqual(fake.batches[1].body.loaders, ['fabric']);
+    assert.deepEqual(fake.batches[1].body.game_versions, ['26.1']);
+    assert.deepEqual(by('c-1.0.jar'), { id: 'c-1.0.jar', projectId: 'C', name: 'Mod C', version: '1.0', description: 'dc', icon: 'ic', status: 'update', update: '2.0', rollback: '',
+      missing: [{ id: 'GONE', title: 'Fehlt' }] });
+    assert.equal(by('zzz.jar').status, 'current');
+    assert.equal(by('zzz.jar').projectId, 'Z', 'recognised upload is managed now');
+    assert.equal(by('mine.jar').status, 'uploaded');
+    await mc.mods.check(false);
+    assert.equal(fake.batches.length, 2, 'cached');
+
+    // update C: the old jar is kept once in mods-alt/
+    const c2 = Buffer.from('jar-c2');
+    fake.jars.c2 = c2;
+    fake.versions.C = [{ ...verObj('c2', 'C', '2.0', '2026-06-01'), files: [{ url: fake.base + '/dl/c2.jar', filename: 'c-2.0.jar', primary: true, hashes: { sha1: sha1(c2), sha512: sha512(c2) } }] }];
+    await mc.content.install('C');
+    assert.ok(fs.existsSync(path.join(sd, 'mods', 'c-2.0.jar')) && !fs.existsSync(path.join(sd, 'mods', 'c-1.0.jar')));
+    assert.ok(fs.existsSync(path.join(sd, 'mods-alt', 'c-1.0.jar')));
+    assert.equal(modsJson().C.hash, sha512(c2));
+    assert.equal(mc.mods.view().mods.find(m => m.projectId === 'C').rollback, '1.0');
+    await mc.content.install('C'); // same file again: nothing replaced, backup stays
+    assert.ok(fs.existsSync(path.join(sd, 'mods-alt', 'c-1.0.jar')));
+
+    await mc.mods.rollback('C');
+    assert.deepEqual(fs.readFileSync(path.join(sd, 'mods', 'c-1.0.jar')), fake.jars.c);
+    assert.ok(!fs.existsSync(path.join(sd, 'mods', 'c-2.0.jar')) && !fs.existsSync(path.join(sd, 'mods-alt', 'c-1.0.jar')));
+    assert.equal(modsJson().C.file, 'c-1.0.jar');
+    assert.ok(!modsJson().C.prev);
+    await assert.rejects(mc.mods.rollback('C'), /keine ältere Version/);
+
+    // switch off and on by renaming
+    await mc.mods.setEnabled('zzz.jar', false);
+    assert.ok(fs.existsSync(path.join(sd, 'mods', 'zzz.jar.disabled')));
+    assert.equal(mc.mods.view().mods.find(m => m.id === 'zzz.jar.disabled').status, 'disabled');
+    assert.equal(modsJson().Z.disabled, true);
+    await mc.mods.setEnabled('zzz.jar.disabled', true);
+    assert.ok(fs.existsSync(path.join(sd, 'mods', 'zzz.jar')) && !modsJson().Z.disabled);
+    await assert.rejects(mc.mods.setEnabled('../x.jar', false), /nicht gefunden/);
+    await mc.mods.setEnabled('zzz.jar', false);
+    await mc.content.remove('zzz.jar.disabled');
+    assert.ok(!('Z' in modsJson()) && !fs.existsSync(path.join(sd, 'mods', 'zzz.jar.disabled')));
+
+    // update all: C has a newer build again
+    fake.latest = { [hC]: verObj('c2', 'C', '2.0', '2026-06-01') };
+    await mc.mods.check(true);
+    assert.deepEqual(await mc.mods.updateAll(), ['Mod C']);
+    assert.ok(fs.existsSync(path.join(sd, 'mods', 'c-2.0.jar')));
+    await assert.rejects(mc.mods.updateAll(), /Keine Updates/);
+  } finally { fake.server.close(); fake.versions.C = undefined; }
+});
+
+test('minecraft: version picker lists Fabric versions; preview tells which mods have a build, warns on downgrade', async () => {
+  const fake = await fakeApis();
+  const sd = path.join(dataDir, 'server');
+  try {
+    fs.rmSync(path.join(sd, 'mods'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ mcVersion: '26.1', loaderVersion: '0.17.3', wantedVersion: '' }));
+    fs.writeFileSync(path.join(dataDir, 'mods.json'), '{}');
+    Object.assign(mc._internal.hint, { at: 0, retry: 0, games: [] }); // an earlier test left its own list
+    await mc.content.install('C');
+    await mc.content.install('A');
+    fs.writeFileSync(path.join(sd, 'mods', 'mine.jar'), 'mine');
+    const list = await mc.version.list();
+    assert.equal(list.installed, '26.1');
+    assert.deepEqual(list.versions.map(x => x.version), ['26.2-snapshot-1', '26.1', '1.21.11']);
+    assert.equal(list.newest, '26.1');
+    fake.latest = { [sha512(fake.jars.c)]: verObj('c1', 'C', '1.0', '2026-01-01') }; // only C has a build for the target
+    const pv = await mc.version.preview('1.21.11');
+    assert.equal(fake.batches.at(-1).body.game_versions[0], '1.21.11');
+    assert.equal(fake.batches.at(-1).body.hashes.length, 3);
+    assert.equal(pv.downgrade, true);
+    assert.deepEqual(pv.mods.map(m => [m.name, m.ok]).sort(), [['Mod A', false], ['Mod B', false], ['Mod C', true]]);
+    assert.deepEqual(pv.uploads, ['mine.jar']);
+    const n = fake.batches.length;
+    assert.equal((await mc.version.preview('26.2-snapshot-1')).downgrade, false);
+    await mc.version.preview('1.21.11');
+    assert.equal(fake.batches.length, n + 1, 'second target new, first one cached');
+    await assert.rejects(mc.version.preview('9.9'), /gibt es bei Fabric nicht/);
+  } finally { fake.server.close(); }
+});
+
+test('minecraft: zip intake takes jars from any depth, skips duplicates, refuses a zip without jars', async () => {
+  const { execFileSync } = require('child_process');
+  const sd = path.join(dataDir, 'server');
+  fs.rmSync(path.join(sd, 'mods'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ mcVersion: '26.1' }));
+  const zip = tree => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+    for (const [rel, data] of Object.entries(tree)) { fs.mkdirSync(path.dirname(path.join(d, 'src', rel)), { recursive: true }); fs.writeFileSync(path.join(d, 'src', rel), data); }
+    const f = path.join(d, 'pack.zip');
+    execFileSync(require('../server/files').TAR, ['-a', '-cf', f, '-C', path.join(d, 'src'), '.']);
+    return f;
+  };
+  const r = await mc.content.upload(zip({ 'mods/a.jar': 'A', 'mods/sub/deep/b.jar': 'B', 'x/a.jar': 'A2', 'readme.txt': 'hi', '__MACOSX/._a.jar': 'x' }), 'pack.zip');
+  assert.match(r[0], /^2 Mods übernommen, 1 übersprungen \(a\.jar: kommt mehrfach in der ZIP vor\)$/);
+  assert.deepEqual(fs.readdirSync(path.join(sd, 'mods')).sort(), ['a.jar', 'b.jar']);
+  assert.match((await mc.content.upload(zip({ 'a.jar': 'again', 'c.jar': 'C' }), 'more.zip'))[0], /^1 Mods übernommen, 1 übersprungen \(a\.jar: ist schon auf dem Server\)$/);
+  await assert.rejects(mc.content.upload(zip({ 'readme.txt': 'nothing' }), 'empty.zip'), /keine \.jar-Dateien/);
+  await assert.rejects(mc.content.upload(path.join(sd, 'mods', 'a.jar'), 'kaputt.zip'), /./); // not a zip at all
+  if (process.platform !== 'win32') { // a link out of the folder is refused by files.extract
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mxbp-zip-'));
+    fs.mkdirSync(path.join(d, 'src'));
+    fs.symlinkSync('/etc', path.join(d, 'src', 'evil.jar'));
+    const f = path.join(d, 'l.zip');
+    execFileSync(require('../server/files').TAR, ['-a', '-cf', f, '-C', path.join(d, 'src'), '.']);
+    await assert.rejects(mc.content.upload(f, 'l.zip'), /Verknüpfung/);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(process.env.MXB_DATA, 'tmp')).filter(n => n.startsWith('mods-zip-')), [], 'temp folders are removed');
 });
