@@ -37,5 +37,20 @@ module.exports = function createJobs(broadcast, { every = 250, keep = 50 } = {})
     else if (!timers.has(id)) timers.set(id, setTimeout(() => send(id), wait));
     return j;
   }
-  return { jobs, job };
+
+  // Dismiss from the list (all browsers). A running job is not dismissable: it would just reappear on its next update.
+  const finished = j => j.state === 'fertig' || j.state === 'fehler';
+  function drop(id) {
+    jobs.delete(id); sentAt.delete(id); clearTimeout(timers.get(id)); timers.delete(id);
+    broadcast('job-removed', { id });
+  }
+  function remove(id) {
+    const j = jobs.get(id);
+    if (!j) return 'gone';
+    if (!finished(j)) return 'running';
+    drop(id);
+    return 'ok';
+  }
+  const removeFinished = () => [...jobs].filter(([, j]) => finished(j)).map(([id]) => drop(id)).length;
+  return { jobs, job, remove, removeFinished };
 };

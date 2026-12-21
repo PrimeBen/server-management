@@ -402,3 +402,12 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* Versionswahl: Checkbox in .row nicht auf 200px aufziehen */
 .row label.check { flex: none; white-space: nowrap; }
 .row label.check input[type="checkbox"] { flex: none; width: auto; }
+
+/* Aufgaben: ausblenden */
+.job { position: relative; }
+.job-x { position: absolute; top: -4px; right: -4px; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; border-radius: 4px; cursor: pointer; }
+.job-x:hover { color: var(--text); background: var(--hover, transparent); }
+.job-x:focus-visible, .job-clear:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 1px; }
+.job:has(.job-x) b { padding-right: 24px; }
+.job-clear { justify-self: start; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; cursor: pointer; }
+.job-clear:hover { color: var(--text); }

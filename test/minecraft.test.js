@@ -661,6 +661,8 @@ test('minecraft: version picker lists Fabric versions; preview tells which mods 
     fs.writeFileSync(path.join(sd, 'mods', 'mine.jar'), 'mine');
     const list = await mc.version.list();
     assert.equal(list.installed, '26.1');
+    assert.throws(() => mc.saveSettings({ mcVersion: '9.9.9' }), /Unbekannte Minecraft-Version/); // the list is cached now
+    mc.saveSettings({ mcVersion: '' });
     assert.deepEqual(list.versions.map(x => x.version), ['26.2-snapshot-1', '26.1', '1.21.11']);
     assert.equal(list.newest, '26.1');
     fake.latest = { [sha512(fake.jars.c)]: verObj('c1', 'C', '1.0', '2026-01-01') }; // only C has a build for the target

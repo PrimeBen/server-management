@@ -195,7 +195,12 @@ setInterval(() => sendAll(': ping\n\n'), 25000).unref();
 function closeStale() {
   for (const c of clients) if (!sessions.alive(c.token)) { clients.delete(c); c.end(); }
 }
-const { jobs, job } = require('./jobs')(broadcast);
+const { jobs, job, remove: removeJob, removeFinished } = require('./jobs')(broadcast);
+app.delete('/api/jobs/:id', wrap(req => {
+  const r = removeJob(req.params.id); // 'gone' counts as done: another tab was faster
+  if (r === 'running') throw Object.assign(new Error('Die Aufgabe läuft noch und lässt sich erst danach entfernen'), { status: 409 });
+}));
+app.delete('/api/jobs', wrap(() => { removeFinished(); }));
 
 const MAX_EVENT_CLIENTS = 20;
 app.get('/api/events', (req, res) => {

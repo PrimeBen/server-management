@@ -49,3 +49,27 @@ test('login lockout: IPv6 counts per /64, IPv4-mapped as IPv4, and a cap for all
   t += 3600e3 + 1;
   assert.ok(!lock.attempt('10.0.0.200').lockedMs, 'lifts after an hour');
 });
+
+test('jobs: only finished or failed jobs can be removed, everyone is told, a missing one counts as gone', () => {
+  const sent = [];
+  const { jobs, job, remove, removeFinished } = createJobs((t, d) => sent.push([t, d.id]));
+  for (const [id, state] of [['a', 'fertig'], ['b', 'fehler'], ['c', 'lädt'], ['d', 'entpackt'], ['e', 'fertig']]) job(id, { id, title: id, state });
+  sent.length = 0;
+  assert.equal(remove('c'), 'running');
+  assert.equal(remove('d'), 'running');
+  assert.equal(remove('zzz'), 'gone');
+  assert.equal(remove('a'), 'ok');
+  assert.deepEqual(sent, [['job-removed', 'a']]);
+  assert.equal(removeFinished(), 2);
+  assert.deepEqual([...jobs.keys()], ['c', 'd']);
+});
+
+test('routes: DELETE /api/jobs is behind the login, unknown ids and an empty list are fine', async t => {
+  const { startPanel } = require('./panel-harness');
+  const p = await startPanel();
+  t.after(p.stop);
+  assert.equal((await p.json('DELETE', '/api/jobs/x')).status, 401);
+  const cookie = await p.login();
+  assert.equal((await p.json('DELETE', '/api/jobs/x', undefined, { cookie })).status, 200);
+  assert.equal((await p.json('DELETE', '/api/jobs', undefined, { cookie })).status, 200);
+});
