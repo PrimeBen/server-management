@@ -31,11 +31,11 @@ function make(cfg = {}, over = {}) {
 
 test('Befehle: jedes Spiel hat einen eigenen Befehl mit eigenen Unterbefehlen', () => {
   const cmds = make().b.commands();
-  assert.deepStrictEqual(cmds.map(c => c.name), ['server', 'mxbikes', 'minecraft', 'assetto']);
+  assert.deepStrictEqual(cmds.map(c => c.name), ['server', 'panel', 'gratis', 'mxbikes', 'minecraft', 'assetto']);
   const subs = n => cmds.find(c => c.name === n).options.map(o => o.name);
-  assert.deepStrictEqual(subs('minecraft'), ['status', 'start', 'stop', 'restart', 'spieler']);
-  assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'session', 'kick', 'nachricht']);
-  assert.deepStrictEqual(subs('assetto'), ['status', 'start', 'stop', 'restart', 'spieler', 'runden']);
+  assert.deepStrictEqual(subs('minecraft'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'backup', 'whitelist']);
+  assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'session', 'kick', 'nachricht']);
+  assert.deepStrictEqual(subs('assetto'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'runden']);
 });
 
 test('Spiel-Befehle: /assetto start, /mxbikes status, /assetto runden', async () => {
@@ -262,4 +262,52 @@ test('Befehlskanäle: nur in den eingetragenen Kanälen, leer heißt überall', 
   assert.match((await run({ commandChannels: [C1] }, C2)).content, /keine Befehle an/);
   assert.match((await run({ commandChannels: [C1] }, undefined)).content, /keine Befehle an/);
   assert.throws(() => bot.save({ commandChannels: 'abc' }), /keine Discord-ID/);
+});
+
+test('neue Befehle: adresse, panel, gratis, minecraft backup und whitelist', async () => {
+  const mcCalls = [];
+  const m = make({ allowedUsers: [U] }, {
+    address: async id => (id === 'assetto' ? 'Assetto Corsa: 1.2.3.4:5000' : null),
+    panel: async () => 'Panel läuft seit 1 Min.',
+    gratis: async () => ({ games: [{ store: 'Epic', title: 'Spiel', url: 'https://x.test/a', endsAt: 1e12 }], errors: [] }),
+    mc: { backup: async () => mcCalls.push('backup'), whitelist: async (a, n) => mcCalls.push([a, n]) },
+  });
+  const run = (user, name, sub, options = {}) => { m.tick(6000); return m.b.handle({ type: 'command', user: { id: user }, roles: [], name, sub, options }); };
+  assert.match((await run('9', 'assetto', 'adresse')).content, /1\.2\.3\.4:5000/);
+  assert.match((await run('9', 'mxbikes', 'adresse')).content, /noch keine öffentliche Adresse/);
+  assert.match((await run('9', 'panel', 'status')).content, /Panel läuft/);
+  assert.match((await run('9', 'gratis', '')).content, /Epic: Spiel/);
+  assert.match((await run('9', 'minecraft', 'backup')).content, /nicht|darfst/);
+  assert.deepEqual(mcCalls, []);
+  assert.match((await run(U, 'minecraft', 'backup')).content, /Backup/);
+  m.tick(6000);
+  assert.match((await run(U, 'minecraft', 'whitelist', { aktion: 'add', name: 'Steve_1' })).content, /Whitelist/);
+  m.tick(6000);
+  assert.match((await run(U, 'minecraft', 'whitelist', { aktion: 'add', name: 'a b;' })).content, /nicht verstanden/);
+  assert.deepEqual(mcCalls, ['backup', ['add', 'Steve_1']]);
+});
+
+test('Übersicht: neue zuerst, alte gelöscht; "Panel aus" beim Beenden', async () => {
+  let st = {}; const sent = [], removed = [], edited = [];
+  const conn = { send: async (c, p) => (sent.push(p), 'm' + sent.length), remove: async (c, id) => removed.push(id), edit: async (c, id, p) => edited.push([id, p]) };
+  const ov = bot.createOverview({ svc: { live: () => conn }, getConfig: () => ({ statusChannel: '123456789012345678' }), games: { assetto: { name: 'Assetto Corsa' } }, status: () => ({ running: true, since: 0 }), now: () => 5000, getState: () => st, setState: p => { st = { ...st, ...p }; } });
+  await ov.post(); await ov.post();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(removed, ['m1']);
+  await ov.goodbye();
+  assert.equal(edited[0][0], 'm2');
+  assert.match(edited[0][1].embeds[0].description, /Panel aus/);
+});
+
+test('Gratisspiele: jedes Spiel nur einmal, nur im eingestellten Kanal', async () => {
+  let st = {}; const sent = [];
+  const g = { key: 'epic:1:9', store: 'Epic', title: 'Spiel', url: 'https://x.test/a', endsAt: 9e12, regular: '9,99 €' };
+  const fg = bot.createFreeGames({ svc: { live: () => ({ send: async (c, p) => sent.push([c, p]) }) }, getConfig: () => ({ freeGamesChannel: '123456789012345678' }), current: async () => ({ games: [g], errors: [] }), now: () => 1, getState: () => st, setState: p => { st = { ...st, ...p }; } });
+  await fg.poll(); await fg.poll();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][1].embeds[0].title, 'Spiel');
+  const off = bot.createFreeGames({ svc: { live: () => ({ send: async () => sent.push(1) }) }, getConfig: () => ({ freeGamesChannel: '' }), current: async () => ({ games: [g] }) });
+  await off.poll();
+  assert.equal(sent.length, 1);
+  assert.throws(() => bot.save({ freeGamesChannel: 'abc' }), /keine Discord-ID/);
 });

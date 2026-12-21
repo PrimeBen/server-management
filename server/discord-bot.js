@@ -17,6 +17,7 @@ const config = () => {
     enabled: c.enabled === true, token: validToken(c.token) ? c.token : '', statusPublic: c.statusPublic !== false,
     allowedUsers: ids(c.allowedUsers), allowedRoles: ids(c.allowedRoles),
     statusChannel: SNOWFLAKE.test(c.statusChannel) ? c.statusChannel : '', commandChannels: ids(c.commandChannels),
+    freeGamesChannel: SNOWFLAKE.test(c.freeGamesChannel) ? c.freeGamesChannel : '',
   };
 };
 const parseIds = (v, what) => {
@@ -34,6 +35,11 @@ function save(body = {}) {
   }
   if (body.allowedUsers !== undefined) next.allowedUsers = parseIds(body.allowedUsers, 'Personen');
   if (body.allowedRoles !== undefined) next.allowedRoles = parseIds(body.allowedRoles, 'Rollen');
+  if (body.freeGamesChannel !== undefined) {
+    const ch = String(body.freeGamesChannel).trim();
+    if (ch && !SNOWFLAKE.test(ch)) throw new Error('Gratisspiele-Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
+    next.freeGamesChannel = ch;
+  }
   if (body.commandChannels !== undefined) next.commandChannels = parseIds(body.commandChannels, 'Befehlskanäle');
   if (body.statusChannel !== undefined) {
     const ch = String(body.statusChannel).trim();
@@ -56,7 +62,8 @@ const span = ms => {
 
 // games: { id: { name } }; status(id) -> { running, since, players: number|null, riders: string[]|null };
 // config(): current config (read per call, so saved changes apply at once).
-function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, players = async () => null, laps = async () => null, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
+function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, players = async () => null, laps = async () => null,
+  address = async () => null, panel = async () => null, gratis = async () => ({ games: [], errors: [] }), mc = {}, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
   const gameIds = Object.keys(games);
   const last = new Map(), busy = new Set();
   let actions = [];
@@ -65,15 +72,19 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
     const sub = (name, description, options = []) => ({ type: 1, name, description, options });
     const str = (name, description, extra = {}) => ({ type: 3, name, description, required: true, ...extra });
     const common = [sub('status', 'Läuft er, seit wann, wie viele Fahrer'), sub('start', 'Server starten'), sub('stop', 'Server stoppen'),
-      sub('restart', 'Server neu starten'), sub('spieler', 'Wer ist gerade online')];
+      sub('restart', 'Server neu starten'), sub('spieler', 'Wer ist gerade online'), sub('adresse', 'Adresse zum Beitreten (nie das Passwort)')];
     const extra = {
       mxbikes: [sub('session', 'Session starten', [str('sitzung', 'Welche Session', { choices: SESSIONS.map(s => ({ name: s, value: s })) })]),
         sub('kick', 'Fahrer rauswerfen (Nummer aus /mxbikes spieler)', [str('fahrer', 'Startnummer')]),
         sub('nachricht', 'Nachricht an alle im Server-Chat', [str('text', 'Text, höchstens 120 Zeichen')])],
       assetto: [sub('runden', 'Die schnellsten Runden')],
+      minecraft: [sub('backup', 'Backup der Welt anlegen'),
+        sub('whitelist', 'Whitelist pflegen', [str('aktion', 'Hinzufügen oder entfernen', { choices: [{ name: 'hinzufügen', value: 'add' }, { name: 'entfernen', value: 'remove' }] }), str('name', 'Minecraft-Name')])],
     };
     return [
       { name: 'server', description: 'Alle Spielserver auf einen Blick', options: [sub('status', 'Zeigt, welche Server laufen')] },
+      { name: 'panel', description: 'Das Panel', options: [sub('status', 'Auslastung und Laufzeit des Panels')] },
+      { name: 'gratis', description: 'Gerade kostenlose Spiele bei Epic und Steam' },
       ...gameIds.map(id => ({ name: id, description: `${games[id].name} steuern`, options: [...common, ...(extra[id] || [])] })),
     ];
   };
@@ -158,10 +169,22 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
   async function command(i) {
     const slow = throttle(i); // names and choices come from Discord, but anyone can send anything: check everything
     if (slow) return slow;
+    if (i.name === 'gratis') {
+      if (!canSee(i)) return deny('Das darfst du nicht.');
+      const r = await gratis();
+      const when = g => (g.endsAt ? ` (bis <t:${Math.floor(g.endsAt / 1000)}:d>)` : '');
+      const lines = r.games.map(g => `${g.store}: ${clean(g.title, 80)}${when(g)} <${g.url}>`);
+      return say(lines.length ? `Gerade kostenlos:\n${lines.join('\n')}` : `Gerade ist bei Epic und Steam nichts kostenlos.${r.errors.length ? ` (${r.errors.join('; ')})` : ''}`);
+    }
+    if (i.name === 'panel') {
+      if (!canSee(i)) return deny('Das darfst du nicht.');
+      return say((await panel()) || 'Keine Angaben möglich.');
+    }
     const [id, sub] = target(i);
     if (!id) return sub === 'status' && i.name === 'server' ? (canSee(i) ? say(gameIds.map(line).join('\n')) : deny('Das darfst du nicht.')) : deny('Unbekannter Befehl.');
     if (!Object.hasOwn(games, id)) return deny('Unbekanntes Spiel.');
     if (sub === 'status') return canSee(i) ? say(line(id)) : deny('Das darfst du nicht.');
+    if (sub === 'adresse') return canSee(i) ? say((await address(id)) || `${label(id)}: noch keine öffentliche Adresse. Im Panel unter „Erreichbarkeit“ einrichten.`) : deny('Das darfst du nicht.');
     if (sub === 'spieler' || sub === 'runden') {
       if (!canSee(i)) return deny('Das darfst du nicht.');
       const s = status(id) || {};
@@ -194,6 +217,19 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
       log(`[Panel] Discord-Bot: ${i.user.id} ${sub} ${text[1]}`);
       try { await admin(...text); } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
       return say(sub === 'session' ? `Session ${text[1]} wird gestartet.` : sub === 'kick' ? `Fahrer #${text[1]} wird rausgeworfen.` : 'Nachricht gesendet.');
+    }
+    if (['backup', 'whitelist'].includes(sub)) { // Minecraft: only the allowed ones, names checked
+      if (id !== 'minecraft') return deny('Unbekannter Befehl.');
+      if (!allowed(i)) return deny('Das darfst du nicht.');
+      const c = capped(); if (c) return c;
+      try {
+        if (sub === 'backup') { await mc.backup(); log(`[Panel] Discord-Bot: ${i.user.id} backup minecraft`); return say('Backup wird angelegt. Es erscheint im Panel unter „Backups“.'); }
+        const o = i.options || {};
+        if (!['add', 'remove'].includes(o.aktion) || !/^[A-Za-z0-9_]{3,16}$/.test(String(o.name))) return deny('Das habe ich nicht verstanden. Name: 3 bis 16 Zeichen, nur Buchstaben, Zahlen und _.');
+        log(`[Panel] Discord-Bot: ${i.user.id} whitelist ${o.aktion} ${o.name}`);
+        await mc.whitelist(o.aktion, o.name);
+        return say(`${clean(o.name)} ${o.aktion === 'add' ? 'steht jetzt auf' : 'ist nicht mehr auf'} der Whitelist.`);
+      } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
     }
     if (!['start', 'stop', 'restart'].includes(sub)) return deny('Unbekannter Befehl.');
     if (!allowed(i)) return deny('Das darfst du nicht.');
@@ -229,7 +265,7 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
 
 // connect/retry/stop. connect({ token, onInteraction, commands }) -> { destroy() } (discord-transport.js, or a fake in tests).
 // Without discord.js (error.permanent) it does not retry; other failures retry at most once a minute.
-function createService({ connect, getConfig = config, onInteraction, commands, log = m => console.error(m), retryMs = 60e3 }) {
+function createService({ connect, getConfig = config, onInteraction, commands, onReady = () => {}, log = m => console.error(m), retryMs = 60e3 }) {
   let conn = null, timer = null, state = 'aus', error = '', gen = 0;
   const scrub = (e, token) => String(e?.message || e).split(token || '\u0000').join('…').replace(/[\w-]{20,}\.[\w-]{4,12}\.[\w-]{20,}/g, '…').slice(0, 300);
   async function attempt(force) {
@@ -241,6 +277,7 @@ function createService({ connect, getConfig = config, onInteraction, commands, l
       const k = await connect({ token: c.token, onInteraction, commands });
       if (mine !== gen) { await k.destroy(); return state; } // stopped or restarted meanwhile
       conn = k; state = 'bereit';
+      try { onReady(); } catch {} // posting the overview must never break the connection
     } catch (e) {
       if (mine !== gen) return state;
       state = 'fehler'; error = scrub(e, c.token);
@@ -260,16 +297,85 @@ function createService({ connect, getConfig = config, onInteraction, commands, l
     if (!ch || state !== 'bereit' || !conn?.send) return;
     Promise.resolve(conn.send(ch, text)).catch(e => log(`[Panel] Discord-Bot: Statusmeldung nicht gesendet: ${scrub(e)}`));
   }
+  // direct access to the live connection for the overview and the free-games posts (null when not connected)
+  const live = () => (state === 'bereit' && conn?.send ? conn : null);
   return {
-    post, start: () => attempt(false), stop, status: () => ({ state, error }),
+    post, live, start: () => attempt(false), stop, status: () => ({ state, error }),
     reload: async () => { await stop(); return attempt(false); },
     test: async () => { await stop(); const s = await attempt(true); if (!getConfig().enabled) await stop(); return { ok: s === 'bereit', state: s, error }; },
   };
 }
 
+// What the bot remembers between restarts: the overview message (to replace it) and the free games already posted.
+const botState = () => store.get().discordBotState || {};
+const saveBotState = patch => store.save({ discordBotState: { ...botState(), ...patch } });
+const sec = ms => Math.floor(ms / 1000);
+
+// Hourly overview of all servers in the status channel: the new one is sent first, then the old one is deleted.
+// shortcut: one message per hour, nothing in between; "Panel aus" is written on a clean shutdown only (a crash cannot write anything).
+function createOverview({ svc, getConfig = config, games, status, now = Date.now, log = m => console.error(m), getState = botState, setState = saveBotState }) {
+  let busy = false;
+  const embed = () => ({
+    title: 'Server-Status', color: 0x3ba55d,
+    description: `Aktualisiert <t:${sec(now())}:R>`,
+    fields: Object.keys(games).map(id => {
+      const s = status(id) || {};
+      return { name: games[id].name, value: s.running ? `läuft seit ${span(now() - (s.since || now()))}${s.players != null ? `, ${s.players} Fahrer` : ''}` : 'gestoppt' };
+    }),
+    footer: { text: 'Panel läuft' },
+  });
+  async function post() {
+    const ch = getConfig().statusChannel, conn = svc.live();
+    if (!ch || !conn || busy) return;
+    busy = true;
+    try {
+      const old = getState().overview;
+      const id = await conn.send(ch, { embeds: [embed()] });
+      setState({ overview: { channel: ch, message: id } });
+      if (old?.message && conn.remove) await conn.remove(old.channel, old.message).catch(() => {}); // already gone is fine
+    } catch (e) { log(`[Panel] Discord-Bot: Übersicht nicht gesendet: ${String(e.message).slice(0, 200)}`); }
+    finally { busy = false; }
+  }
+  // clean shutdown: the last overview says the panel is off (the next start replaces it)
+  async function goodbye() {
+    const cur = getState().overview, conn = svc.live();
+    if (!cur?.message || !conn?.edit) return;
+    const e = { title: 'Server-Status', color: 0xed4245, description: `Panel aus seit <t:${sec(now())}:R>`, footer: { text: 'Panel aus' } };
+    await Promise.race([conn.edit(cur.channel, cur.message, { embeds: [e] }), new Promise(r => setTimeout(r, 3000))]).catch(() => {});
+  }
+  return { post, goodbye, embed };
+}
+
+// Free games (Epic, Steam) into their own channel: only what was not posted before.
+function createFreeGames({ svc, getConfig = config, current, now = Date.now, log = m => console.error(m), getState = botState, setState = saveBotState }) {
+  let busy = false;
+  const embed = g => ({
+    title: clean(g.title, 100), url: g.url, color: g.store === 'Epic' ? 0x2f2f2f : 0x1b2838,
+    description: `${g.store}${g.regular ? ` · sonst ${g.regular}` : ''}\nGratis${g.endsAt ? ` bis <t:${sec(g.endsAt)}:f> (<t:${sec(g.endsAt)}:R>)` : ''}`,
+    ...(g.image ? { image: { url: g.image } } : {}),
+  });
+  async function poll() {
+    const ch = getConfig().freeGamesChannel, conn = svc.live();
+    if (!ch || !conn || busy) return;
+    busy = true;
+    try {
+      const { games } = await current();
+      const seen = new Set(getState().freeSeen || []);
+      const fresh = games.filter(g => !seen.has(g.key) && (!g.endsAt || g.endsAt > now()));
+      for (const g of fresh.slice(0, 10)) {
+        await conn.send(ch, { embeds: [embed(g)] });
+        seen.add(g.key);
+        setState({ freeSeen: [...seen].slice(-200) });
+      }
+    } catch (e) { log(`[Panel] Discord-Bot: Gratisspiele nicht gesendet: ${String(e.message).slice(0, 200)}`); }
+    finally { busy = false; }
+  }
+  return { poll, embed };
+}
+
 const view = (svc, installed) => {
   const c = config(), s = svc.status();
-  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, installed: installed(), state: s.state, error: s.error };
+  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, freeGamesChannel: c.freeGamesChannel, installed: installed(), state: s.state, error: s.error };
 };
 
 // Called by index.js unless MXB_DISCORD_BOT=0. Registers routes (after auth), starts the bot if enabled + token set.
@@ -281,10 +387,32 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     return { running: !!s.running, since: s.since, players: riders ? riders.length : null, riders: id === 'mxbikes' ? riders || [] : null };
   };
   const adminCmd = (action, v) => ({ session: `!start ${v}`, kick: `!kick #${v}`, message: v })[action];
+  const fg = require('./freegames');
+  const addressOf = async id => { // never the password
+    const g = GAMES[id], info = require('./playit').gameInfo(id), a = info.on ? (info.ports?.game || Object.values(info.ports || {})[0])?.address : '';
+    if (!a) return null;
+    const link = id === 'assetto' ? await g.joinLink?.(a).catch(() => '') : id === 'mxbikes' ? await g.joinUrl?.(a).catch(() => '') : '';
+    return `${g.name}: ${a}${link ? `\n<${link}>` : ''}`;
+  };
+  const panelInfo = async () => {
+    const os = require('os');
+    let disk = '';
+    try { const st = require('fs').statfsSync(require('./store').paths.data); disk = `, Platte frei: ${(st.bavail * st.bsize / 1e9).toFixed(1)} GB`; } catch {} // not supported everywhere
+    const load = os.loadavg()[0];
+    return `Panel läuft seit ${span(process.uptime() * 1000)}. RAM frei: ${(os.freemem() / 1e9).toFixed(1)} von ${(os.totalmem() / 1e9).toFixed(1)} GB${process.platform === 'win32' ? '' : `, Last: ${load.toFixed(2)}`}${disk}`;
+  };
   const bot = createBot({ games, startGame, stopGame: async id => GAMES[id].stop(), status, admin: (action, v) => GAMES.mxbikes.command(adminCmd(action, v)),
+    address: addressOf, panel: panelInfo, gratis: () => fg.current(),
+    mc: { backup: () => GAMES.minecraft.backups.create('discord'), whitelist: (act, name) => GAMES.minecraft.admin.action(`whitelist-${act}`, name) },
     players: async id => { const l = await GAMES[id].players?.(); return Array.isArray(l) ? l.map(p => p.name || String(p)) : null; },
     laps: async id => GAMES[id].laps?.list().best || null });
-  const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands() });
+  let overview, free;
+  const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands(), onReady: () => { overview?.post(); setTimeout(() => free?.poll(), 20e3).unref(); } });
+  overview = createOverview({ svc, games, status });
+  free = createFreeGames({ svc, current: () => fg.current() });
+  setInterval(() => overview.post(), 3600e3).unref();
+  setInterval(() => free.poll(), 3 * 3600e3).unref();
+  svc.shutdown = async () => { await overview.goodbye(); await svc.stop(); };
   const installed = () => transport.installed();
   notifier.listen(text => svc.post(text)); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));
@@ -300,4 +428,4 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   return svc;
 }
 
-module.exports = { SNOWFLAKE, validToken, config, save, createBot, createService, view, wire };
+module.exports = { SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createFreeGames, view, wire };

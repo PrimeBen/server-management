@@ -10,7 +10,7 @@ const normalize = i => ({
   type: i.isButton?.() ? 'button' : 'command',
   user: { id: i.user?.id },
   roles: Array.isArray(i.member?.roles) ? i.member.roles : [...(i.member?.roles?.cache?.keys?.() || [])],
-  name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', text: i.options?.getString?.('text') || '' },
+  name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', text: i.options?.getString?.('text') || '', aktion: i.options?.getString?.('aktion') || '', name: i.options?.getString?.('name') || '' },
   customId: i.customId, channel: i.channelId,
 });
 
@@ -22,9 +22,10 @@ async function connect({ token, onInteraction, commands }) {
   client.on('interactionCreate', async i => {
     try {
       if (!i.isChatInputCommand() && !i.isButton()) return;
+      if (i.isChatInputCommand() && i.commandName === 'gratis') await i.deferReply(); // the web lookup can take longer than Discord's 3 seconds
       const r = await onInteraction(normalize(i));
       const body = { content: r.content, components: r.components || [], allowedMentions: { parse: [] }, ...(r.ephemeral ? { flags: 64 } : {}) };
-      await (i.isButton() && r.update ? i.update(body) : i.reply(body));
+      await (i.deferred ? i.editReply(body) : i.isButton() && r.update ? i.update(body) : i.reply(body));
     } catch { /* an interaction that timed out must not crash the panel */ }
   });
   const ready = new Promise((ok, no) => { client.once('ready', ok); client.once('error', no); });
@@ -32,13 +33,17 @@ async function connect({ token, onInteraction, commands }) {
   await ready;
   // global application commands (can take a while to show up in Discord)
   await new REST({ version: '10' }).setToken(token).put(Routes.applicationCommands(client.user.id), { body: commands });
-  // Posts into one channel (the status channel). Needs "Send Messages" there; no mentions.
-  const send = async (channelId, text) => {
-    const ch = await client.channels.fetch(channelId);
+  // Posts into one channel and returns the message id; needs "Send Messages" (and "Embed Links" for embeds) there. No mentions.
+  const channel = async id => {
+    const ch = await client.channels.fetch(id);
     if (!ch?.isTextBased?.() || typeof ch.send !== 'function') throw new Error('Der Kanal ist kein Textkanal oder der Bot sieht ihn nicht');
-    await ch.send({ content: String(text).slice(0, 300), allowedMentions: { parse: [] } });
+    return ch;
   };
-  return { send, destroy: async () => { await client.destroy(); } };
+  const body = p => ({ ...(typeof p === 'string' ? { content: p.slice(0, 300) } : p), allowedMentions: { parse: [] } });
+  const send = async (channelId, payload) => (await (await channel(channelId)).send(body(payload))).id;
+  const edit = async (channelId, messageId, payload) => (await (await channel(channelId)).messages.fetch(messageId)).edit(body(payload));
+  const remove = async (channelId, messageId) => (await (await channel(channelId)).messages.fetch(messageId)).delete(); // only the bot's own messages
+  return { send, edit, remove, destroy: async () => { await client.destroy(); } };
 }
 
 module.exports = { connect, installed, MISSING };

@@ -324,17 +324,17 @@ app.post('/api/settings/logout-others', wrap(req => { sessions.keepOnly(cookie(r
 
 // Game servers run detached; without this a panel restart (systemctl restart) would leave them running orphaned.
 // The update exits with code 1 so systemd (Restart=on-failure) starts the new version.
-let quitting = false;
+let quitting = false, byeDone = false;
 function shutdown(code = 0) {
   if (quitting) return;
   quitting = true;
   history.flush();
-  discordBot?.stop();
+  const bye = Promise.race([discordBot?.shutdown?.() ?? null, new Promise(r => setTimeout(r, 4000))]).catch(() => {}).finally(() => { byeDone = true; }); // "Panel aus" in Discord before the process ends
   for (const g of Object.values(GAMES)) g.stop();
   require('./playit').agent.stop();
   setTimeout(() => process.exit(code), 8000).unref();
   const check = setInterval(() => {
-    if (Object.values(GAMES).every(g => !g.proc.status().running)) process.exit(code);
+    if (byeDone && Object.values(GAMES).every(g => !g.proc.status().running)) process.exit(code);
   }, 300);
   check.unref();
 }

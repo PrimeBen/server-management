@@ -35,6 +35,7 @@ Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 - MX Bikes: Blockiert der Browser die `Beitreten.bat` (oft bei einer Seite ohne https), zeigt „Verbindung prüfen“ denselben Steam-Link zum Kopieren.
 - Assetto Corsa: Rundenzeiten. Das Panel liest die Zeile „Lap completed by …“ aus der Konsole mit und zeigt auf der Übersicht die Bestzeit je Fahrer (ohne Runden mit Abkürzung) und die letzten Runden. Gespeichert werden die letzten 500 Runden. Die Zeile stammt aus dem Quellcode von AssettoServer, gegen einen echten Server ist es nicht getestet.
 - Panel: Nach „Jetzt aktualisieren“ steht „Update installiert“ in Grün, auch wenn die Seite danach neu lädt.
+- Discord-Bot: stündliche Status-Übersicht (die alte wird gelöscht), „Panel aus“ beim sauberen Beenden, kostenlose Spiele von Epic und Steam in eigenem Kanal, neue Befehle `/gratis`, `/panel status`, `/<spiel> adresse`, `/minecraft backup`, `/minecraft whitelist`.
 - Discord-Bot: „Befehlskanäle“ legen fest, in welchen Kanälen der Bot Befehle annimmt (leer: überall).
 - Discord-Bot: Statusmeldungen (Server gestartet, gestoppt, abgestürzt) lassen sich in einen eigenen Kanal schicken, anders als der Befehlskanal. Einstellungen → Discord-Bot → Kanal-ID. Nicht gegen echtes Discord getestet.
 - Discord-Bot: `discord.js` wird bei Installation und Update als optionale Abhängigkeit mit installiert, und der Schalter `MXB_DISCORD_BOT=1` entfällt. Der Bot bleibt aus, bis du ihn in den Einstellungen mit Token einschaltest. `MXB_DISCORD_BOT=0` entfernt ihn ganz.

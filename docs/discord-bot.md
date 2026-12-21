@@ -24,6 +24,14 @@ Die älteren Formen `/server start spiel:…` und `/spieler` werden nicht mehr a
 
 Die MX-Befehle senden immer genau einen festen Befehl mit geprüften Werten. Der Bot führt nie freie Konsolenbefehle aus und erwähnt niemanden. Pro Person gilt eine Wartezeit von 5 Sekunden, insgesamt höchstens 10 Starts, Stopps und Neustarts pro Minute, und pro Spiel läuft immer nur eine Aktion.
 
+## Stündliche Übersicht und „Panel aus“
+
+Im Statuskanal schickt der Bot beim Verbinden und danach jede Stunde eine Übersicht aller Server („Aktualisiert vor X Minuten“, das zählt Discord selbst mit). Erst wird die neue gesendet, dann die alte gelöscht, es bleibt immer nur die neueste stehen. Beendest du das Panel sauber (Neustart, Update, Stopp), ändert der Bot die letzte Übersicht in „Panel aus“. Bei einem Absturz oder Stromausfall kann er nichts schreiben: dann siehst du nur, dass die Zeit in der Übersicht stehen bleibt.
+
+## Kostenlose Spiele
+
+Unter „Kanal-ID für kostenlose Spiele“ trägst du einen Kanal ein. Der Bot fragt alle drei Stunden Epic (öffentliche Schnittstelle) und den Steam-Store (undokumentierte Rabattliste, nur 100 % Rabatt auf Spiele, die sonst Geld kosten) ab und meldet jedes Spiel einmal. `/gratis` zeigt die aktuelle Liste sofort. Steam hat solche Aktionen nur wenige Male im Jahr.
+
 ## In welchen Kanälen der Bot Befehle annimmt
 
 Unter Einstellungen → Discord-Bot → **Befehlskanäle** trägst du die Kanal-IDs ein (Komma getrennt). Der Bot antwortet auf Befehle und Knöpfe nur dort. In jedem anderen Kanal sagt er „In diesem Kanal nehme ich keine Befehle an.“ Leer heißt: in jedem Kanal. Die Befehle selbst darf trotzdem nur, wer unter Personen oder Rollen steht.
