@@ -33,7 +33,8 @@ function createUpdater({
   npm = args => exec(fs.existsSync(path.join(path.dirname(process.execPath), 'npm')) ? path.join(path.dirname(process.execPath), 'npm') : 'npm', args, { cwd: dir, timeout: 5 * 60e3 }),
 } = {}) {
   let busy = false;
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  // LC_ALL=C: the messages are matched below, a German system would translate them
+  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
   // Missing git and a folder owned by another user (git run with sudo) have one answer, whatever the command.
   const known = msg => Object.assign(new Error(msg), { known: true });
   const git = (args, timeout = 15e3) => exec(gitBin, args, { cwd: dir, timeout, env }).catch(e => {

@@ -2,6 +2,11 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.4.1 (22.12.2026)
+
+- Panel: Auf einem deutschen Linux erkennt das Update die Meldungen von git wieder.
+- Entpacken: Ordner ohne Zugriffsrecht im Archiv brechen den Upload unter Linux nicht mehr ab.
+
 ## 2.4.0 (22.12.2026)
 
 - Panel: Die Spiele-Auswahl oben bleibt beim Scrollen sichtbar.

@@ -197,7 +197,7 @@ Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der S
 
 ## Noch nicht geprüft
 
-Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server liefen bisher das Update im Panel, der Start von MX Bikes mit Session-Wechsel, Assetto Corsa mit einem Mitfahrer und der Discord-Bot mit Backup. Noch offen:
+Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server liefen bisher das Update im Panel, der Start von MX Bikes mit Session-Wechsel, Assetto Corsa mit einem Mitfahrer und der Discord-Bot mit Backup. Die Tests liefen dort einmal mit 2.4.0 (3 Fehler, in 2.4.1 korrigiert, noch nicht nachgeprüft). Noch offen:
 
 - Verbindungsabbrüche bei Assetto Corsa nach einigen Minuten, Ursache noch unbekannt.
 - Ob der MX-Bikes-Server den Mod-Ordner aus `mxbikes.ini` liest, ist offen. Einen Schalter „Mods an“ gibt es in der Datei nicht.

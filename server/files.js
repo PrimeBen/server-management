@@ -61,8 +61,10 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
         try { target = fs.realpathSync(full); } catch {} // not resolvable: keep the plain path
         const rel = path.relative(fs.realpathSync(dest), target);
         if (links === 'deny' || !target || rel.startsWith('..') || path.isAbsolute(rel)) throw refuse('Das Archiv enthält eine Verknüpfung, die aus dem Ordner zeigt');
-      } else if (e.isDirectory()) walk(full);
-      else if (!e.isFile() || (process.platform !== 'win32' && fs.lstatSync(full).nlink > 1)) throw refuse('Das Archiv enthält Sonderdateien oder Hardlinks');
+      } else if (e.isDirectory()) {
+        fs.chmodSync(full, fs.statSync(full).mode | 0o700); // a folder packed without x could not be read, not even deleted
+        walk(full);
+      } else if (!e.isFile() || (process.platform !== 'win32' && fs.lstatSync(full).nlink > 1)) throw refuse('Das Archiv enthält Sonderdateien oder Hardlinks');
     }
   })(dest);
   return dest;

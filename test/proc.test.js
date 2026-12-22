@@ -53,10 +53,12 @@ test('proc: stop kills after killAfter ms and then runs onKill, a quick restart 
   const p = createProc('Stur');
   const ended = () => new Promise(r => p.events.on('status', function f(s) { if (!s.running) { p.events.off('status', f); r(); } }));
   // ignores SIGTERM where it exists (Linux); on Windows kill() ends it at once
-  const stubborn = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+  const stubborn = "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)";
   let kills = 0;
+  const ready = new Promise(r => p.events.on('log', l => { if (l === 'ready') r(); }));
   p.start(process.execPath, ['-e', stubborn]);
   let done = ended();
+  await ready; // SIGTERM before the handler is installed would end it at once
   const t = Date.now();
   p.stop({ killAfter: 200, onKill: () => { kills++; } });
   await done;
