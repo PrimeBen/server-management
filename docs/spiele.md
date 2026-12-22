@@ -12,6 +12,8 @@ Minecraft 26.x braucht Java 25, ältere Versionen Java 21. `install.sh` installi
 
 Backups laufen jeden Tag ab 4 Uhr automatisch, die letzten 10 bleiben. Herunterladen und Wiederherstellen kannst du unter „Backups“. Whitelist, OP, Kicken und Bannen gehen per Klick, der Server muss dafür laufen.
 
+MX Bikes und Assetto Corsa sichern nur die Konfiguration (MX Bikes: `dedicated.ini` und Profile, Assetto: Ordner `cfg`), keine Mods, Autos oder Spieldateien. Gleiche Regeln: täglich ab 4 Uhr, nur wenn sich etwas geändert hat, die letzten 10 bleiben, Wiederherstellen nur bei gestopptem Server (vorher wird der jetzige Stand gesichert). Eigene Backups und die vor einer Wiederherstellung bleiben, bis du sie löschst. Sie liegen in `data/backups/mxbikes/` und `data/games/assetto/backups/`. Auch per `/backup anlegen` im Discord-Bot.
+
 ## Assetto Corsa
 
 Das Panel nutzt [AssettoServer](https://github.com/compujuckel/AssettoServer) und lädt es selbst.
@@ -22,4 +24,4 @@ Am einfachsten packst du Autos und Strecken mit dem PC-Programm. Du lädst es un
 
 Wer lieber den Content Manager nutzt: Beim Server-Preset den Pfeil neben „Pack“ öffnen und unter Optionen das Ziel „Linux (64-bit)“ wählen, „Include executable“ ausschalten und bei „Server details“ nicht „Via ID in name“ wählen. Die `.tar.gz` lädst du unter „Autos & Strecken“ hoch.
 
-Assetto Corsa nutzt UDP und TCP auf 9600 und HTTP auf 8081. Hinter playit.gg braucht es TCP, das gibt es dort nur mit Premium.
+Assetto Corsa nutzt UDP und TCP auf 9600 und HTTP auf 8081. Hinter playit.gg laufen Spiel und HTTP in einem Tunnel mit zwei Ports (Spielport und Spielport + 1), damit der Beitritts-Link und der Content Manager dieselbe IP haben. Das Panel liest die Rundenzeiten aus der Konsole mit (letzte 500, Bestzeit je Fahrer auf der Übersicht, nicht gegen einen echten Server getestet).

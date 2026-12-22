@@ -56,7 +56,7 @@ class LiveTiming extends UdpClient {
     super(port, password);
     this.reset();
   }
-  reset() { this.state = { event: null, session: null, weather: null, riders: Object.create(null) }; this.seen = new Set(); } // riders: keys come from the network, no __proto__
+  reset() { this.gone = []; this.state = { event: null, session: null, weather: null, riders: Object.create(null) }; this.seen = new Set(); } // riders: keys come from the network, no __proto__
   onConnected() { this.send('START', '0', '0'); }
   onPacket(lines) {
     const head = super.onPacket(lines);
@@ -90,10 +90,10 @@ class LiveTiming extends UdpClient {
     const ms = v => Math.max(0, Number(v) || 0); // NaN would reach the page as "NaN"
     switch (type) {
       case 'EVENT': s.event = { type: f[0], name: f[1], track: f[2] }; break;
-      case 'SESSION': s.session = { name: f[0], state: f[1] }; break;
+      case 'SESSION': if (f[0] && f[0] !== this.lastSession) this.finish(); s.session = { name: f[0], state: f[1] }; break;
       case 'WEATHER': s.weather = { conditions: f[0], temp: f[1] }; break;
       case 'ENTRY': Object.assign(this.rider(f[0]), { name: f[1] || `#${f[0]}`, bike: f[2] }); break;
-      case 'ENTRYREMOVE': delete s.riders[f[0]]; break;
+      case 'ENTRYREMOVE': { const r = s.riders[f[0]]; if (r?.laps > 0) (this.gone ??= []).push({ ...r }); delete s.riders[f[0]]; break; } // who leaves before the end still counts
       case 'DRIVERSTATUS': this.rider(f[0]).status = f[1]; break;
       // LAP is the only lap counter; BESTLAP may be the session best, so each rider's best is computed here.
       case 'LAP': {
@@ -106,12 +106,20 @@ class LiveTiming extends UdpClient {
         break;
       }
       case 'LASTLAP': this.rider(f[0]).last = ms(f[2]); break;
-      case 'END': this.clearLaps(); break;
+      case 'END': this.finish(); break;
     }
     if (type === 'SESSION' && f[0] && f[0] !== this.lastSession) {
       this.lastSession = f[0];
       this.clearLaps();
     }
+  }
+  // The session is over (END, or the next one starts): hand out what the riders did, then start from zero. Nothing ridden: nothing to report.
+  // shortcut: the order is by laps and last lap time (race) or best lap (other sessions), not the game's own result; the game's file is under "Ergebnisse".
+  finish() {
+    const riders = [...(this.gone || []), ...Object.values(this.state.riders).filter(r => r.laps > 0).map(r => ({ ...r }))];
+    this.gone = [];
+    if (riders.length) this.emit('sessionEnd', { event: this.state.event, session: this.state.session, riders });
+    this.clearLaps();
   }
   clearLaps() { for (const r of Object.values(this.state.riders)) Object.assign(r, { laps: 0, last: 0, best: 0, lastLapAt: 0, status: '' }); }
 }

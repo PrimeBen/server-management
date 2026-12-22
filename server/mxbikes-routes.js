@@ -116,6 +116,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       if (port === (Number(process.env.PORT) || store.get().panelPort)) throw new Error(`Port ${port} nutzt das Panel selbst für diese Seite. Nimm einen anderen, zum Beispiel 54210.`);
       if (port === game.LIVE_PORT || port === game.ADMIN_PORT) throw new Error(`Port ${port} nutzt das Panel selbst (Live-Timing und Remote-Admin). Nimm einen anderen, zum Beispiel 54210.`);
       if (port !== store.get().gamePort) {
+        if (store.get().routerPort != null) throw new Error('Der Port kommt gerade von playit.gg. Stell unter „Erreichbarkeit“ auf den Router um, dann kannst du ihn ändern.'); // the old own port would come back when playit is switched off
         store.save({ gamePort: port });
         writeConfig(cfg);
         return { restart: game.proc.status().running }; // the running server keeps its old port until a restart

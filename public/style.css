@@ -131,6 +131,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 .sys { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12px; }
 .sys dt { color: var(--muted); }
 .sys dd { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.sys dd.err { color: var(--bad); }
 .side-foot { display: flex; justify-content: space-between; }
 
 .content { padding: 32px 40px; max-width: 1280px; width: 100%; }
@@ -267,7 +268,7 @@ details.more[open] > summary { margin-bottom: 8px; }
   .side > .plate { height: 40px; font-size: 28px; }
   .nav { display: flex; gap: 4px; margin-top: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; }
   .nav a { flex: none; white-space: nowrap; }
-  .sys { display: none; }
+  .sys dt:not(.warn), .sys dd:not(.err) { display: none; } /* the load box is too wide for a phone, problems stay visible */
   .jobs { margin-top: 0; }
   .mods li { flex-wrap: wrap; }
   .mods li .name { flex-basis: 50%; }

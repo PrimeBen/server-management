@@ -307,7 +307,7 @@ function start() {
     // RCON is not a game port, but the same crash happens when something else holds it: take the next free one
     let rp = rconPort();
     for (let i = 0; i < 20 && !(await canBind(rp, 'tcp')); i++) rp++;
-    if (abortStart) return; // "Stopp" arrived while the ports were checked: there was no process to stop yet
+    if (abortStart) throw new Error('Start abgebrochen (Stopp während der Portprüfung)'); // not a silent return: the caller would report a successful start
     if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
     launch(c, rp);
   }).finally(() => { starting = false; });
@@ -318,7 +318,7 @@ function launch(c, rp = rconPort()) {
   if (!cfgGet(c, 'SERVER', 'ADMIN_PASSWORD')) {
     const pw = crypto.randomBytes(9).toString('base64url');
     patchCfg([['SERVER', 'ADMIN_PASSWORD', pw]]);
-    proc.push(`[Panel] Admin-Passwort war leer und wurde gesetzt: ${pw}`);
+    proc.push('[Panel] Admin-Passwort war leer und wurde gesetzt (siehe Einstellungen).'); // never into the log: it goes out through the API and SSE
   }
   saveState({ rconPort: rp });
   writeRconPort(rp);
@@ -862,10 +862,23 @@ async function upload(filePath, origName = '') {
   }
 }
 
+// Config backups: the files in cfg/ (server_cfg.ini, entry_list.ini, ...). Kept in base(), outside server/, so a reinstall of the server program leaves them alone.
+const CFG_RE = /^[\w][\w .-]{0,60}\.(ini|json|ya?ml|txt)$/i;
+const backups = require('../backups').createBackups({
+  id: 'assetto', label: 'Assetto Corsa', dir: () => path.join(base(), 'backups'), running: () => proc.status().running,
+  targets: () => {
+    const out = {};
+    try { for (const f of fs.readdirSync(cfgPath(''))) if (CFG_RE.test(f) && fs.statSync(cfgPath(f)).isFile() && fs.statSync(cfgPath(f)).size < 1e6) out[`cfg/${f}`] = cfgPath(f); } catch {} // no server yet
+    return out;
+  },
+  resolve: n => /^cfg\/[^/]+$/.test(n) && CFG_RE.test(n.slice(4)) ? cfgPath(n.slice(4)) : null,
+});
+
 module.exports = {
   id: 'assetto',
   name: 'Assetto Corsa',
   proc,
+  backups,
   laps,
   checks,
   updateHint,

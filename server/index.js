@@ -142,7 +142,7 @@ app.post('/api/login', async (req, res) => {
   const ip = req.socket.remoteAddress;
   const { lockedMs, left } = lockout.attempt(ip);
   if (lockedMs) {
-    return res.status(429).json({ error: `Zu viele Fehlversuche. Versuch es in ${Math.ceil(lockedMs / 60e3)} Minuten noch mal.` });
+    return res.status(429).json({ error: `Zu viele Fehlversuche. Versuch es in ${Math.ceil(lockedMs / 60e3)} ${Math.ceil(lockedMs / 60e3) === 1 ? 'Minute' : 'Minuten'} noch mal.` });
   }
   const given = typeof req.body?.password === 'string' ? req.body.password : '';
   if (given.length > 1000 || !await verify(given, passwordHash)) {
@@ -256,13 +256,13 @@ setInterval(() => {
   if (now.total > lastCpu.total) cpu = 1 - (now.idle - lastCpu.idle) / (now.total - lastCpu.total);
   lastCpu = now;
 }, 5000).unref();
-app.get('/api/system', wrap(() => {
+app.get('/api/system', wrap(async () => {
   // CPU/RAM of each running game server (null where /proc is missing); the page polls this anyway
   const games = {};
   for (const [id, g] of Object.entries(GAMES)) { const u = g.proc.status().running && require('./procstat').usage(g.proc.pid()); if (u) games[id] = u; }
   let disk = null;
   try { const st = fs.statfsSync(store.paths.data); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {} // disk info is optional
-  return { games, cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, uptime: os.uptime(), problems: store.problems.map(p => p.msg) };
+  return { games, cpu, memTotal: os.totalmem(), memFree: os.freemem(), disk, temps: await require('./sensors').read(), uptime: os.uptime(), problems: store.problems.map(p => p.msg) };
 }));
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
@@ -307,7 +307,7 @@ require('./playit-routes')(app, { wrap });
 app.post('/api/settings/password', wrap(async (req, res) => {
   const { current = '', next = '' } = req.body || {};
   if (!await verify(String(current), store.get().passwordHash)) throw new Error('Das aktuelle Passwort stimmt nicht');
-  if (String(next).length < 8 || String(next).length > 1000) throw new Error('Das neue Passwort braucht mindestens 8 Zeichen');
+  if (String(next).length < 8 || String(next).length > 1000) throw new Error('Das neue Passwort muss 8 bis 1000 Zeichen lang sein');
   const salt = crypto.randomBytes(16).toString('hex');
   store.save({ passwordHash: `${salt}:${(await scrypt(String(next), salt, 32)).toString('hex')}` });
   // a fresh login token for this browser too: the old one may be known to whoever the change protects against
@@ -344,6 +344,9 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => shutdown(0));
 const update = require('./update');
 update.routes(app, wrap, update.createUpdater(), shutdown);
 app.use(sec.error);
+
+// Safety net: one stray error (a bad event listener, a rejected promise nobody awaits) must not stop the panel, because systemd then also stops every game server (KillMode=control-group). It is logged and visible in "Logs herunterladen".
+for (const k of ['uncaughtException', 'unhandledRejection']) process.on(k, e => console.error(`[Panel] Unbehandelter Fehler (${k}): ${e?.stack || e}`));
 
 const port = Number(process.env.PORT) || store.get().panelPort;
 const server = app.listen(port, () => console.log(`Server Management läuft auf http://localhost:${port}`));

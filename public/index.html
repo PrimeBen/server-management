@@ -250,6 +250,13 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         </form>
         <p class="state" id="profileState" role="status"></p>
       </details>
+      <details class="more block">
+        <summary>Backups der Konfiguration</summary>
+        <p class="muted">Das Panel sichert jeden Tag ab 4 Uhr die Server-Einstellungen (dedicated.ini) und die Profile, wenn sie sich geändert haben, und behält die letzten 10. Keine Mods und keine Spieldateien. Wiederherstellen geht nur bei gestopptem Server.</p>
+        <div class="row"><button class="btn primary" type="button" id="btnMxBackup">Backup jetzt erstellen</button></div>
+        <p class="state" id="mxBackupState" role="status"></p>
+        <ul class="mods" id="mxBackups"></ul>
+      </details>
       <details class="more">
         <summary>Zeitplan</summary>
         <p class="muted">Startet und stoppt den Server automatisch. Uhrzeit des Servers: <b id="serverTime">–</b></p>
@@ -306,7 +313,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <form data-sec="settings" id="gSettings" class="cfg narrow" hidden></form>
       <div data-sec="world" id="gWorld" class="world" hidden></div>
       <div data-sec="backups" hidden>
-        <p class="muted">Das Panel macht jeden Tag ab 4 Uhr ein Backup der Welt, wenn der Server seit dem letzten Backup lief, und behält davon die letzten 10. Deine eigenen Backups und die vor einer Wiederherstellung oder einem Update bleiben, bis du sie löschst.</p>
+        <p class="muted" id="gBackupHelp">Das Panel macht jeden Tag ab 4 Uhr ein Backup der Welt, wenn der Server seit dem letzten Backup lief, und behält davon die letzten 10. Deine eigenen Backups und die vor einer Wiederherstellung oder einem Update bleiben, bis du sie löschst.</p>
         <div class="row"><button class="btn primary" type="button" id="btnBackup">Backup jetzt erstellen</button></div>
         <p class="state" id="gBackupState" role="status"></p>
         <ul class="mods" id="gBackups"></ul>
@@ -499,6 +506,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <label>Rollen-IDs (Komma getrennt) <input name="allowedRoles" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Befehlskanäle: Kanal-IDs, in denen der Bot Befehle annimmt (Komma getrennt, leer = in jedem Kanal) <input name="commandChannels" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Kanal-ID für kostenlose Spiele von Epic und Steam (leer = keine) <input name="freeGamesChannel" autocomplete="off" placeholder="123456789012345678"></label>
+          <label>Kanal-ID für Backup-Ergebnisse und Rennergebnisse (leer = keine) <input name="resultsChannel" autocomplete="off" placeholder="123456789012345678"></label>
+          <p class="muted">Der Bot braucht dort „Nachrichten senden“, „Links einbetten“ und „Dateien anhängen“. Die Konfigurationsdatei im Anhang ist geschwärzt.</p>
           <label>Kanal-ID für Statusmeldungen (leer = keine) <input name="statusChannel" autocomplete="off" placeholder="123456789012345678"></label>
           <p class="muted">Der Bot schreibt dort, wenn ein Server startet, stoppt oder abstürzt (welche Ereignisse, stellst du unter „Benachrichtigungen“ ein). Der Kanal kann ein anderer sein als der, aus dem du Befehle schickst. Der Bot braucht dort das Recht „Nachrichten senden“. Kanal-ID: Rechtsklick auf den Kanal → ID kopieren.</p>
           <label class="check"><input type="checkbox" name="statusPublic"> Status darf jeder sehen</label>

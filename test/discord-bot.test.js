@@ -31,7 +31,7 @@ function make(cfg = {}, over = {}) {
 
 test('Befehle: jedes Spiel hat einen eigenen Befehl mit eigenen Unterbefehlen', () => {
   const cmds = make().b.commands();
-  assert.deepStrictEqual(cmds.map(c => c.name), ['server', 'panel', 'gratis', 'mxbikes', 'minecraft', 'assetto']);
+  assert.deepStrictEqual(cmds.map(c => c.name), ['backup', 'server', 'panel', 'gratis', 'mxbikes', 'minecraft', 'assetto']);
   const subs = n => cmds.find(c => c.name === n).options.map(o => o.name);
   assert.deepStrictEqual(subs('minecraft'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'backup', 'whitelist']);
   assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'session', 'kick', 'nachricht']);

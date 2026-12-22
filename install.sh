@@ -77,6 +77,10 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
 fi
 
 echo "== Dienst einrichten =="
+# Lower ping under load: the panel and the game servers (children inherit it) get a higher CPU priority. Off by default: sudo GAME_PRIORITY=1 bash install.sh
+# Undo: install again without it. Needs the service to start as root (systemd sets the priority before it switches to $RUN_USER).
+NICE_LINE=""
+[ "${GAME_PRIORITY:-0}" = "1" ] && NICE_LINE="Nice=-5"
 cat > /etc/systemd/system/mxb-panel.service <<EOF
 [Unit]
 Description=Server Management (MX Bikes, Minecraft, Assetto Corsa)
@@ -100,6 +104,7 @@ NoNewPrivileges=true
 ProtectSystem=full
 # Many sockets/files for Minecraft and AssettoServer; Wine's esync needs a high open-file limit too.
 LimitNOFILE=65536
+$NICE_LINE
 
 [Install]
 WantedBy=multi-user.target

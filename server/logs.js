@@ -18,6 +18,14 @@ const redact = text => String(text)
   .replace(/(\s-{1,2}pass(?:word)?[ =])\S+/gi, '$1***')
   .replace(/https:\/\/(?:\w+\.)?discord(?:app)?\.com\/api\/webhooks\/\S+/gi, 'https://discord.com/api/webhooks/***');
 
+// Config files (INI/JSON/YAML): for a line whose KEY names a secret the whole rest of the line goes, spaces included
+// (redact() alone stops at the first space and its \s* can run into the next line). Then redact() for the rest.
+const SECRET_KEY = /pass|pwd|pw|secret|token|key|auth|hash|rcon|admin/i; // too many is better than one missed (RCON_PW, adminPw ...)
+const redactConfig = text => String(text).split(/\r?\n/).map(line => {
+  const m = line.match(/^(\s*[-"']?[^=:#]*?[=:])(.*)$/);
+  return redact(m && SECRET_KEY.test(m[1]) && m[2].trim() ? `${m[1]} ***` : line); // line by line: redact()'s \s* would run into the next line
+}).join('\n');
+
 function report({ version, games }) {
   const out = [`Server Management ${version}`, `Zeit: ${new Date().toISOString()}`, `System: ${process.platform} ${os.release()}, Node ${process.version}, Panel läuft seit ${Math.round(process.uptime() / 60)} min`, ''];
   for (const [id, g] of Object.entries(games)) {
@@ -27,4 +35,4 @@ function report({ version, games }) {
   return redact(out.join('\n'));
 }
 
-module.exports = { report, redact };
+module.exports = { report, redact, redactConfig };

@@ -154,7 +154,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
 
   // ---------- Backups and player management (Minecraft) ----------
   const feature = (id, key) => {
-    const f = get(id)[key];
+    const f = (key === 'backups' ? server(id) : get(id))[key]; // config backups exist for MX Bikes too, everything else only on the generic game pages
     if (!f) throw new Error('Gibt es für dieses Spiel nicht');
     return f;
   };
@@ -207,7 +207,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     if (req.body?.act === 'whitelist-on' || req.body?.act === 'whitelist-off') return a.setWhitelist(req.body.act === 'whitelist-on');
     return a.action(String(req.body?.act || ''), String(req.body?.name || ''));
   }));
-  for (const g of PAGED) g.backups?.startDailyBackups?.() ?? g.startDailyBackups?.();
+  for (const g of Object.values(GAMES)) g.backups?.startDailyBackups?.() ?? g.startDailyBackups?.();
 
   // ---------- Reachability: playit.gg or router ----------
   app.get('/api/playit', wrap(() => playit.status()));
@@ -259,13 +259,18 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       const moved = JSON.stringify(before) !== JSON.stringify(g.routerPorts());
       return { address: Object.values(out)[0].address, restart: moved && g.proc.status().running };
     }
+    const wasPlayit = !!playit.gameInfo(g.id).on;
     playit.disableGame(g.id);
     g.usePlayit(false);
     if (process.platform === 'win32') return { router: 'nur auf dem Linux-Server' };
     const byPort = portsByNumber(g.routerPorts());
-    const results = [];
-    for (const [port, protos] of Object.entries(byPort)) results.push(await upnp.openPort(Number(port), undefined, protos));
-    store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: byPort } });
+    const results = [], opened = {};
+    try { for (const [port, protos] of Object.entries(byPort)) { results.push(await upnp.openPort(Number(port), undefined, protos)); opened[port] = protos; } }
+    catch (e) { // the router refused (no UPnP, CGNAT): the game would have neither way in, so playit.gg goes back on if it was on
+      if (wasPlayit) { const back = await reach(g.id, 'playit').then(() => true, () => false); throw new Error(`${e.message}${back ? ' playit.gg bleibt eingeschaltet.' : ''}`); }
+      throw e;
+    }
+    finally { if (Object.keys(opened).length) store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: opened } }); } // what was opened must be remembered even when a later port fails: it can only be closed later if it is known
     if (g.id === 'mxbikes') store.save({ upnp: true }); // MX Bikes renews the router lease on every start
     return { router: results[0] };
   }

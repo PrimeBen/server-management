@@ -336,6 +336,7 @@ function start() {
   if (!c.installed) throw new Error('Minecraft ist noch nicht installiert');
   if (proc.status().running) throw new Error('Minecraft läuft bereits');
   if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt. Warte kurz.');
+  if (backupBusy) throw new Error('Gerade läuft ein Backup. Warte kurz, dann starten.'); // tar would read a world the server is writing
   if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
   ensureServerFiles();
   const mem = resources.get('minecraft').ramMb || defaultMemory();
@@ -847,7 +848,7 @@ const backupDir = () => path.join(dir(), 'backups');
 const KEEP = 10; // automatic backups
 const AUTO_RE = /-auto(-\d+)?\.tar\.gz$/;
 // When the server last started or stopped: a daily backup without play in between would be the same world again.
-proc.events.on('status', () => saveState({ lastRunAt: Date.now() }));
+proc.events.on('status', () => { try { saveState({ lastRunAt: Date.now() }); } catch {} }); // a read-only folder must not throw out of the process event (it would stop the panel)
 let backupBusy = false;
 let restoring = false; // start() must not run while the world folders are being replaced
 
@@ -921,10 +922,21 @@ async function locked(fn) {
   try { return await fn(); } finally { backupBusy = false; }
 }
 
-const createBackup = reason => locked(() => createBackupUnlocked(reason));
+// Results go to the shared backup events (Discord channel); the world itself is far too big to attach.
+const report = (kind, extra) => require('../backups').emit({ game: 'minecraft', label: 'Minecraft', kind, ...extra });
+const createBackup = async reason => {
+  try {
+    const name = await locked(() => createBackupUnlocked(reason));
+    report('created', { name, size: fs.statSync(path.join(backupDir(), name)).size, reason });
+    return name;
+  } catch (e) { report('failed', { reason, error: e.message }); throw e; }
+};
 
 // Unpacks into a temp folder first: a broken archive or a full disk leaves the current world in place.
-const restoreBackup = name => locked(async () => {
+const restoreBackup = async name => {
+  try { await restoreBackupLocked(name); report('restored', { name }); } catch (e) { report('failed', { reason: `Wiederherstellen ${name}`, error: e.message }); throw e; }
+};
+const restoreBackupLocked = name => locked(async () => {
   if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
   const file = backupPath(name);
   const tmp = path.join(serverDir(), '.wiederherstellung');
@@ -949,7 +961,7 @@ const restoreBackup = name => locked(async () => {
   }
 });
 
-const removeBackup = name => fs.rmSync(backupPath(name));
+const removeBackup = name => { fs.rmSync(backupPath(name)); report('removed', { name }); };
 
 // From 4 o'clock, once a day, and only if the server ran since the last backup (or runs now).
 const dailyDue = (st, now, running) => now.getHours() >= 4 && st.lastBackupDay !== now.toDateString()

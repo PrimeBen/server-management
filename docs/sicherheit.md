@@ -118,3 +118,13 @@ Geprüft wurde alles seit v2.0.0 (`git diff v2.0.0..HEAD`) und ob die Maßnahmen
 - Das PC-Programm `ac-server-inhalt.cmd` legt die Dateiliste fest unter `%TEMP%` ab (läuft nur auf dem eigenen PC).
 
 **Auf dem echten Server testen:** mit `MXB_DISCORD_BOT=0` (`systemctl edit mxb-panel`) prüfen, dass `/api/discord-bot` 404 liefert; `ls -l data/panel.json*` zeigt `-rw-------`; ein Minecraft-Server mit einer Welt mit Leerzeichen im Datapack-Namen (`datapack disable "…"` in der Konsole); Update-Seite mit abweichendem `origin`.
+
+## V2.2: neue Angriffsfläche
+
+Geprüft wurden Backups, Temperaturen und die neuen Bot-Funktionen (Code-Durchsicht, Tests in `test/backups.test.js` und `test/fixes-review.test.js`). Nicht neu geprüft sind die Dateien-Seite und der Import (siehe oben).
+
+- **Backup-Routen** (`/api/g/:id/backups*`): hinter Anmeldung und CSRF-Schutz wie alle `/api`-Routen. Der Name beim Herunterladen und Löschen muss ein vorhandener Dateiname `*.tar.gz` im Backup-Ordner sein. Beim Wiederherstellen wird in einen Temp-Ordner entpackt (Links nur innerhalb), nur Dateien aus einer festen Liste werden zurückgeschrieben (MX Bikes: `dedicated.ini` und `profiles/NAME.ini`, Assetto: Dateien direkt in `cfg/`), jede über Temp-Datei und Umbenennen. Vorher wird der jetzige Stand gesichert. `panel.json` ist nie dabei. Fehler aus `tar` zeigen keine Pfade.
+- **Konfiguration im Discord-Anhang:** Schlüssel mit `pass`, `pwd`, `pw`, `secret`, `token`, `key`, `auth`, `hash`, `rcon` oder `admin` im Namen werden geschwärzt. Ein Geheimnis unter anderem Namen, GUIDs und Spielernamen aus der Startliste gehen durch. Darum nur in einen privaten Kanal.
+- **`/backup`:** nur für erlaubte Nutzer, mit Wartezeit und Obergrenze wie Start und Stopp. Wiederherstellen gibt es per Discord nicht.
+- **Temperaturen** (`/api/system`): nur Sensorart, Chip- oder GPU-Name und Werte, keine Rechnernamen oder Pfade. `nvidia-smi` und unter Windows PowerShell (voller Pfad) laufen mit festen Argumenten, es gelangt nichts vom Nutzer hinein.
+

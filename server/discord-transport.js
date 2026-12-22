@@ -19,20 +19,30 @@ async function connect({ token, onInteraction, commands }) {
   if (!djs) throw Object.assign(new Error(MISSING), { permanent: true });
   const { Client, GatewayIntentBits, REST, Routes } = djs;
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  client.on('error', e => console.error('[Panel] Discord-Bot: Client-Fehler:', String(e?.message || e).split(token).join('…').slice(0, 300))); // without a permanent listener one gateway error would crash the panel
   client.on('interactionCreate', async i => {
+    let slow = null, deferring = null;
     try {
       if (!i.isChatInputCommand() && !i.isButton()) return;
-      if (i.isChatInputCommand() && i.commandName === 'gratis') await i.deferReply(); // the web lookup can take longer than Discord's 3 seconds
+      // Discord wants an answer within 3 seconds: acknowledge slow commands (start, stop, web lookups) ourselves after 2
+      slow = setTimeout(() => { deferring = (i.isButton() ? i.deferUpdate() : i.deferReply()).catch(() => {}); }, 2000);
       const r = await onInteraction(normalize(i));
-      const body = { content: r.content, components: r.components || [], allowedMentions: { parse: [] }, ...(r.ephemeral ? { flags: 64 } : {}) };
-      await (i.deferred ? i.editReply(body) : i.isButton() && r.update ? i.update(body) : i.reply(body));
-    } catch { /* an interaction that timed out must not crash the panel */ }
+      clearTimeout(slow);
+      await deferring;
+      const body = { content: String(r.content ?? '').slice(0, 1990), components: r.components || [], allowedMentions: { parse: [] }, ...(r.ephemeral ? { flags: 64 } : {}) };
+      if (deferring) await (i.isButton() && !r.update ? i.followUp(body) : i.editReply(body));
+      else await (i.isButton() && r.update ? i.update(body) : i.reply(body));
+    } catch (e) { clearTimeout(slow); console.error(`[Panel] Discord-Bot: Antwort nicht gesendet (${e?.code ?? ''}): ${String(e?.message || e).slice(0, 200)}`); } // a timed-out interaction must not crash the panel
   });
-  const ready = new Promise((ok, no) => { client.once('ready', ok); client.once('error', no); });
-  await client.login(token);
-  await ready;
-  // global application commands (can take a while to show up in Discord)
-  await new REST({ version: '10' }).setToken(token).put(Routes.applicationCommands(client.user.id), { body: commands });
+  const ready = new Promise((ok, no) => { client.once(djs.Events?.ClientReady || 'ready', ok); client.once('error', no); });
+  ready.catch(() => {}); // a rejection while login is still pending would otherwise be unhandled
+  try {
+    try { await client.login(token); } catch (e) { if (e?.code === 'TokenInvalid' || /invalid token/i.test(e?.message || '')) e.permanent = true; throw e; } // retrying a bad token only gets the IP rate-limited
+    let t;
+    await Promise.race([ready, new Promise((_, no) => { t = setTimeout(() => no(new Error('Discord antwortet nicht (Zeitüberschreitung)')), 30000); })]).finally(() => clearTimeout(t));
+    // global application commands (can take a while to show up in Discord); no DMs: the channel restriction cannot work there
+    await new REST({ version: '10' }).setToken(token).put(Routes.applicationCommands(client.user.id), { body: commands.map(c => ({ ...c, dm_permission: false })) });
+  } catch (e) { await client.destroy().catch(() => {}); throw e; } // else every retry leaves one more live client answering the same commands
   // Posts into one channel and returns the message id; needs "Send Messages" (and "Embed Links" for embeds) there. No mentions.
   const channel = async id => {
     const ch = await client.channels.fetch(id);

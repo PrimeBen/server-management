@@ -6,7 +6,7 @@ Der Bot lässt Leute auf deinem Discord-Server die Spielserver ansehen, starten 
 
 ## Befehle
 
-Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. Dazu gibt es `/server status` für alle auf einen Blick.
+Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. Dazu gibt es `/server status` (alle auf einen Blick), `/panel status`, `/backup` und `/gratis`.
 
 | Unterbefehl | Wer | Wirkung |
 | --- | --- | --- |
@@ -18,6 +18,13 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. D
 | `/mxbikes session <sitzung>` | nur Erlaubte | startet die Session (`!start …`), Server muss laufen |
 | `/mxbikes kick <fahrer>` | nur Erlaubte | wirft den Fahrer mit dieser Startnummer raus |
 | `/mxbikes nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
+| `/<spiel> adresse` | wie Status | Adresse zum Beitreten, nie das Passwort |
+| `/minecraft backup` | nur Erlaubte | legt ein Backup der Welt an |
+| `/minecraft whitelist <aktion> <name>` | nur Erlaubte | Spieler hinzufügen oder entfernen |
+| `/backup anlegen <spiel>` | nur Erlaubte | legt ein Backup an (Minecraft: Welt, MX Bikes und Assetto: Konfiguration); das Ergebnis geht auch in den Ergebnis-Kanal |
+| `/backup liste <spiel>` | nur Erlaubte | die letzten Backups |
+| `/panel status` | wie Status | Auslastung und Laufzeit des Panels |
+| `/gratis` | wie Status | aktuell kostenlose Spiele bei Epic und Steam |
 | `/assetto runden` | wie Status | die fünf schnellsten gültigen Runden (aus der Konsole des Servers mitgelesen) |
 
 Die älteren Formen `/server start spiel:…` und `/spieler` werden nicht mehr angeboten. Discord zeigt die neuen Befehle erst nach einem Neuverbinden („Verbinden und testen“).
@@ -36,6 +43,12 @@ Unter „Kanal-ID für kostenlose Spiele“ trägst du einen Kanal ein. Der Bot 
 
 Unter Einstellungen → Discord-Bot → **Befehlskanäle** trägst du die Kanal-IDs ein (Komma getrennt). Der Bot antwortet auf Befehle und Knöpfe nur dort. In jedem anderen Kanal sagt er „In diesem Kanal nehme ich keine Befehle an.“ Leer heißt: in jedem Kanal. Die Befehle selbst darf trotzdem nur, wer unter Personen oder Rollen steht.
 
+## Backup- und Rennergebnisse in einen Kanal
+
+Unter Einstellungen → Discord-Bot → **Kanal-ID für Backup-Ergebnisse und Rennergebnisse** trägst du einen Kanal ein. Der Bot meldet dort jedes Backup (Minecraft, MX Bikes, Assetto) mit Ergebnis oder Fehler, Wiederherstellen und Löschen sowie Warnungen (Platte unter 2 GB frei, Konfiguration geändert, aber seit über 48 Stunden kein Backup). Ein gleicher Fehler beim automatischen Backup kommt nur einmal pro Tag, eine Warnung nur einmal, bis sie vorbei ist.
+
+Bei MX Bikes und Assetto hängt die Konfiguration als Textdatei an, Passwörter und Schlüssel sind durch `***` ersetzt (das Backup selbst bleibt vollständig). **Der Anhang enthält trotzdem Namen und GUIDs aus der Startliste und Servereinstellungen: nimm einen Kanal, den nur du und deine Admins sehen.** Bei Minecraft gibt es nur die Meldung. Dazu kommt das Ergebnis jeder MX-Bikes-Session aus dem Live-Timing: Reihenfolge nach Runden und Zeit der letzten Runde, im Training nach bester Runde, nicht die Wertung des Spiels. Assetto Corsa meldet keine Ergebnisse, weil die Konsole kein Session-Ende ausgibt. Der Bot braucht dort **Nachrichten senden**, **Links einbetten** und **Dateien anhängen**. Leer lassen schaltet es aus. Nicht gegen echtes Discord getestet.
+
 ## Statusmeldungen in einen Kanal
 
 Unter Einstellungen → Discord-Bot kannst du eine **Kanal-ID** eintragen (Rechtsklick auf den Kanal → ID kopieren). Der Bot schreibt dann dort, wenn ein Server startet, stoppt oder abstürzt. Der Kanal darf ein anderer sein als der, in dem du Befehle schickst. Welche Ereignisse gemeldet werden, stellst du wie bei den Webhook-Nachrichten unter „Benachrichtigungen“ ein. Der Bot braucht in dem Kanal das Recht **Nachrichten senden**. Leer lassen schaltet die Meldungen aus. Beides geht auch zusammen: Webhook und Bot-Kanal bekommen dieselben Ereignisse.
@@ -44,7 +57,7 @@ Unter Einstellungen → Discord-Bot kannst du eine **Kanal-ID** eintragen (Recht
 
 1. Auf https://discord.com/developers/applications eine **New Application** anlegen.
 2. Reiter **Bot**: **Reset Token**, den Token kopieren (wird nur einmal gezeigt). Die „Privileged Gateway Intents“ bleiben **alle aus**.
-3. Reiter **OAuth2 → URL Generator**: Scopes `bot` und `applications.commands`. Bei den Bot-Rechten höchstens „Send Messages“, besser keine. Die erzeugte URL öffnen und den Bot auf deinen Server einladen.
+3. Reiter **OAuth2 → URL Generator**: Scopes `bot` und `applications.commands`. Bei den Bot-Rechten nur „Send Messages“, „Embed Links“ und „Attach Files“ (die letzten beiden für Übersicht, Gratisspiele und Ergebnis-Kanal), besser nur in den Kanälen, in denen der Bot schreiben soll. Die erzeugte URL öffnen und den Bot auf deinen Server einladen.
 4. In Discord Einstellungen → Erweitert → **Entwicklermodus** einschalten. Rechtsklick auf dich oder eine Rolle → **ID kopieren**.
 5. Im Panel: Einstellungen → **Discord-Bot**: Token, Personen- und/oder Rollen-IDs eintragen, „Bot einschalten“ anhaken, **Speichern**, dann **Verbinden und testen**. Globale Befehle brauchen manchmal ein paar Minuten, bis Discord sie anzeigt.
 

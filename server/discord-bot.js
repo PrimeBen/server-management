@@ -17,7 +17,7 @@ const config = () => {
     enabled: c.enabled === true, token: validToken(c.token) ? c.token : '', statusPublic: c.statusPublic !== false,
     allowedUsers: ids(c.allowedUsers), allowedRoles: ids(c.allowedRoles),
     statusChannel: SNOWFLAKE.test(c.statusChannel) ? c.statusChannel : '', commandChannels: ids(c.commandChannels),
-    freeGamesChannel: SNOWFLAKE.test(c.freeGamesChannel) ? c.freeGamesChannel : '',
+    freeGamesChannel: SNOWFLAKE.test(c.freeGamesChannel) ? c.freeGamesChannel : '', resultsChannel: SNOWFLAKE.test(c.resultsChannel) ? c.resultsChannel : '',
   };
 };
 const parseIds = (v, what) => {
@@ -39,6 +39,11 @@ function save(body = {}) {
     const ch = String(body.freeGamesChannel).trim();
     if (ch && !SNOWFLAKE.test(ch)) throw new Error('Gratisspiele-Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
     next.freeGamesChannel = ch;
+  }
+  if (body.resultsChannel !== undefined) {
+    const ch = String(body.resultsChannel).trim();
+    if (ch && !SNOWFLAKE.test(ch)) throw new Error('Ergebnis-Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
+    next.resultsChannel = ch;
   }
   if (body.commandChannels !== undefined) next.commandChannels = parseIds(body.commandChannels, 'Befehlskanäle');
   if (body.statusChannel !== undefined) {
@@ -63,7 +68,7 @@ const span = ms => {
 // games: { id: { name } }; status(id) -> { running, since, players: number|null, riders: string[]|null };
 // config(): current config (read per call, so saved changes apply at once).
 function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, players = async () => null, laps = async () => null,
-  address = async () => null, panel = async () => null, gratis = async () => ({ games: [], errors: [] }), mc = {}, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
+  address = async () => null, panel = async () => null, gratis = async () => ({ games: [], errors: [] }), mc = {}, backup = {}, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
   const gameIds = Object.keys(games);
   const last = new Map(), busy = new Set();
   let actions = [];
@@ -81,7 +86,9 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
       minecraft: [sub('backup', 'Backup der Welt anlegen'),
         sub('whitelist', 'Whitelist pflegen', [str('aktion', 'Hinzufügen oder entfernen', { choices: [{ name: 'hinzufügen', value: 'add' }, { name: 'entfernen', value: 'remove' }] }), str('name', 'Minecraft-Name')])],
     };
+    const spielWahl = str('spiel', 'Welches Spiel', { choices: gameIds.map(id => ({ name: games[id].name, value: id })) });
     return [
+      { name: 'backup', description: 'Backups der Konfiguration (Minecraft: der Welt)', options: [sub('anlegen', 'Backup jetzt anlegen', [spielWahl]), sub('liste', 'Die letzten Backups', [spielWahl])] },
       { name: 'server', description: 'Alle Spielserver auf einen Blick', options: [sub('status', 'Zeigt, welche Server laufen')] },
       { name: 'panel', description: 'Das Panel', options: [sub('status', 'Auslastung und Laufzeit des Panels')] },
       { name: 'gratis', description: 'Gerade kostenlose Spiele bei Epic und Steam' },
@@ -175,6 +182,21 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
       const when = g => (g.endsAt ? ` (bis <t:${Math.floor(g.endsAt / 1000)}:d>)` : '');
       const lines = r.games.map(g => `${g.store}: ${clean(g.title, 80)}${when(g)} <${g.url}>`);
       return say(lines.length ? `Gerade kostenlos:\n${lines.join('\n')}` : `Gerade ist bei Epic und Steam nichts kostenlos.${r.errors.length ? ` (${r.errors.join('; ')})` : ''}`);
+    }
+    if (i.name === 'backup') { // only the allowed ones; the result also goes into the results channel (createReports)
+      if (!allowed(i)) return deny('Das darfst du nicht.');
+      const id = i.options?.spiel;
+      if (!Object.hasOwn(games, id) || !backup.list) return deny('Unbekanntes Spiel.');
+      try {
+        if (i.sub === 'liste') {
+          const l = (await backup.list(id)).slice(0, 8);
+          return say(l.length ? `Letzte Backups ${label(id)}:\n${l.map(b => `<t:${sec(Date.parse(b.date))}:f> ${clean(b.name, 60)} (${bytes(b.size)})`).join('\n')}` : `${label(id)}: noch kein Backup.`);
+        }
+        if (i.sub !== 'anlegen') return deny('Unbekannter Befehl.');
+        const c = capped(); if (c) return c;
+        log(`[Panel] Discord-Bot: ${i.user.id} backup ${id}`);
+        return say(`${label(id)}: Backup „${clean(await backup.create(id), 60)}“ angelegt.`);
+      } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
     }
     if (i.name === 'panel') {
       if (!canSee(i)) return deny('Das darfst du nicht.');
@@ -310,6 +332,7 @@ function createService({ connect, getConfig = config, onInteraction, commands, o
 const botState = () => store.get().discordBotState || {};
 const saveBotState = patch => store.save({ discordBotState: { ...botState(), ...patch } });
 const sec = ms => Math.floor(ms / 1000);
+const bytes = n => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
 // Hourly overview of all servers in the status channel: the new one is sent first, then the old one is deleted.
 // shortcut: one message per hour, nothing in between; "Panel aus" is written on a clean shutdown only (a crash cannot write anything).
@@ -373,9 +396,55 @@ function createFreeGames({ svc, getConfig = config, current, now = Date.now, log
   return { poll, embed };
 }
 
+// Backup and race results into their own channel. Events that happen while the bot is not connected are not posted afterwards.
+// Dedupe: the daily backup retries every 10 minutes, so the same failure goes out once per game per day; a warning goes out when it starts, not again after every restart.
+const lapTime = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+function createReports({ svc, getConfig = config, now = Date.now, log = m => console.error(m), getState = botState, setState = saveBotState }) {
+  const target = () => ({ ch: getConfig().resultsChannel, conn: svc.live() });
+  const send = async payload => {
+    const { ch, conn } = target();
+    if (!ch || !conn) return false;
+    try { await conn.send(ch, payload); return true; } catch (e) { log(`[Panel] Discord-Bot: Ergebnis nicht gesendet: ${String(e.message).slice(0, 200)}`); return false; }
+  };
+  const REASON = { auto: 'automatisch', manuell: 'im Panel', discord: 'per Discord' };
+  async function backup(e) {
+    const st = getState(), day = new Date(now()).toDateString(), who = clean(e.label || e.game, 40);
+    if (e.kind === 'ok' || e.kind === 'warn') {
+      const key = `${e.game}:${e.key}`, warned = new Set(st.backupWarned || []);
+      if (e.kind === 'ok') { if (warned.delete(key)) setState({ backupWarned: [...warned] }); return; }
+      if (warned.has(key)) return;
+      // remembered only after it was really posted: at panel start the bot is not connected yet
+      if (await send({ embeds: [{ title: `Backup-Warnung: ${who}`, color: 0xfaa61a, description: clean(e.text, 300) }] })) setState({ backupWarned: [...warned.add(key)] });
+      return;
+    }
+    const days = { ...(st.backupFailDay || {}) };
+    const autoFail = e.kind === 'failed' && e.reason === 'auto';
+    if (autoFail && days[e.game] === day) return;
+    const embed = { title: `Backup: ${who}`, color: 0x3ba55d, timestamp: new Date(now()).toISOString() };
+    if (e.kind === 'created') Object.assign(embed, { description: `${clean(e.name, 80)} (${bytes(e.size)}), ${REASON[e.reason] || clean(e.reason, 30)}` });
+    else if (e.kind === 'failed') Object.assign(embed, { color: 0xed4245, title: `Backup fehlgeschlagen: ${who}`, description: `${e.reason ? clean(e.reason, 60) + ': ' : ''}${clean(e.error, 250)}` });
+    else if (e.kind === 'restored') Object.assign(embed, { color: 0xfaa61a, title: `Wiederhergestellt: ${who}`, description: `${clean(e.name, 80)}${e.safety ? `. Der Stand davor ist als ${clean(e.safety, 80)} gesichert.` : ''}` });
+    else if (e.kind === 'removed') Object.assign(embed, { color: 0x747f8d, title: `Backup gelöscht: ${who}`, description: clean(e.name, 80) });
+    else return;
+    const files = e.attachment?.text ? [{ attachment: Buffer.from(e.attachment.text, 'utf8'), name: e.attachment.name }] : undefined;
+    if (files) embed.footer = { text: 'Passwörter und Schlüssel in der Datei sind geschwärzt' };
+    if (await send({ embeds: [embed], ...(files ? { files } : {}) }) && autoFail) setState({ backupFailDay: { ...days, [e.game]: day } });
+  }
+  // r: { event, session, riders: [{ num, name, laps, best, lastLapAt }] } from the live timing; ordered by laps and finish time in a race, by best lap otherwise
+  async function race(label, r) {
+    const raceLike = /race|rennen|moto|main/i.test(r.session?.name || '');
+    const rows = [...(r.riders || [])].filter(x => x.laps > 0)
+      .sort((a, b) => raceLike ? b.laps - a.laps || a.lastLapAt - b.lastLapAt : (a.best || Infinity) - (b.best || Infinity) || b.laps - a.laps).slice(0, 10);
+    if (!rows.length) return;
+    const d = rows.map((x, n) => `${n + 1}. ${clean(x.name, 40)} (#${clean(x.num, 5)}): ${x.laps} Runden${x.best ? `, beste ${lapTime(x.best)}` : ''}`).join('\n');
+    await send({ embeds: [{ title: `Ergebnis ${clean(label, 40)}: ${clean(r.session?.name || 'Session', 40)}`, color: 0x5865f2, description: d, footer: { text: [r.event?.track, r.event?.name].filter(Boolean).map(t => clean(t, 40)).join(' · ') || 'Live-Timing' }, timestamp: new Date(now()).toISOString() }] });
+  }
+  return { backup, race };
+}
+
 const view = (svc, installed) => {
   const c = config(), s = svc.status();
-  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, freeGamesChannel: c.freeGamesChannel, installed: installed(), state: s.state, error: s.error };
+  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, freeGamesChannel: c.freeGamesChannel, resultsChannel: c.resultsChannel, installed: installed(), state: s.state, error: s.error };
 };
 
 // Called by index.js unless MXB_DISCORD_BOT=0. Registers routes (after auth), starts the bot if enabled + token set.
@@ -403,6 +472,7 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   };
   const bot = createBot({ games, startGame, stopGame: async id => GAMES[id].stop(), status, admin: (action, v) => GAMES.mxbikes.command(adminCmd(action, v)),
     address: addressOf, panel: panelInfo, gratis: () => fg.current(),
+    backup: { list: id => GAMES[id].backups.list(), create: id => GAMES[id].backups.create('discord') },
     mc: { backup: () => GAMES.minecraft.backups.create('discord'), whitelist: (act, name) => GAMES.minecraft.admin.action(`whitelist-${act}`, name) },
     players: async id => { const l = await GAMES[id].players?.(); return Array.isArray(l) ? l.map(p => p.name || String(p)) : null; },
     laps: async id => GAMES[id].laps?.list().best || null });
@@ -410,6 +480,9 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands(), onReady: () => { overview?.post(); setTimeout(() => free?.poll(), 20e3).unref(); } });
   overview = createOverview({ svc, games, status });
   free = createFreeGames({ svc, current: () => fg.current() });
+  const reports = createReports({ svc });
+  require('./backups').events.on('backup', e => reports.backup(e).catch(() => {})); // posts report their own failures
+  GAMES.mxbikes?.proc.events.on('result', r => reports.race('MX Bikes', r).catch(() => {}));
   setInterval(() => overview.post(), 3600e3).unref();
   setInterval(() => free.poll(), 3 * 3600e3).unref();
   svc.shutdown = async () => { await overview.goodbye(); await svc.stop(); };
@@ -428,4 +501,4 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   return svc;
 }
 
-module.exports = { SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createFreeGames, view, wire };
+module.exports = { SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createFreeGames, createReports, view, wire };

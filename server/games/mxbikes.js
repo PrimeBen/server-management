@@ -119,6 +119,10 @@ function start() {
   if (!s.gameDir || !fs.existsSync(exe)) throw new Error('mxbikes.exe nicht gefunden. Erst die Spieldateien hochladen.');
   if (!fs.existsSync(store.paths.configPath())) throw new Error(`${s.configFile} fehlt. Erst die Grundeinstellungen speichern.`);
   if (!ini.get(ini.readFile(store.paths.configPath()), 'event', 'track')) throw new Error('Erst unter „Auf dem Server“ mindestens eine Strecke anhaken und speichern.');
+  if (process.platform !== 'win32') { // before anything is changed (the router lease below would stay open after a failed start)
+    if (!wineBin()) throw new Error('Wine ist nicht installiert');
+    if (!which('xvfb-run')) throw new Error('xvfb-run ist nicht installiert (Paket xvfb). Führe im Panel-Ordner „sudo bash install.sh“ aus.');
+  }
   prepareConfig();
   configureGame();
   renewPortForward();
@@ -126,7 +130,6 @@ function start() {
   let cmd = [exe, args], env;
   if (process.platform !== 'win32') {
     const wine = wineBin();
-    if (!wine) throw new Error('Wine ist nicht installiert');
     linkDocumentsMods();
     cmd = resources.wrap('mxbikes', 'xvfb-run', ['-a', wine, 'mxbikes.exe', ...args], push);
     env = wineEnv();
@@ -178,12 +181,14 @@ function openClients() {
   live = new LiveTiming(LIVE_PORT, s.livePassword);
   live.on('update', st => events.emit('live', st));
   live.on('connected', () => events.emit('live'));
+  live.on('sessionEnd', r => events.emit('result', r)); // the Discord bot posts it
   live.on('refused', why => push(`[Panel] Live-Timing abgelehnt: ${why}`));
   admin = new RemoteAdmin(ADMIN_PORT, s.adminRemotePassword);
   admin.on('refused', why => push(`[Panel] Remote-Admin abgelehnt: ${why}`));
   events.emit('live');
 }
 function closeClients() {
+  live?.finish(); // the server stops: report what was ridden
   live?.close(); admin?.close();
   live = admin = null;
   events.emit('live', null);
@@ -276,10 +281,24 @@ async function joinUrl(address) {
 const joinFile = async address => ['@echo off', 'rem MX Bikes beenden, dann diese Datei starten. Verbindet mit dem Server.',
   `start "" "${(await joinUrl(address)).replace('%20', '%%20')}"`, ''].join('\r\n');
 
+// Config backups: dedicated.ini and the saved profiles (profiles/NAME.ini). Not mods, results or the game folder; panel.json holds the secrets and is never included.
+const profilesDir = () => path.join(store.paths.data, 'profiles');
+const PROFILE_RE = /^profiles\/([\w][\w .-]{0,60})\.ini$/;
+const backups = require('../backups').createBackups({
+  id: 'mxbikes', label: 'MX Bikes', dir: () => path.join(store.paths.data, 'backups', 'mxbikes'), running: () => proc.status().running,
+  targets: () => {
+    const out = {}, cfg = store.paths.configPath();
+    if (cfg && fs.existsSync(cfg)) out['dedicated.ini'] = cfg;
+    try { for (const f of fs.readdirSync(profilesDir())) if (PROFILE_RE.test(`profiles/${f}`) && fs.statSync(path.join(profilesDir(), f)).size < 1e6) out[`profiles/${f}`] = path.join(profilesDir(), f); } catch {} // no profiles yet; a file over 1 MB is not a profile
+    return out;
+  },
+  resolve: n => n === 'dedicated.ini' ? store.paths.configPath() || null : PROFILE_RE.test(n) ? path.join(profilesDir(), n.slice(9)) : null,
+});
+
 module.exports = {
   id: 'mxbikes',
   name: 'MX Bikes',
-  proc,
+  proc, backups,
   start, stop, command, checks, waitReady,
   tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint, joinFile, joinUrl,
   // MX-only, used by mxbikes-routes.js and the connection check

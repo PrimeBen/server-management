@@ -257,7 +257,7 @@ $('#skipLink').addEventListener('click', e => { e.preventDefault(); $('#main').f
 const views = {
   setup: () => loadSetup(),
   live: () => loadResults(),
-  server: () => { loadServer(); loadProfiles(); loadSchedule(); renderAutostart(); },
+  server: () => { loadServer(); loadProfiles(); loadSchedule(); renderAutostart(); loadMxBackups(true); },
   mods: () => browse.rendered === browse.kind || loadBrowse(browse.kind), // coming back keeps filter, search and scroll depth
   installed: () => loadInstalled(),
   settings: () => loadSettings(),
@@ -270,7 +270,7 @@ function route() {
   const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups|files))?\/?$/);
   if (g && games.some(x => x.id === g[1])) {
     let sec = g[2] || 'overview';
-    if ((sec === 'backups' || sec === 'world' || sec === 'files') && g[1] !== 'minecraft') sec = 'overview';
+    if ((sec === 'world' || sec === 'files') && g[1] !== 'minecraft' || sec === 'backups' && !['minecraft', 'assetto'].includes(g[1])) sec = 'overview';
     const want = `#g/${g[1]}/${sec}`;
     if (location.hash !== want) history.replaceState(null, '', want);
     return routeGame(g[1], sec);
@@ -1134,12 +1134,22 @@ async function loadSystem() {
   if (lastLive && !lastLive.connected) renderLive(lastLive); // lets the "no answer" hint appear without new events
   try {
     const s = await api('/api/system');
+    // every value its own row: load and temperature are never mixed in one line
+    const row = (name, value, title = '') => `<dt>${name}</dt><dd${title ? ` title="${esc(title)}"` : ''}>${value}</dd>`;
+    const temps = (kind, name) => { const l = (s.temps || []).filter(t => t.kind === kind); return l.map((t, i) => row(l.length > 1 ? `${name} ${i + 1}` : name, `${t.c.toLocaleString('de-DE')} °C`, t.name)).join(''); };
+    const gpus = (s.temps || []).filter(t => t.kind === 'gpu');
     setHTML($('#sys'), `
-      <dt>CPU</dt><dd>${Math.round(s.cpu * 100)} %</dd>
-      <dt>RAM</dt><dd>${gb(s.memTotal - s.memFree)} / ${gb(s.memTotal)} GB</dd>
-      ${s.games?.[currentGame] ? `<dt>Server</dt><dd>${s.games[currentGame].cpu == null ? '' : `${s.games[currentGame].cpu} % CPU, `}${gb(s.games[currentGame].rssMb * 1048576)} GB RAM</dd>` : ''}
-      ${s.disk ? `<dt>Speicher frei</dt><dd>${gb(s.disk.free)} GB</dd>` : ''}
-      ${(s.problems || []).map(p => `<dt>Achtung</dt><dd class="err">${esc(p)}</dd>`).join('')}`);
+      ${row('CPU', `${Math.round(s.cpu * 100)} %`)}
+      ${temps('cpu', 'CPU-Temp.')}
+      ${gpus.map((g, i) => Number.isFinite(g.util) ? row(gpus.length > 1 ? `GPU ${i + 1}` : 'GPU', `${g.util} %`, g.name) + (Number.isFinite(g.memTotalMb) && Number.isFinite(g.memUsedMb) ? row('VRAM', `${gb(g.memUsedMb * 1048576)} / ${gb(g.memTotalMb * 1048576)} GB`) : '') : '').join('')}
+      ${temps('gpu', 'GPU-Temp.')}
+      ${row('RAM', `${gb(s.memTotal - s.memFree)} / ${gb(s.memTotal)} GB`)}
+      ${temps('ram', 'RAM-Temp.')}
+      ${s.games?.[currentGame] ? row('Server', `${s.games[currentGame].cpu == null ? '' : `${s.games[currentGame].cpu} % CPU, `}${gb(s.games[currentGame].rssMb * 1048576)} GB RAM`) : ''}
+      ${s.disk ? row('Speicher frei', `${gb(s.disk.free)} GB`) : ''}
+      ${temps('disk', 'Platten-Temp.')}
+      ${temps('board', 'Mainboard')}
+      ${(s.problems || []).map(p => `<dt class="warn">Achtung</dt><dd class="err">${esc(p)}</dd>`).join('')}`);
   } catch {}
 }
 
@@ -1166,10 +1176,11 @@ function selectGame(id) {
   renderPower();
 }
 function routeGame(id, sec) {
+  if (id !== currentGame) setState($('#gBackupState'), '');
   selectGame(id);
   setGearCurrent(false);
   const g = games.find(x => x.id === id);
-  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['files', 'Dateien']] : [])]
+  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['files', 'Dateien']] : id === 'assetto' ? [['backups', 'Backups']] : [])]
     .map(([k, n]) => `<a href="#g/${id}/${k}" ${k === sec ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-g'; });
   document.querySelectorAll('#view-g [data-sec]').forEach(el => { el.hidden = el.dataset.sec !== sec; });
@@ -1821,34 +1832,54 @@ for (const sel of ['#gWl', '#gPlayers']) {
   });
 }
 
-// ---------- Minecraft backups ----------
-async function loadBackups(fresh) {
-  let list = [];
-  if (fresh) showLoading($('#gBackups'));
-  try { list = await api(`/api/g/${currentGame}/backups`); } catch (e) { return setState($('#gBackupState'), e.message, 'bad'); }
-  setHTML($('#gBackups'), list.map(b => `<li><span class="name">${esc(new Date(b.date).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-    <span class="cat">${(b.size / 2 ** 20).toFixed(0)} MB</span>
-    <a class="link" href="/api/g/${currentGame}/backups/${encodeURIComponent(b.name)}">Herunterladen</a>
-    <button class="btn small" data-restore="${esc(b.name)}">Wiederherstellen</button>
-    <button class="btn small danger" data-bdel="${esc(b.name)}">Löschen</button></li>`).join('') || '<li class="empty">Noch kein Backup.</li>');
-}
-$('#btnBackup').addEventListener('click', async () => {
-  setState($('#gBackupState'), 'Backup läuft …');
-  try { await post(`/api/g/${currentGame}/backups`); setState($('#gBackupState'), 'Backup erstellt', 'ok'); loadBackups(); }
-  catch (e) { setState($('#gBackupState'), e.message, 'bad'); }
-});
-$('#gBackups').addEventListener('click', async e => {
-  const r = e.target.dataset.restore, d = e.target.dataset.bdel;
-  try {
-    if (r && confirm('Die aktuelle Welt durch dieses Backup ersetzen? Von der aktuellen Welt macht das Panel vorher noch ein Backup.')) {
-      setState($('#gBackupState'), 'Wird wiederhergestellt …');
-      await post(`/api/g/${currentGame}/backups/restore`, { name: r });
-      setState($('#gBackupState'), 'Wiederhergestellt', 'ok');
+// ---------- Backups (Minecraft: the world; MX Bikes and Assetto: the configuration) ----------
+const RESTORE_ASK = { minecraft: 'Die aktuelle Welt durch dieses Backup ersetzen? Von der aktuellen Welt macht das Panel vorher noch ein Backup.',
+  other: 'Die aktuellen Einstellungen durch dieses Backup ersetzen? Der Server muss gestoppt sein. Vom jetzigen Stand macht das Panel vorher noch ein Backup. Passwörter stehen im Backup, wie sie waren.' };
+function backupsUi(game, ids) {
+  const load = async fresh => {
+    const id = game(), box = $(ids.list);
+    const help = $('#gBackupHelp');
+    if (help && id !== 'mxbikes') {
+      help.dataset.mc ??= help.textContent; // the HTML text is the Minecraft one
+      help.textContent = id === 'minecraft' ? help.dataset.mc : 'Das Panel sichert jeden Tag ab 4 Uhr die Dateien im Ordner cfg (server_cfg.ini, entry_list.ini …), wenn sie sich geändert haben, und behält die letzten 10. Keine Autos, Strecken oder Server-Programme. Wiederherstellen geht nur bei gestopptem Server.';
     }
-    if (d && confirm('Backup löschen?')) await api(`/api/g/${currentGame}/backups/${encodeURIComponent(d)}`, { method: 'DELETE' });
-    loadBackups();
-  } catch (err) { setState($('#gBackupState'), err.message, 'bad'); }
-});
+    if (fresh) showLoading(box);
+    let list = [];
+    try { list = await api(`/api/g/${id}/backups`); } catch (e) { if (id === game()) { setHTML(box, '<li class="empty">Backups konnten nicht geladen werden.</li>'); setState($(ids.state), e.message, 'bad'); } return; }
+    if (id !== game()) return; // the answer of a game that was left meanwhile
+    setHTML(box, list.map(b => `<li><span class="name">${esc(new Date(b.date).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+      <span class="cat">${b.size < 2 ** 20 ? Math.max(1, Math.round(b.size / 1024)) + ' KB' : (b.size / 2 ** 20).toFixed(0) + ' MB'}</span>
+      <a class="link" href="/api/g/${id}/backups/${encodeURIComponent(b.name)}" aria-label="Backup vom ${esc(new Date(b.date).toLocaleString('de-DE'))} herunterladen">Herunterladen</a>
+      <button class="btn small" data-restore="${esc(b.name)}" aria-label="Backup vom ${esc(new Date(b.date).toLocaleString('de-DE'))} wiederherstellen">Wiederherstellen</button>
+      <button class="btn small danger" data-bdel="${esc(b.name)}" aria-label="Backup vom ${esc(new Date(b.date).toLocaleString('de-DE'))} löschen">Löschen</button></li>`).join('') || '<li class="empty">Noch kein Backup.</li>');
+  };
+  $(ids.btn).addEventListener('click', async () => {
+    const btn = $(ids.btn);
+    btn.disabled = true; // a double click would start two backups
+    setState($(ids.state), 'Backup läuft …');
+    try { await post(`/api/g/${game()}/backups`); setState($(ids.state), 'Backup erstellt', 'ok'); load(); }
+    catch (e) { setState($(ids.state), e.message, 'bad'); }
+    finally { btn.disabled = false; }
+  });
+  $(ids.list).addEventListener('click', async e => {
+    const r = e.target.dataset.restore, d = e.target.dataset.bdel, id = game();
+    if (!r && !d) return;
+    e.target.disabled = true; // a double click on "Wiederherstellen" would send it twice
+    try {
+      if (r && confirm(RESTORE_ASK[id === 'minecraft' ? 'minecraft' : 'other'])) {
+        setState($(ids.state), 'Wird wiederhergestellt …');
+        await post(`/api/g/${id}/backups/restore`, { name: r });
+        setState($(ids.state), 'Wiederhergestellt', 'ok');
+      }
+      if (d && confirm('Backup löschen?')) await api(`/api/g/${id}/backups/${encodeURIComponent(d)}`, { method: 'DELETE' });
+      load();
+    } catch (err) { setState($(ids.state), err.message, 'bad'); }
+    finally { e.target.disabled = false; }
+  });
+  return load;
+}
+const loadBackups = backupsUi(() => currentGame, { list: '#gBackups', state: '#gBackupState', btn: '#btnBackup' });
+const loadMxBackups = backupsUi(() => 'mxbikes', { list: '#mxBackups', state: '#mxBackupState', btn: '#btnMxBackup' });
 
 // ---------- Restart after crash / start with the panel ----------
 async function renderAutostart() {
@@ -2002,13 +2033,13 @@ async function loadBot() {
   const f = $('#botForm');
   $('#botSection').hidden = false;
   f.enabled.checked = r.enabled; f.statusPublic.checked = r.statusPublic;
-  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || ''; f.commandChannels.value = (r.commandChannels || []).join(', '); f.freeGamesChannel.value = r.freeGamesChannel || '';
+  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || ''; f.commandChannels.value = (r.commandChannels || []).join(', '); f.freeGamesChannel.value = r.freeGamesChannel || ''; f.resultsChannel.value = r.resultsChannel || '';
   $('#botHint').textContent = r.tokenSet ? `Token gespeichert (${r.tokenHint}). Leer lassen behält ihn.` : 'Noch kein Token gespeichert.';
   if (!r.installed) setState($('#botState'), 'Das Paket discord.js ist nicht installiert (siehe docs/discord-bot.md).', 'bad');
   else setState($('#botState'), BOT_STATE[r.state] + (r.error ? `: ${r.error}` : ''), r.state === 'fehler' ? 'bad' : r.state === 'bereit' ? 'ok' : '');
 }
 function botBody() {
-  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value, commandChannels: f.commandChannels.value, freeGamesChannel: f.freeGamesChannel.value };
+  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value, commandChannels: f.commandChannels.value, freeGamesChannel: f.freeGamesChannel.value, resultsChannel: f.resultsChannel.value };
   if (f.token.value.trim()) body.token = f.token.value.trim();
   return body;
 }
