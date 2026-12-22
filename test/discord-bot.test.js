@@ -251,6 +251,13 @@ test('Statuskanal: Meldungen gehen nur an den gespeicherten Kanal und nur bei be
   assert.deepStrictEqual(got, ['a']);
 });
 
+test('Statusmeldung als Karte: Titel ist das Spiel, Farbe nach Art', () => {
+  const start = bot.statusMessage('MX Bikes: Server gestartet', 'start', 0).embeds[0];
+  assert.deepStrictEqual([start.title, start.description, start.color], ['MX Bikes', 'Server gestartet', 0x3ba55d]);
+  assert.strictEqual(bot.statusMessage('Server: a: b', 'crash').embeds[0].description, 'a: b');
+  assert.strictEqual(bot.statusMessage('ohne Doppelpunkt', 'unbekannt').embeds[0].title, 'Server-Status');
+});
+
 test('Befehlskanäle: nur in den eingetragenen Kanälen, leer heißt überall', async () => {
   const C1 = '111111111111111111', C2 = '222222222222222222';
   const run = (cfg, channel) => {

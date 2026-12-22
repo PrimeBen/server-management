@@ -195,6 +195,14 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <form id="cfgForm" class="cfg">
           <h2>Rennen</h2>
           <label>Name des Events <input name="event.name"></label>
+          <label>Ablauf
+            <select name="race.open_practice">
+              <option value="">Standard</option>
+              <option value="1">Nur freies Training</option>
+              <option value="0">Sessions (Training, Qualifikation, Rennen)</option>
+            </select>
+          </label>
+          <p class="muted">Bei „Nur freies Training“ ignoriert das Spiel die Renneinstellungen, und „Session starten“ wirkt nicht. Die Änderung gilt nach einem Neustart des Servers.</p>
           <div class="grid2">
             <label>Training (Min.) <input name="race.practice_length" type="number" placeholder="Standard" min="0"></label>
             <label>Neustart nach (Sek.) <input name="race.restart_delay" type="number" placeholder="Standard" min="0"></label>
@@ -510,7 +518,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <label>Kanal-ID für Backup-Meldungen (leer = wie Rennergebnisse) <input name="backupChannel" autocomplete="off" placeholder="123456789012345678"></label>
           <p class="muted">Der Bot braucht dort „Nachrichten senden“, „Links einbetten“ und „Dateien anhängen“. Die Konfigurationsdatei im Anhang ist geschwärzt.</p>
           <label>Kanal-ID für Statusmeldungen (leer = keine) <input name="statusChannel" autocomplete="off" placeholder="123456789012345678"></label>
-          <p class="muted">Der Bot schreibt dort, wenn ein Server startet, stoppt oder abstürzt (welche Ereignisse, stellst du unter „Benachrichtigungen“ ein). Der Kanal kann ein anderer sein als der, aus dem du Befehle schickst. Der Bot braucht dort das Recht „Nachrichten senden“. Kanal-ID: Rechtsklick auf den Kanal → ID kopieren.</p>
+          <p class="muted">Der Bot schreibt dort, wenn ein Server startet, stoppt oder abstürzt (welche Ereignisse, stellst du unter „Benachrichtigungen“ ein). Der Kanal kann ein anderer sein als der, aus dem du Befehle schickst. Der Bot braucht dort die Rechte „Nachrichten senden“ und „Links einbetten“. Kanal-ID: Rechtsklick auf den Kanal → ID kopieren.</p>
           <label class="check"><input type="checkbox" name="statusPublic"> Status darf jeder sehen</label>
           <div class="row"><button class="btn primary">Speichern</button><button class="btn" type="button" id="btnBotTest">Verbinden und testen</button></div>
           <p class="state" id="botState" role="status"></p>

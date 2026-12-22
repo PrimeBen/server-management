@@ -51,7 +51,7 @@ Bei MX Bikes und Assetto hängt die Konfiguration als Textdatei an, Passwörter 
 
 ## Statusmeldungen in einen Kanal
 
-Unter Einstellungen → Discord-Bot kannst du eine **Kanal-ID** eintragen (Rechtsklick auf den Kanal → ID kopieren). Der Bot schreibt dann dort, wenn ein Server startet, stoppt oder abstürzt. Der Kanal darf ein anderer sein als der, in dem du Befehle schickst. Welche Ereignisse gemeldet werden, stellst du wie bei den Webhook-Nachrichten unter „Benachrichtigungen“ ein. Der Bot braucht in dem Kanal das Recht **Nachrichten senden**. Leer lassen schaltet die Meldungen aus. Beides geht auch zusammen: Webhook und Bot-Kanal bekommen dieselben Ereignisse.
+Unter Einstellungen → Discord-Bot kannst du eine **Kanal-ID** eintragen (Rechtsklick auf den Kanal → ID kopieren). Der Bot schreibt dann dort, wenn ein Server startet, stoppt oder abstürzt. Der Kanal darf ein anderer sein als der, in dem du Befehle schickst. Welche Ereignisse gemeldet werden, stellst du wie bei den Webhook-Nachrichten unter „Benachrichtigungen“ ein. Die Meldungen kommen als farbige Karte wie die Übersicht. Der Bot braucht in dem Kanal die Rechte **Nachrichten senden** und **Links einbetten**. Leer lassen schaltet die Meldungen aus. Beides geht auch zusammen: Webhook und Bot-Kanal bekommen dieselben Ereignisse.
 
 ## Einrichten
 

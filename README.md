@@ -13,9 +13,9 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 ## Was es kann
 
 - Pro Spiel ein Knopf: „Alles einrichten“ lädt das Spiel, installiert es, macht es erreichbar und startet den Server.
-- MX Bikes: Der Dedicated Server ist ein Windows-Programm, das Panel startet ihn mit Wine ohne Bildschirm. Strecken und Bikes von mxb-mods.com suchst du mit Bild und lädst sie mit einem Klick. Die Standardstrecken des Spiels kannst du direkt in die Rotation nehmen, die Bikes sind nach Klasse sortiert. Rotation, erlaubte Bikes, Wetter und Regeln stellst du im Panel ein. Live-Timing zeigt, wer fährt.
+- MX Bikes: Der Dedicated Server ist ein Windows-Programm, das Panel startet ihn mit Wine ohne Bildschirm. Strecken und Bikes von mxb-mods.com suchst du mit Bild und lädst sie mit einem Klick. Die Standardstrecken des Spiels kannst du direkt in die Rotation nehmen, die Bikes sind nach Klasse sortiert. Rotation, erlaubte Bikes, Wetter und Regeln stellst du im Panel ein. Live-Timing zeigt, wer fährt. Unter „Ablauf“ wählst du nur freies Training oder Sessions mit Qualifikation und Rennen.
 - Minecraft (Fabric): Die Version wählst du schon vor der Installation. Mods kommen von Modrinth. Das Panel erkennt Updates und aktualisiert auf Wunsch alle auf einmal. Eigene Mods lädst du als `.jar` oder als ZIP hoch. Die Seite „Welt & Regeln“ zeigt Spielregeln, Datapacks und Server-Einstellungen. Dazu kommen tägliche Backups, Whitelist, OP, Kicken und Bannen. Von Exaroton ziehst du Welt und Mod-Configs per ZIP um ([docs/exaroton-import.md](docs/exaroton-import.md)).
-- Assetto Corsa mit [AssettoServer](https://github.com/compujuckel/AssettoServer). Ein kleines PC-Programm packt deine Autos und Strecken für den Server zusammen. Das Rennen stellst du im Panel zusammen.
+- Assetto Corsa mit [AssettoServer](https://github.com/compujuckel/AssettoServer). Ein kleines PC-Programm packt deine Autos und Strecken für den Server zusammen. Das Rennen stellst du im Panel zusammen. Mehr Plätze, als die Strecke Boxen hat, speichert es nicht.
 - Erreichbar ohne Portfreigabe über [playit.gg](https://playit.gg) oder über den Router per UPnP. Bei playit wählst du den Standort, legst eigene Tunnel an (z. B. für Dynmap) und siehst Ping, Schwankung und Verluste. „Verbindung prüfen“ sagt in einem Satz, was klappt und was nicht.
 - Konsole, Admin-Knöpfe, Neustart nach Absturz, Start beim Hochfahren und ein Zeitplan pro Spiel.
 - CPU-Kerne und RAM pro Spiel begrenzen. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch, dazu Temperaturen von CPU, RAM, Platten, Mainboard und GPU, soweit die Maschine sie meldet (unter Windows über LibreHardwareMonitor).
@@ -197,14 +197,14 @@ Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der S
 
 ## Noch nicht geprüft
 
-Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server fehlt noch:
+Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server liefen bisher das Update im Panel, der Start von MX Bikes mit Session-Wechsel, Assetto Corsa mit einem Mitfahrer und der Discord-Bot mit Backup. Noch offen:
 
-- Der MX-Bikes-Server unter Wine. Ob er den Mod-Ordner aus `mxbikes.ini` liest, ist offen. Einen Schalter „Mods an“ gibt es in der Datei nicht.
+- Verbindungsabbrüche bei Assetto Corsa nach einigen Minuten, Ursache noch unbekannt.
+- Ob der MX-Bikes-Server den Mod-Ordner aus `mxbikes.ini` liest, ist offen. Einen Schalter „Mods an“ gibt es in der Datei nicht.
 - Live-Timing und Remote-Admin sind gegen einen nachgebauten Server geprüft, nicht gegen den echten.
 - playit.gg hat keine offizielle Schnittstelle. Das Panel nutzt die des Agents und ist nur gegen einen nachgebauten Server getestet, nicht mit einem echten Konto.
-- Minecraft und Assetto Corsa sind bis zur Installation getestet, ein echter Start auf Linux steht aus.
-- Das Update im Panel ist mit Test-Repositories geprüft, nicht als Dienst auf einem echten Server.
-- Die Netzwerk-Einstellungen und das Tuning laufender Server ([docs/laufzeit.md](docs/laufzeit.md)), die Dateiformate von Minecraft 26.x ([docs/minecraft-einstellungen.md](docs/minecraft-einstellungen.md)) und der Discord-Bot gegen echtes Discord.
+- Minecraft ist bis zur Installation getestet, ein echter Start auf Linux steht aus.
+- Die Netzwerk-Einstellungen und das Tuning laufender Server ([docs/laufzeit.md](docs/laufzeit.md)), die Dateiformate von Minecraft 26.x ([docs/minecraft-einstellungen.md](docs/minecraft-einstellungen.md)) und Teile des Discord-Bots (Statuskarten, getrennter Backup-Kanal, Rennergebnisse) gegen echtes Discord.
 - Die Temperaturen (Linux: sysfs und `nvidia-smi`, Windows: LibreHardwareMonitor), `GAME_PRIORITY=1`, die Konfigurations-Backups und die Meldungen im Ergebnis- und Backup-Kanal sind nur mit Attrappen getestet.
 - Für `allowed_bikes` nimmt das Panel den Dateinamen des Bikes. Weicht die interne ID davon ab, trägst du sie unter „Server“ in der Konfigurationsdatei von Hand ein.
 

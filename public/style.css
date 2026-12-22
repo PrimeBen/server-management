@@ -295,7 +295,8 @@ details.more[open] > summary { margin-bottom: 8px; }
 
 /* Game switcher (top right) and the shared game view */
 
-.game-switch { display: flex; width: max-content; margin: -12px 0 12px auto; gap: 4px; padding: 4px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); z-index: 1; }
+.game-switch { display: flex; width: max-content; position: sticky; top: 8px; margin: -12px 0 12px auto; gap: 4px; padding: 4px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); z-index: 5; }
+html { scroll-padding-top: 56px; } /* focused fields must not end up under the sticky game switch */
 .game-switch button { font: 500 13px/1 var(--sans); padding: 0 12px; min-height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); cursor: pointer; }
 .game-switch button { transition: color 140ms var(--ease), background-color 140ms var(--ease); }
 .game-switch button:hover { color: var(--text); }

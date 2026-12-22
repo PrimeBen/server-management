@@ -986,7 +986,7 @@ async function adminAction(body, label) {
     const r = await post('/api/admin', body);
     if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Verbindung zum Remote-Admin kann das Panel nicht prüfen, ob es angekommen ist.`);
     else if (r.changed === null) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt. Das Panel sieht keine Live-Daten und kann nicht prüfen, ob die Session wechselt.`);
-    else if (r.changed === false) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt, aber die Session hat sich nicht geändert. Schreib im Spiel als Admin im Chat zum Vergleich: !start race1`, 'bad');
+    else if (r.changed === false) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt, aber die Session hat sich nicht geändert. Steht unter „Server“ → „Rennen“ der Ablauf auf „Nur freies Training“, stell ihn auf „Sessions“ und starte den Server neu. Schreib im Spiel als Admin im Chat zum Vergleich: !start race1`, 'bad');
     else setState($('#adminState'), `${label}: vom Server bestätigt`, 'ok');
     return true;
   } catch (e) { setState($('#adminState'), e.message, 'bad'); return false; }

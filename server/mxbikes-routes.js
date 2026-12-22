@@ -16,7 +16,7 @@ const { download } = require('./download');
 const { installGame } = require('./gameinstall');
 const game = require('./games/mxbikes');
 // form fields with a "Standard" choice (public/index.html): empty removes the key instead of writing `key =`
-const DEFAULT_WHEN_EMPTY = new Set(['weather.conditions', 'weather.track_conditions', 'race.race_length_format', 'weather.temperature', 'race.practice_length', 'race.restart_delay', 'connection.maxclient']);
+const DEFAULT_WHEN_EMPTY = new Set(['weather.conditions', 'weather.track_conditions', 'race.race_length_format', 'race.open_practice', 'weather.temperature', 'race.practice_length', 'race.restart_delay', 'connection.maxclient']);
 
 module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcast, job, jobs, startGame, makeReachable }) {
   game.proc.events.on('log', l => broadcast('log', l));

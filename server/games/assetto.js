@@ -30,9 +30,10 @@ const cfgPath = f => path.join(dir(), 'cfg', f);
 const BIN = 'AssettoServer';
 const proc = createProc('Assetto Corsa', { pidFile: path.join(base(), 'server.pid'), looksLike: /AssettoServer/, cwd: dir() });
 
-// Lap times: AssettoServer prints "Lap completed by NAME, N cuts, laptime 01:23.4567" for every finished lap (SessionManager.OnLapCompleted).
+// Lap times: AssettoServer prints "[18:59:33 INF] Lap completed by NAME, N cuts, laptime 01:23.4567" for every finished lap (SessionManager.OnLapCompleted).
 // The panel reads them from the console and keeps the last 500 in laps.json (best time per driver is computed on request).
-const LAP_RE = /Lap completed by (.+?), (\d+) cuts?, laptime (?:(\d+):)?(\d+):(\d+)(?:\.(\d+))?/;
+// Anchored on both ends: a chat message or a player name containing this text must not count as a lap.
+const LAP_RE = /^\[\d\d:\d\d:\d\d INF\] Lap completed by (.+), (\d+) cuts?, laptime (?:(\d+):)?(\d+):(\d+)(?:\.(\d+))?\s*$/;
 const lapsFile = () => path.join(base(), 'laps.json');
 const readLaps = () => { try { const l = JSON.parse(fs.readFileSync(lapsFile(), 'utf8')); return Array.isArray(l) ? l : []; } catch { return []; } };
 function parseLap(line) {
@@ -628,6 +629,11 @@ const trackName = id => {
   return first ? first.replace(/\s+(GP|Sprint|Nordschleife|Layout.*|Full|Short|Long)$/i, '') : id;
 };
 
+// Pit boxes of a track (layout), 0 if unknown. A slot beyond the last box has no spawn point: that driver falls through the map.
+const pitboxes = (id, layout) => {
+  try { return Number(fs.readFileSync(path.join(contentDir('tracks', id), 'ui', layout, 'ui_track.json'), 'utf8').match(/"pitboxes"\s*:\s*"?\s*(\d+)/)?.[1] || 0); } catch { return 0; }
+};
+
 // Content Manager packs for CSP write TRACK=csp/<version>/../<track>: the folder is the part after the last "../".
 const trackId = t => String(t || '').split('../').pop();
 const activeTrack = () => trackId(cfgGet(parsedCfg() || [], 'SERVER', 'TRACK'));
@@ -722,7 +728,8 @@ function autoLineup() {
   if (!l.tracks.length || !l.cars.length) throw new Error('Noch keine Autos und Strecken auf dem Server. Lade unter „Autos & Strecken“ das PC-Programm herunter, starte es und lade die ZIP hoch.');
   const t = l.tracks.find(x => x.id === l.track) || l.tracks[0];
   const car = l.cars[0];
-  setLineup({ track: t.id, layout: t.layouts[0]?.id || '', cars: { [car.id]: 10 } });
+  const layout = t.layouts[0]?.id || '';
+  setLineup({ track: t.id, layout, cars: { [car.id]: Math.min(10, pitboxes(t.id, layout) || 10) } });
   return `Rennen festgelegt: ${t.name} mit ${car.name}. Ändern kannst du das unter „Autos & Strecken“.`;
 }
 
@@ -787,6 +794,8 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   const total = pick.reduce((a, [, n]) => a + n, 0);
   if (!total) throw new Error('Mindestens ein Auto mit Plätzen auswählen');
   if (total > 64) throw new Error('Höchstens 64 Plätze insgesamt');
+  const boxes = pitboxes(track, layout);
+  if (boxes && total > boxes) throw new Error(`Die Strecke hat nur ${boxes} Boxen, gewählt sind ${total} Plätze. Wer keine Box hat, fällt durch die Map.`);
 
   // Saving the form must not wipe what was set by hand: slots of a car that stays keep GUID, ballast, team and name.
   const old = {};

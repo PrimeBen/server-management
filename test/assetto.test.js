@@ -367,6 +367,18 @@ test('setLineup: patches an existing config, keeps other lines, writes entry lis
   assert.deepEqual([l.track, l.layout], ['degollada', 'layout_b']);
 });
 
+test('setLineup: not more slots than the track has pit boxes', () => {
+  const ui = path.join(ac._test.dir(), 'content', 'tracks', 'magione', 'ui');
+  const file = path.join(ui, 'ui_track.json');
+  const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  fs.mkdirSync(ui, { recursive: true });
+  fs.writeFileSync(file, '{"name": "Magione", "pitboxes": "2",}');
+  try {
+    assert.throws(() => ac.setLineup({ track: 'magione', cars: { ks_mazda_mx5_cup: 3 } }), /nur 2 Boxen/);
+    ac.setLineup({ track: 'magione', cars: { ks_mazda_mx5_cup: 2 } });
+  } finally { if (before) fs.writeFileSync(file, before); else fs.rmSync(file); }
+});
+
 test('setLineup: creates a default config with the panel ports and playit lobby flag', () => {
   fs.rmSync(path.join(ac._test.dir(), 'cfg'), { recursive: true, force: true });
   assert.deepEqual(ac.settingsFields().map(f => f.key), ['version'], 'version is choosable before any config exists');
@@ -688,12 +700,13 @@ test('setLineup keeps GUID, ballast and name of slots that stay; remove() refuse
 test('laps: AssettoServer console line becomes a lap; best time ignores laps with cuts', () => {
   const p = ac._test.parseLap;
   assert.deepEqual({ ...p('[18:59:33 INF] Lap completed by Ben, 0 cuts, laptime 01:23.4567') , at: 0 }, { name: 'Ben', cuts: 0, ms: 83457, at: 0 });
-  assert.equal(p('Lap completed by A B, 2 cuts, laptime 00:01:05.0000000').ms, 65000);
-  assert.equal(p('Lap rejected by Ben, race over'), null);
+  assert.equal(p('[18:59:33 INF] Lap completed by A B, 2 cuts, laptime 00:01:05.0000000').ms, 65000);
+  assert.equal(p('[18:59:33 INF] Lap rejected by Ben, race over'), null);
+  assert.equal(p('[18:59:33 INF] CHAT: Ben (0): Lap completed by Ben, 0 cuts, laptime 00:01.0000'), null);
   fs.rmSync(path.join(ac._test.dir(), '..', 'laps.json'), { force: true });
-  ac.proc.events.emit('log', 'Lap completed by Ben, 0 cuts, laptime 01:30.0000');
-  ac.proc.events.emit('log', 'Lap completed by Ben, 1 cuts, laptime 01:10.0000');
-  ac.proc.events.emit('log', 'Lap completed by Anna, 0 cuts, laptime 01:25.5000');
+  ac.proc.events.emit('log', '[18:59:33 INF] Lap completed by Ben, 0 cuts, laptime 01:30.0000');
+  ac.proc.events.emit('log', '[18:59:33 INF] Lap completed by Ben, 1 cuts, laptime 01:10.0000');
+  ac.proc.events.emit('log', '[18:59:33 INF] Lap completed by Anna, 0 cuts, laptime 01:25.5000');
   const l = ac.laps.list();
   assert.deepEqual(l.best.map(r => [r.name, r.ms]), [['Anna', 85500], ['Ben', 90000]]);
   assert.equal(l.last.length, 3);

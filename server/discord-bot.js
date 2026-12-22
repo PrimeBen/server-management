@@ -340,6 +340,14 @@ const saveBotState = patch => store.save({ discordBotState: { ...botState(), ...
 const sec = ms => Math.floor(ms / 1000);
 const bytes = n => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
+// A server message as a card like the overview: "MX Bikes: Server gestartet" becomes title and text, the colour shows the kind.
+const STATUS_COLORS = { start: 0x3ba55d, stop: 0x747f8d, crash: 0xed4245, giveup: 0xed4245, join: 0x5865f2, update: 0xfaa61a, playit: 0xfaa61a };
+function statusMessage(text, kind, now = Date.now()) {
+  const at = text.indexOf(': ');
+  return { embeds: [{ title: at > 0 ? text.slice(0, at) : 'Server-Status', description: (at > 0 ? text.slice(at + 2) : text).slice(0, 300),
+    color: STATUS_COLORS[kind] ?? 0x747f8d, timestamp: new Date(now).toISOString() }] };
+}
+
 // Hourly overview of all servers in the status channel: the new one is sent first, then the old one is deleted.
 // shortcut: one message per hour, nothing in between; "Panel aus" is written on a clean shutdown only (a crash cannot write anything).
 function createOverview({ svc, getConfig = config, games, status, now = Date.now, log = m => console.error(m), getState = botState, setState = saveBotState }) {
@@ -492,7 +500,7 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   setInterval(() => free.poll(), 3 * 3600e3).unref();
   svc.shutdown = async () => { await overview.goodbye(); await svc.stop(); };
   const installed = () => transport.installed();
-  notifier.listen(text => svc.post(text)); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
+  notifier.listen((text, kind) => svc.post(statusMessage(text, kind))); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));
   app.post('/api/discord-bot', wrap(async req => {
     const before = config();
@@ -506,4 +514,4 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   return svc;
 }
 
-module.exports = { SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createFreeGames, createReports, view, wire };
+module.exports = { statusMessage, SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createFreeGames, createReports, view, wire };

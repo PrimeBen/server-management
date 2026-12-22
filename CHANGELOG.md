@@ -2,6 +2,15 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.4.0 (22.12.2026)
+
+- Panel: Die Spiele-Auswahl oben bleibt beim Scrollen sichtbar.
+- Assetto Corsa: Es lassen sich nicht mehr Plätze speichern, als die Strecke Boxen hat. Überzählige Fahrer fallen sonst durch die Map.
+- Assetto Corsa: Eine Chatnachricht mit dem Text einer Rundenzeile zählt nicht mehr als Runde.
+- Discord-Bot: Statusmeldungen (gestartet, gestoppt, abgestürzt …) kommen als farbige Karte wie die Übersicht. Der Bot braucht dafür im Statuskanal „Links einbetten“.
+- MX Bikes: Neue Einstellung „Ablauf“ (freies Training oder Sessions). Mit freiem Training, der bisherigen Vorgabe, lässt sich keine Session starten.
+- `npm test` läuft jetzt auch mit Node 22. Bisher brach es dort ab, bevor ein Test lief.
+
 ## 2.3.0 (22.12.2026)
 
 - Discord-Bot: Backup-Meldungen können in einen eigenen Kanal, getrennt von den Rennergebnissen. Bleibt das Feld leer, gehen sie wie bisher in den Ergebnis-Kanal.

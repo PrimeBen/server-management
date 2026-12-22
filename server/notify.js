@@ -78,7 +78,7 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
     try {
       const c = get();
       if (!c.events[kind]) return;
-      for (const l of listeners) { try { l(text); } catch {} } // a broken sink must not stop the others
+      for (const l of listeners) { try { l(text, kind); } catch {} } // a broken sink must not stop the others
       if (!c.webhook) return;
       queue.push(text);
       pump().catch(() => {}); // pump logs its own failures
