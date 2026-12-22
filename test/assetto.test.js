@@ -155,6 +155,34 @@ test('players: parses the AssettoServer entry list, [] on errors', async () => {
   assert.deepEqual(await ac.players(), [], 'not running');
 });
 
+test('playit: WeatherFX is off so the TCP connection never idles, and comes back without playit', () => {
+  const file = path.join(ac._test.dir(), 'cfg', 'extra_cfg.yml');
+  const before = '# Enable new CSP weather handling\nEnableWeatherFx: true\nRconPort: 9690\n';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, before);
+  const read = () => fs.readFileSync(file, 'utf8');
+  const saved = [path.join(ac._test.dir(), '..', 'assetto.json'), cfgFile()].map(p => [p, fs.readFileSync(p)]); // later tests build on both
+  try {
+    ac.usePlayit(false);
+    ac._test.keepTcpBusy();
+    assert.equal(read(), before, 'untouched without playit');
+    ac.usePlayit(true);
+    ac._test.keepTcpBusy();
+    ac._test.keepTcpBusy(); // a second start must not forget the old value
+    assert.equal(read(), before.replace('Fx: true', 'Fx: false # Panel, vor playit: true'));
+    ac.usePlayit(false);
+    ac._test.keepTcpBusy();
+    assert.equal(read(), before);
+    for (const own of ['EnableWeatherFx: false\n', 'RconPort: 9690\n']) { // the user's own false, or no such line (the default differs per version)
+      fs.writeFileSync(file, own);
+      ac.usePlayit(true); ac._test.keepTcpBusy();
+      assert.match(read(), /^EnableWeatherFx: false/m);
+      ac.usePlayit(false); ac._test.keepTcpBusy();
+      assert.equal(read(), own);
+    }
+  } finally { for (const [p, data] of saved) fs.writeFileSync(p, data); fs.rmSync(file, { force: true }); }
+});
+
 // Fake AssettoServer RCON: framing as in its PacketReader/PacketWriter (rcon = true).
 function fakeRcon(password, { reply = true, emptyFirst = false } = {}) {
   const got = [];

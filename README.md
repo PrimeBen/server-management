@@ -199,7 +199,7 @@ Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der S
 
 Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server liefen bisher das Update im Panel, der Start von MX Bikes mit Session-Wechsel, Assetto Corsa mit einem Mitfahrer und der Discord-Bot mit Backup. Die Tests liefen dort einmal mit 2.4.0 (3 Fehler, in 2.4.1 korrigiert, noch nicht nachgeprüft). Noch offen:
 
-- Verbindungsabbrüche bei Assetto Corsa nach einigen Minuten, Ursache noch unbekannt.
+- Verbindungsabbrüche bei Assetto Corsa hinter playit.gg: Der playit-Agent schließt stille TCP-Verbindungen. Die Korrektur (`EnableWeatherFx` ist hinter playit aus, damit ohne Regen und weiche Wetterwechsel) ist noch nicht auf dem echten Server geprüft.
 - Ob der MX-Bikes-Server den Mod-Ordner aus `mxbikes.ini` liest, ist offen. Einen Schalter „Mods an“ gibt es in der Datei nicht.
 - Live-Timing und Remote-Admin sind gegen einen nachgebauten Server geprüft, nicht gegen den echten.
 - playit.gg hat keine offizielle Schnittstelle. Das Panel nutzt die des Agents und ist nur gegen einen nachgebauten Server getestet, nicht mit einem echten Konto.

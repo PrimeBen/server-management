@@ -271,13 +271,28 @@ function downloadAllowed(url) {
 }
 
 // RconPort lives in cfg/extra_cfg.yml (AssettoServer writes a full default file if it is missing).
-function writeRconPort(port) {
-  const file = cfgPath('extra_cfg.yml');
-  let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch {} // no file: empty text
-  const line = `RconPort: ${port}`;
-  const out = /^RconPort:.*$/m.test(text) ? text.replace(/^RconPort:.*$/m, line) : text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n';
-  if (out !== text) fs.writeFileSync(file, out);
+const readExtra = () => { try { return fs.readFileSync(cfgPath('extra_cfg.yml'), 'utf8'); } catch { return ''; } }; // no file: empty text
+function writeExtra(key, value) {
+  const text = readExtra();
+  const re = new RegExp(`^${key}:.*$`, 'm');
+  const line = `${key}: ${value}`;
+  const out = re.test(text) ? text.replace(re, line) : text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n';
+  if (out !== text) fs.writeFileSync(cfgPath('extra_cfg.yml'), out);
+}
+
+// The playit agent closes a TCP connection after 60 s without data in either direction, without logging it.
+// While driving, Assetto uses UDP only, so everybody was dropped at once. Without WeatherFX, AssettoServer sends the
+// sun angle over TCP every second, which keeps the connection busy. The old value comes back when playit is off;
+// it stands in a comment on the same line ("-": there was no such line), so it travels with config backups.
+function keepTcpBusy() {
+  const text = readExtra();
+  if (state().playit) {
+    const cur = text.match(/^EnableWeatherFx:[ \t]*(\w+)/m)?.[1];
+    if (cur !== 'false') writeExtra('EnableWeatherFx', `false # Panel, vor playit: ${cur || '-'}`);
+    return;
+  }
+  const out = text.replace(/^EnableWeatherFx: false # Panel, vor playit: (\S+)(\r?\n|$)/m, (m, old, nl) => (old === '-' ? '' : `EnableWeatherFx: ${old}${nl}`));
+  if (out !== text) fs.writeFileSync(cfgPath('extra_cfg.yml'), out);
 }
 
 // A port that something else already listens on (usually an old AssettoServer that is still running): the server would
@@ -322,7 +337,8 @@ function launch(c, rp = rconPort()) {
     proc.push('[Panel] Admin-Passwort war leer und wurde gesetzt (siehe Einstellungen).'); // never into the log: it goes out through the API and SSE
   }
   saveState({ rconPort: rp });
-  writeRconPort(rp);
+  writeExtra('RconPort', rp);
+  keepTcpBusy();
   const { ramMb } = resources.get('assetto');
   proc.start(...resources.wrap('assetto', path.join(dir(), BIN), [], proc.push), {
     cwd: dir(),
@@ -908,5 +924,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { parseLap, busyPorts, urls, limits, rcon, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
+  _test: { parseLap, busyPorts, urls, limits, rcon, keepTcpBusy, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
 };
