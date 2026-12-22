@@ -61,6 +61,9 @@ test('wiring: the MX Bikes start route gets startGame from the shared routes and
   await routes['get /api/g/:id']({ params: { id: 'assetto' } }, res);
   assert.equal(out.checks.installed, false);
   assert.deepStrictEqual(out.settings.map(x => x.key), ['version']);
+  await routes['get /api/g/:id']({ params: { id: 'beammp' } }, res);
+  assert.deepStrictEqual(out.settings.map(x => x.key), ['authKey']);
+  assert.deepStrictEqual(out.guide.map(s => s.ok), [false, false, false]);
   await routes['get /api/g/:id']({ params: { id: 'minecraft' } }, res);
   assert.deepStrictEqual(out.settings.map(x => x.key), ['mcVersion']);
 });

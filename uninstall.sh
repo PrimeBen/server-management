@@ -18,6 +18,10 @@ rm -rf /etc/systemd/system/mxb-panel.service.d
 systemctl daemon-reload
 echo "Dienst entfernt. Laufende Spielserver wurden mit dem Panel beendet."
 
+systemctl disable --now mxb-upload-shaper 2>/dev/null || true
+rm -f /usr/local/sbin/mxb-upload-shaper /etc/systemd/system/mxb-upload-shaper.service
+systemctl daemon-reload
+
 SYSCTL_FILE=/etc/sysctl.d/99-server-management.conf
 if [ -f "$SYSCTL_FILE" ] && ask "Netzwerk-Einstellungen ($SYSCTL_FILE) entfernen?"; then
   rm -f "$SYSCTL_FILE"
@@ -25,11 +29,11 @@ if [ -f "$SYSCTL_FILE" ] && ask "Netzwerk-Einstellungen ($SYSCTL_FILE) entfernen
 fi
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active" \
-   && ask "Firewall-Regeln von install.sh entfernen (Panel-Port $PANEL_PORT, 54210, 25565, 9600, 8081)? Spielserver anderer Programme auf diesen Ports verlieren dann ihre Freigabe."; then
+   && ask "Firewall-Regeln von install.sh entfernen (Panel-Port $PANEL_PORT, 54210, 25565, 9600, 8081, 30814)? Spielserver anderer Programme auf diesen Ports verlieren dann ihre Freigabe."; then
   for NET in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
     ufw delete allow from "$NET" to any port "$PANEL_PORT" proto tcp || true
   done
-  for R in 54210/udp 54210/tcp 25565/tcp 9600 8081/tcp; do ufw delete allow "$R" || true; done
+  for R in 54210/udp 54210/tcp 25565/tcp 9600 8081/tcp 30814; do ufw delete allow "$R" || true; done
 fi
 
 echo

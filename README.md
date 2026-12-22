@@ -1,6 +1,6 @@
 # Server Management
 
-Ein Web-Panel für eigene Spielserver auf einem Ubuntu-Rechner: MX Bikes, Minecraft (Fabric) und Assetto Corsa. Gedacht für ein paar Freunde, die zusammen spielen wollen, ohne einen Server zu mieten. Alles läuft im Browser und ist auf Deutsch.
+Ein Web-Panel für eigene Spielserver auf einem Ubuntu-Rechner: MX Bikes, Minecraft (Fabric), Assetto Corsa und BeamMP (BeamNG.drive). Gedacht für ein paar Freunde, die zusammen spielen wollen, ohne einen Server zu mieten. Alles läuft im Browser und ist auf Deutsch.
 
 ![Server-Seite von MX Bikes im hellen Design](docs/screenshots/mxbikes-server.png)
 
@@ -16,12 +16,13 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 - MX Bikes: Der Dedicated Server ist ein Windows-Programm, das Panel startet ihn mit Wine ohne Bildschirm. Strecken und Bikes von mxb-mods.com suchst du mit Bild und lädst sie mit einem Klick. Die Standardstrecken des Spiels kannst du direkt in die Rotation nehmen, die Bikes sind nach Klasse sortiert. Rotation, erlaubte Bikes, Wetter und Regeln stellst du im Panel ein. Live-Timing zeigt, wer fährt. Unter „Ablauf“ wählst du nur freies Training oder Sessions mit Qualifikation und Rennen.
 - Minecraft (Fabric): Die Version wählst du schon vor der Installation. Mods kommen von Modrinth. Das Panel erkennt Updates und aktualisiert auf Wunsch alle auf einmal. Eigene Mods lädst du als `.jar` oder als ZIP hoch. Die Seite „Welt & Regeln“ zeigt Spielregeln, Datapacks und Server-Einstellungen. Dazu kommen tägliche Backups, Whitelist, OP, Kicken und Bannen. Von Exaroton ziehst du Welt und Mod-Configs per ZIP um ([docs/exaroton-import.md](docs/exaroton-import.md)).
 - Assetto Corsa mit [AssettoServer](https://github.com/compujuckel/AssettoServer). Ein kleines PC-Programm packt deine Autos und Strecken für den Server zusammen. Das Rennen stellst du im Panel zusammen. Mehr Plätze, als die Strecke Boxen hat, speichert es nicht.
+- BeamMP, der Mehrspieler-Mod für BeamNG.drive. Karte, Spielerzahl und Autos pro Spieler stellst du im Panel ein, Mods lädst du als ZIP hoch, und deine Freunde bekommen sie beim Beitreten automatisch. Du brauchst einen kostenlosen AuthKey ([docs/spiele.md](docs/spiele.md#beammp-beamngdrive)).
 - Erreichbar ohne Portfreigabe über [playit.gg](https://playit.gg) oder über den Router per UPnP. Bei playit wählst du den Standort, legst eigene Tunnel an (z. B. für Dynmap) und siehst Ping, Schwankung und Verluste. „Verbindung prüfen“ sagt in einem Satz, was klappt und was nicht.
 - Konsole, Admin-Knöpfe, Neustart nach Absturz, Start beim Hochfahren und ein Zeitplan pro Spiel.
 - CPU-Kerne und RAM pro Spiel begrenzen. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch, dazu Temperaturen von CPU, RAM, Platten, Mainboard und GPU, soweit die Maschine sie meldet (unter Windows über LibreHardwareMonitor).
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).
-- Tägliche Backups: Minecraft-Welt, bei MX Bikes und Assetto die Konfiguration. Download, Wiederherstellen und Löschen im Panel.
+- Tägliche Backups: Minecraft-Welt, bei MX Bikes, Assetto und BeamMP die Konfiguration. Download, Wiederherstellen und Löschen im Panel.
 - Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel, Statusmeldungen (Start und Stopp verschwinden nach etwa zwei Stunden), Rennergebnisse und Backup-Meldungen in eigenen Kanälen, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
 
 ## Voraussetzungen
@@ -50,6 +51,7 @@ Einstellungen gibst du als Umgebungsvariable vor dem Skript mit, zum Beispiel `s
 |---|---|
 | `PANEL_PORT` | Port des Panels statt 8095. Ohne Angabe bleibt der Port der letzten Installation. |
 | `TUNE_NETWORK=0` | Lässt die Netzwerk-Einstellungen (sysctl) aus. |
+| `UPLOAD_MBIT=40` | Teilt den Upload auf: Spielverkehr zuerst, Mod-Downloads bekommen den Rest. Trag deinen gemessenen Upload in Mbit/s ein. `0` schaltet es wieder aus. |
 | `ALLOW_ROOT=1` | Erlaubt den Betrieb als root. Nicht empfohlen. |
 
 Danach im Browser `http://<server-ip>:8095` öffnen, anmelden, oben rechts das Spiel wählen und „Alles einrichten“ drücken. Klappt ein Schritt nicht, steht dort warum, und darunter gibt es die Schritte von Hand.
@@ -62,6 +64,7 @@ Danach im Browser `http://<server-ip>:8095` öffnen, anmelden, oben rechts das S
 | 54210 UDP und TCP | MX Bikes | für alle |
 | 25565 TCP | Minecraft | für alle |
 | 9600 UDP und TCP, 8081 TCP | Assetto Corsa, HTTP-Port | für alle |
+| 30814 UDP und TCP | BeamMP | für alle |
 
 Live-Timing (54220) und Remote-Admin (54230) von MX Bikes schaltet das Panel selbst ein, sie müssen nirgends freigegeben werden. Die Regeln legt `install.sh` nur an, wenn `ufw` aktiv ist. Der Router braucht nur eine Weiterleitung, wenn du nicht über playit.gg gehst.
 
@@ -108,10 +111,11 @@ Alles, was zu deiner Installation gehört, liegt im Ordner `data/` neben dem Pan
 | `games/minecraft/` | Server, Welt, Mods und `backups/` |
 | `backups/mxbikes/` | Konfigurations-Backups von MX Bikes |
 | `games/assetto/` | AssettoServer, Autos, Strecken, Rennen und `backups/` (Konfiguration) |
+| `games/beammp/` | BeamMP-Server, Mods, Einstellungen mit AuthKey und `backups/` (Konfiguration) |
 | `playit/` | playit-Agent und sein Schlüssel (`playit.toml`) |
 | `cache/`, `tmp/` | Downloads und Zwischenstände, dürfen weg |
 
-Für ein Backup stoppst du das Panel (`sudo systemctl stop mxb-panel`) und kopierst `data/` an einen sicheren Ort. Auf einem neuen Rechner klonst du das Panel, kopierst `data/` zurück und startest `install.sh`. `panel.json` enthält Geheimnisse, gib das Backup nicht weiter. Die täglichen Backups (Minecraft-Welt, Konfiguration von MX Bikes und Assetto) liegen ebenfalls in `data/` und helfen nicht gegen einen Plattenausfall.
+Für ein Backup stoppst du das Panel (`sudo systemctl stop mxb-panel`) und kopierst `data/` an einen sicheren Ort. Auf einem neuen Rechner klonst du das Panel, kopierst `data/` zurück und startest `install.sh`. `panel.json` enthält Geheimnisse, gib das Backup nicht weiter. Die täglichen Backups (Minecraft-Welt, Konfiguration von MX Bikes, Assetto und BeamMP) liegen ebenfalls in `data/` und helfen nicht gegen einen Plattenausfall.
 
 ## Deinstallieren
 
@@ -187,19 +191,20 @@ Fehlt der Befehl `taskset` (Paket `util-linux`), steht ein Hinweis in der Konsol
 
 ## Weitere Spiele
 
-Minecraft und Assetto Corsa haben jeweils eigenen Start und Stopp, eine Konsole, Einstellungen und Inhalte. Mehrere Server laufen gleichzeitig, solange sie verschiedene Ports haben. Java-Versionen, Mods und den Weg der Autos und Strecken zum Server beschreibt [docs/spiele.md](docs/spiele.md).
+Minecraft, Assetto Corsa und BeamMP haben jeweils eigenen Start und Stopp, eine Konsole, Einstellungen und Inhalte. Mehrere Server laufen gleichzeitig, solange sie verschiedene Ports haben. Java-Versionen, Mods und den Weg der Autos und Strecken zum Server beschreibt [docs/spiele.md](docs/spiele.md).
 
 ## Erreichbar machen: playit.gg oder Router
 
-Bei jedem Spiel gibt es den Block „Erreichbarkeit“. Über playit.gg klickst du einmal auf „Mit playit.gg verbinden“, öffnest den Link und bestätigst im kostenlosen playit-Konto. Danach legt das Panel die Tunnel selbst an und zeigt die Adresse für das Spiel. Das klappt auch ohne Portfreigabe und ohne eigene IPv4-Adresse. Kostenlos gehen MX Bikes (UDP) und Minecraft. Assetto Corsa braucht TCP, das gibt es bei playit nur mit Premium. Die Alternative ist der Router, per UPnP oder von Hand mit der Anleitung im Panel.
+Bei jedem Spiel gibt es den Block „Erreichbarkeit“. Dort wählst du „Über playit.gg“ oder „Über den Router“, das Panel merkt sich die Wahl für jedes Spiel einzeln. Über playit.gg klickst du einmal auf „Mit playit.gg verbinden“, öffnest den Link und bestätigst im kostenlosen playit-Konto. Danach legt das Panel die Tunnel selbst an und zeigt die Adresse für das Spiel. Das klappt auch ohne Portfreigabe und ohne eigene IPv4-Adresse. Kostenlos gehen MX Bikes (UDP) und Minecraft. Assetto Corsa und BeamMP brauchen TCP, das gibt es bei playit nur mit Premium. Die Alternative ist der Router, per UPnP oder von Hand mit der Anleitung im Panel.
 
-Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der Serverliste im Spiel. Verbindet euch direkt über die angezeigte Adresse.
+Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der Serverliste im Spiel, BeamMP bleibt dort privat. Verbindet euch direkt über die angezeigte Adresse.
 
 ## Noch nicht geprüft
 
 Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server liefen bisher das Update im Panel, der Start von MX Bikes mit Session-Wechsel, Assetto Corsa mit einem Mitfahrer und der Discord-Bot mit Backup. Die Tests liefen dort einmal mit 2.4.0 (3 Fehler, in 2.4.1 korrigiert, noch nicht nachgeprüft). Noch offen:
 
 - Verbindungsabbrüche bei Assetto Corsa hinter playit.gg: Der playit-Agent schließt stille TCP-Verbindungen. Die Korrektur (`EnableWeatherFx` ist hinter playit aus, damit ohne Regen und weiche Wetterwechsel) ist noch nicht auf dem echten Server geprüft.
+- BeamMP: Der Server lief noch nicht unter dem Panel, weder direkt noch hinter playit.gg. Einstellungen und Protokoll stammen aus dem Quellcode von BeamMP 3.9.3, getestet ist mit Attrappen. Offen ist auch, ob playit.gg Spieler trennt, die länger als 60 Sekunden an einer Karte laden.
 - Ob der MX-Bikes-Server den Mod-Ordner aus `mxbikes.ini` liest, ist offen. Einen Schalter „Mods an“ gibt es in der Datei nicht.
 - Live-Timing und Remote-Admin sind gegen einen nachgebauten Server geprüft, nicht gegen den echten.
 - playit.gg hat keine offizielle Schnittstelle. Das Panel nutzt die des Agents und ist nur gegen einen nachgebauten Server getestet, nicht mit einem echten Konto.

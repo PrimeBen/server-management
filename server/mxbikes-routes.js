@@ -498,6 +498,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       const result = {
         port: store.get().gamePort, ips: game.checks().ips,
         upnp: !!(r.playit || r.router), external: r.playit ? r.address : r.router?.external, cgnat: !!r.router?.cgnat,
+        pick: store.get().reachVia?.mxbikes,
       };
       step('port', r.state, r.note);
 

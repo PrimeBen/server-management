@@ -46,7 +46,7 @@ test('events: logging out the others ends their live connection; init carries ev
     const ended = new Promise(r => { stream.on('data', d => { text += d; }); stream.on('end', r); });
     await new Promise(r => setTimeout(r, 100));
     const init = JSON.parse(text.match(/event: init\ndata: (.*)\n/)[1]);
-    assert.deepEqual(Object.keys(init.games).sort(), ['assetto', 'minecraft', 'mxbikes']);
+    assert.deepEqual(Object.keys(init.games).sort(), ['assetto', 'beammp', 'minecraft', 'mxbikes']);
     await req('POST', '/api/settings/logout-others', { cookie: mine });
     await Promise.race([ended, new Promise((_, rej) => setTimeout(() => rej(new Error('stream still open')), 2000))]);
 

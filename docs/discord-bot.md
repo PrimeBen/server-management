@@ -11,7 +11,7 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. D
 | Unterbefehl | Wer | Wirkung |
 | --- | --- | --- |
 | `/<spiel> status` | alle, oder nur Erlaubte | läuft oder gestoppt, seit wann, Fahrerzahl |
-| `/<spiel> spieler` | wie Status | wer gerade online ist (bei Minecraft und Assetto aus der Spielerliste, bei MX Bikes mit Startnummer) |
+| `/<spiel> spieler` | wie Status | wer gerade online ist (bei Minecraft, Assetto und BeamMP aus der Spielerliste, bei MX Bikes mit Startnummer) |
 | `/<spiel> start` | nur Erlaubte | startet den Server |
 | `/<spiel> stop` | nur Erlaubte | fragt mit den Knöpfen „Ja, stoppen“ und „Abbrechen“ nach |
 | `/<spiel> restart` | nur Erlaubte | stoppt, wartet, startet |
@@ -21,7 +21,7 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. D
 | `/<spiel> adresse` | wie Status | Adresse zum Beitreten, nie das Passwort |
 | `/minecraft backup` | nur Erlaubte | legt ein Backup der Welt an |
 | `/minecraft whitelist <aktion> <name>` | nur Erlaubte | Spieler hinzufügen oder entfernen |
-| `/backup anlegen <spiel>` | nur Erlaubte | legt ein Backup an (Minecraft: Welt, MX Bikes und Assetto: Konfiguration); das Ergebnis geht auch in den Backup-Kanal |
+| `/backup anlegen <spiel>` | nur Erlaubte | legt ein Backup an (Minecraft: Welt, MX Bikes, Assetto und BeamMP: Konfiguration); das Ergebnis geht auch in den Backup-Kanal |
 | `/backup liste <spiel>` | nur Erlaubte | die letzten Backups |
 | `/panel status` | wie Status | Auslastung und Laufzeit des Panels |
 | `/gratis` | wie Status | aktuell kostenlose Spiele bei Epic und Steam |
@@ -47,7 +47,7 @@ Unter Einstellungen → Discord-Bot → **Befehlskanäle** trägst du die Kanal-
 
 Unter Einstellungen → Discord-Bot gibt es **Kanal-ID für Rennergebnisse** und **Kanal-ID für Backup-Meldungen**. Bleibt der Backup-Kanal leer, gehen die Backups in den Ergebnis-Kanal. Im Backup-Kanal meldet der Bot jedes Backup (Minecraft, MX Bikes, Assetto) mit Ergebnis oder Fehler, Wiederherstellen und Löschen sowie Warnungen (Platte unter 2 GB frei, Konfiguration geändert, aber seit über 48 Stunden kein Backup). Ein gleicher Fehler beim automatischen Backup kommt nur einmal pro Tag, eine Warnung nur einmal, bis sie vorbei ist.
 
-Bei MX Bikes und Assetto hängt die Konfiguration als Textdatei an, Passwörter und Schlüssel sind durch `***` ersetzt (das Backup selbst bleibt vollständig). **Der Anhang enthält trotzdem Namen und GUIDs aus der Startliste und Servereinstellungen: nimm als Backup-Kanal einen, den nur du und deine Admins sehen.** Bei Minecraft gibt es nur die Meldung. In den Ergebnis-Kanal kommt das Ergebnis jeder MX-Bikes-Session aus dem Live-Timing: Reihenfolge nach Runden und Zeit der letzten Runde, im Training nach bester Runde, nicht die Wertung des Spiels. Assetto Corsa meldet keine Ergebnisse, weil die Konsole kein Session-Ende ausgibt. Der Bot braucht in beiden Kanälen **Nachrichten senden** und **Links einbetten**, im Backup-Kanal auch **Dateien anhängen**. Sind beide Felder leer, ist alles aus. Nicht gegen echtes Discord getestet.
+Bei MX Bikes, Assetto und BeamMP hängt die Konfiguration als Textdatei an, Passwörter und Schlüssel sind durch `***` ersetzt (das Backup selbst bleibt vollständig). **Der Anhang enthält trotzdem Namen und GUIDs aus der Startliste und Servereinstellungen: nimm als Backup-Kanal einen, den nur du und deine Admins sehen.** Bei Minecraft gibt es nur die Meldung. In den Ergebnis-Kanal kommt das Ergebnis jeder MX-Bikes-Session aus dem Live-Timing: Reihenfolge nach Runden und Zeit der letzten Runde, im Training nach bester Runde, nicht die Wertung des Spiels. Assetto Corsa meldet keine Ergebnisse, weil die Konsole kein Session-Ende ausgibt. Der Bot braucht in beiden Kanälen **Nachrichten senden** und **Links einbetten**, im Backup-Kanal auch **Dateien anhängen**. Sind beide Felder leer, ist alles aus. Nicht gegen echtes Discord getestet.
 
 ## Statusmeldungen in einen Kanal
 

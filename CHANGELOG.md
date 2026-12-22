@@ -2,6 +2,11 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.5.0 (22.12.2026)
+
+- Erreichbarkeit: Bei jedem Spiel wählst du jetzt „Über playit.gg“ oder „Über den Router“. Das Panel merkt sich die Wahl und hält sich auch bei „Alles einrichten“ daran. Ohne Wahl bleibt es wie bisher: playit.gg, wenn verbunden, sonst der Router.
+- Neu: BeamMP (BeamNG.drive). Installieren, starten, Einstellungen, Mods und Karten als ZIP, Spielerliste, Kicken, Hinweis auf neue Versionen, Backups der Einstellungen und Discord-Befehle (`/beammp`) wie bei den anderen Spielen. Der Server braucht einen kostenlosen AuthKey von keymaster.beammp.com. Den Tunnel bei playit.gg (TCP und UDP, braucht Premium) legt das Panel selbst an. Damit es flüssig läuft, schätzt das Panel den nötigen Upload, zeigt die Größe der Mods und bremst auf Wunsch Mod-Downloads, solange jemand fährt. `sudo UPLOAD_MBIT=<Upload> bash install.sh` teilt den Upload so auf, dass Spielverkehr vor Downloads geht (Standard aus). Nicht gegen einen echten BeamMP-Server getestet.
+
 ## 2.4.3 (22.12.2026)
 
 - Discord-Bot: „Server gestartet“ und „Server gestoppt“ verschwinden nach etwa zwei Stunden aus dem Statuskanal. Abstürze bleiben stehen. Der Bot braucht dort das Recht „Nachrichtenverlauf lesen“.

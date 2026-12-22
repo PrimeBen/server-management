@@ -134,7 +134,7 @@ function renderPower() {
   $('#plateNum').textContent = currentGame === 'mxbikes' ? mxPort : GAME_PLATE[currentGame] || '';
 }
 let running = false, mxPort = 54210, sseDown = false;
-const GAME_PLATE = { minecraft: 'MC', assetto: 'AC' };
+const GAME_PLATE = { minecraft: 'MC', assetto: 'AC', beammp: 'BM' };
 const jobs = new Map();
 const JOB_SAY = { fertig: 'fertig', fehler: 'fehlgeschlagen', entpackt: 'wird entpackt', 'lädt': 'läuft' };
 // Screen readers hear only state changes; the visible list is rebuilt on every progress tick.
@@ -270,7 +270,7 @@ function route() {
   const g = key.match(/^g\/(\w+)(?:\/(overview|settings|world|content|backups|files))?\/?$/);
   if (g && games.some(x => x.id === g[1])) {
     let sec = g[2] || 'overview';
-    if ((sec === 'world' || sec === 'files') && g[1] !== 'minecraft' || sec === 'backups' && !['minecraft', 'assetto'].includes(g[1])) sec = 'overview';
+    if ((sec === 'world' || sec === 'files') && g[1] !== 'minecraft' || sec === 'backups' && !['minecraft', 'assetto', 'beammp'].includes(g[1])) sec = 'overview';
     const want = `#g/${g[1]}/${sec}`;
     if (location.hash !== want) history.replaceState(null, '', want);
     return routeGame(g[1], sec);
@@ -354,11 +354,11 @@ function renderSetupJob(j) {
     <p>Der Server ist eingerichtet, aber von außen kommt niemand drauf. Dein Anschluss hat keine eigene öffentliche IPv4-Adresse (CGNAT oder DS-Lite, häufig bei Kabel und Glasfaser). Verbinde unten unter „Erreichbarkeit“ playit.gg. Oder frag deinen Anbieter nach einer öffentlichen IPv4-Adresse („Dual Stack“, oft kostenlos) und drück danach noch mal auf „Alles einrichten“.</p>` : `
     <p>Fertig. Im Spiel findest du den Server im Serverbrowser unter seinem Namen. Wenn das nicht klappt, startest du MX Bikes in Steam mit der Startoption <code>-directconnect</code> und dieser Adresse (nur die IP, kein Name):</p>
     <p class="addr">${esc(host.includes(":") ? host : `${host}:${r.port}`)}</p>
-    ${r.upnp ? '' :'<p>Das Panel konnte den Port nicht selbst freigeben. Die Anleitung für deinen Router steht unten unter „Port freigeben“. Bei einer FRITZ!Box reicht oft: unter „Internet“ → „Freigaben“ beim Server „Selbstständige Portfreigaben erlauben“ anhaken und noch mal auf „Alles einrichten“ drücken. Ohne Router geht es mit playit.gg unter „Erreichbarkeit“.</p>'}
+    ${r.upnp ? '' : r.pick === 'playit' ? '<p>Über playit.gg hat es nicht geklappt, den Grund siehst du oben. Unter „Erreichbarkeit“ kannst du es noch mal versuchen oder auf den Router umstellen.</p>' : '<p>Das Panel konnte den Port nicht selbst freigeben. Die Anleitung für deinen Router steht unten unter „Port freigeben“. Bei einer FRITZ!Box reicht oft: unter „Internet“ → „Freigaben“ beim Server „Selbstständige Portfreigaben erlauben“ anhaken und noch mal auf „Alles einrichten“ drücken. Ohne Router geht es mit playit.gg unter „Erreichbarkeit“.</p>'}
     ${j.steps.find(x => x.key === 'start')?.state === 'ok'
       ? '<p>Der Server läuft. Weitere Strecken gibt es unter <a href="#mods">Mods finden</a>.</p>'
       : '<p>Als Nächstes: Unter <a href="#mods">Mods finden</a> eine Strecke installieren, unter <a href="#installed">Auf dem Server</a> anhaken und auf „Starten“ drücken.</p>'}`;
-  if (!r.upnp) {
+  if (!r.upnp && r.pick !== 'playit') {
     $('#manual').open = true;
     document.querySelector('.step[data-step="ports"]').open = true;
   }
@@ -1180,11 +1180,12 @@ function routeGame(id, sec) {
   selectGame(id);
   setGearCurrent(false);
   const g = games.find(x => x.id === id);
-  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'minecraft' ? 'Mods' : 'Autos & Strecken'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['files', 'Dateien']] : id === 'assetto' ? [['backups', 'Backups']] : [])]
+  $('#navG').innerHTML = [['overview', 'Übersicht'], ['settings', 'Einstellungen'], ...(id === 'minecraft' ? [['world', 'Welt & Regeln']] : []), ['content', id === 'assetto' ? 'Autos & Strecken' : 'Mods'], ...(id === 'minecraft' ? [['backups', 'Backups'], ['files', 'Dateien']] : [['backups', 'Backups']])]
     .map(([k, n]) => `<a href="#g/${id}/${k}" ${k === sec ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-g'; });
   document.querySelectorAll('#view-g [data-sec]').forEach(el => { el.hidden = el.dataset.sec !== sec; });
   $('#gTitle').textContent = g.name;
+  $('#gCmdInput').placeholder = id === 'beammp' ? 'Befehl, z. B. say Hallo zusammen' : 'Befehl …';
   setLog($('#gConsole'), []);
   gSec = sec;
   loadGame(true);
@@ -1271,7 +1272,8 @@ async function loadPlayers(fresh) {
   if (fresh) showLoading($('#gPlayers'));
   try { list = await api(`/api/g/${currentGame}/players`); }
   catch (e) { return setHTML($('#gPlayers'), `<li class="empty err">Spielerliste nicht abrufbar: ${esc(e.message)}</li>`); }
-  const acts = currentGame === 'minecraft' ? n => `<span class="row-actions"><button class="link" data-act="op" data-name="${esc(n)}">OP geben</button><button class="btn small" data-act="kick" data-name="${esc(n)}">Kicken</button><button class="btn small danger" data-act="ban" data-name="${esc(n)}">Sperren</button></span>` : () => '';
+  const acts = currentGame === 'minecraft' ? n => `<span class="row-actions"><button class="link" data-act="op" data-name="${esc(n)}">OP geben</button><button class="btn small" data-act="kick" data-name="${esc(n)}">Kicken</button><button class="btn small danger" data-act="ban" data-name="${esc(n)}">Sperren</button></span>`
+    : currentGame === 'beammp' ? n => `<span class="row-actions"><button class="btn small" data-act="kick" data-name="${esc(n)}">Kicken</button></span>` : () => '';
   setHTML($('#gPlayers'), list.length ? list.map(p => `<li><span class="name">${esc(p.name)}</span><span class="cat">${esc(p.car || '')}</span>${acts(p.name)}</li>`).join('')
     : `<li class="empty">${gameStatus[currentGame]?.running ? 'Gerade ist niemand online.' : 'Der Server läuft nicht.'}</li>`);
 }
@@ -1300,17 +1302,27 @@ $('#gSettings').addEventListener('submit', async e => {
   e.preventDefault();
   const values = {};
   for (const el of e.target.elements) if (el.name) values[el.name] = el.type === 'checkbox' ? String(el.checked) : el.value;
-  try { await post(`/api/g/${currentGame}/settings`, { values }); setState($('#gSetState'), 'Gespeichert', 'ok'); }
+  const id = currentGame;
+  try {
+    await post(`/api/g/${id}/settings`, { values });
+    if (id === 'beammp') { // the AuthKey leaves the field, its hint says "Gesetzt"
+      const d = await api(`/api/g/${id}`);
+      if (id !== currentGame) return;
+      renderSettings(d.settings, true);
+    }
+    setState($('#gSetState'), 'Gespeichert', 'ok');
+  }
   catch (err) { setState($('#gSetState'), err.message, 'bad'); }
 });
 
 const UPLOAD_HINT = {
+  beammp: 'Autos, Karten und andere BeamNG-Mods als .zip, auch mehrere auf einmal, z. B. von beamng.com. Nicht entpacken: BeamMP gibt die Datei so an deine Freunde weiter, sie laden sie beim Beitreten automatisch. Eine Karte wählst du danach unter „Einstellungen“.',
   assetto: 'Auto- oder Strecken-Mods als .zip, .7z oder .rar, z. B. von assettoworld.com. Das Panel behält nur, was der Server braucht. Die ZIP vom PC-Programm und Content-Manager-Pakete gehen auch.',
   minecraft: 'Eigene Mods als .jar, mehrere auf einmal, oder eine .zip mit vielen Mods. Aus einer ZIP nimmt das Panel alle .jar-Dateien, auch aus Unterordnern. Es müssen Fabric-Mods für dieselbe Minecraft-Version sein.',
 };
 // ['Auto: a', 'Auto: b', 'Strecke: c', 'Übersprungen: d'] -> short text, the full list only when it is short
 function summarise(list) {
-  if (list.length <= 4) return list.join(', ');
+  if (list.length <= 4 || currentGame === 'beammp') return list.join(', ');
   const n = p => list.filter(x => x.startsWith(p)).length;
   const skipped = list.filter(x => x.startsWith('Übersprungen')).map(x => x.slice(14));
   return `${n('Auto')} Autos, ${n('Strecke')} Strecken${skipped.length ? `. Übersprungen (ungültiger Ordnername): ${skipped.join(', ')}` : ''}`;
@@ -1323,11 +1335,12 @@ function renderContent(d, mode) {
   $('#acPc').hidden = d.id !== 'assetto';
   if (!$('#gLineup').hidden && mode) loadLineup(mode === 'fresh');
   setHTML($('#gUploadTitle'), d.id === 'assetto'
-    ? 'Mods hinzufügen <a class="btn small" href="https://www.assettoworld.com/" target="_blank" rel="noopener">assettoworld.com öffnen</a>' : 'Mods hinzufügen');
+    ? 'Mods hinzufügen <a class="btn small" href="https://www.assettoworld.com/" target="_blank" rel="noopener">assettoworld.com öffnen</a>'
+    : d.id === 'beammp' ? 'Mods hinzufügen <a class="btn small" href="https://www.beamng.com/resources/" target="_blank" rel="noopener">beamng.com öffnen</a>' : 'Mods hinzufügen');
   $('#gSearch').hidden = !d.can.search;
   mcModsShow(d, mode);
   $('#gUploadHint').textContent = UPLOAD_HINT[d.id] || 'Datei hochladen';
-  $('#gFile').multiple = d.id === 'minecraft';
+  $('#gFile').multiple = d.id !== 'assetto';
   setHTML($('#gContent'), d.content.length ? d.content.map(m => `<li><span class="name">${esc(m.name)}</span><span class="cat">${esc(m.detail || '')}</span><button class="btn small danger" data-gdel="${esc(m.id)}">Löschen</button></li>`).join('')
     : '<li class="empty">Noch nichts installiert.</li>');
   if (d.can.search && !$('#gGrid').childElementCount) gSearch();
@@ -1681,8 +1694,7 @@ function playitBlock(p, id, info) {
     const again = c?.state === 'abgelaufen' || c?.state === 'fehler';
     return `${c?.state === 'abgelaufen' ? '<p class="err">Der Link ist abgelaufen, bevor du ihn bestätigt hast.</p>' : ''}
       ${c?.state === 'fehler' ? `<p class="err">${esc(c.error)}</p>` : ''}
-      <div class="row"><button class="btn primary" data-claim="${id}">${again ? 'Neuen Link erzeugen' : 'Mit playit.gg verbinden'}</button>
-      <button class="btn" data-mode="router" data-id="${id}">Über den Router</button></div>`;
+      <div class="row"><button class="btn primary" data-claim="${id}">${again ? 'Neuen Link erzeugen' : 'Mit playit.gg verbinden'}</button></div>`;
   }
   const agent = p.agent?.running ? 'Agent läuft' : p.agentStarting ? 'Agent startet …' : 'Agent läuft nicht';
   const mine = c?.state === 'fertig' && c.game === id && !addrs.length ? c.error : '';
@@ -1696,10 +1708,18 @@ function playitBlock(p, id, info) {
     ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Der Port hat sich geändert. Starte den Server neu.</p>' : ''}
     ${addrs.length ? `<ul class="addr-list">${addrs.map(a => `<li><span class="addr">${esc(a)}</span><button class="btn small" data-copy-text="${esc(a)}">Kopieren</button></li>`).join('')}</ul>` : ''}
     ${regionHTML(p)}
-    <div class="row">
-      <button class="btn${addrs.length ? '' : ' primary'}" data-mode="playit" data-id="${id}">${addrs.length ? 'Tunnel prüfen' : 'Über playit.gg'}</button>
-      <button class="btn" data-mode="router" data-id="${id}">Über den Router</button>
-    </div>`;
+    <div class="row"><button class="btn${addrs.length ? '' : ' primary'}" data-mode="playit" data-id="${id}">${addrs.length ? 'Tunnel prüfen' : 'Tunnel anlegen'}</button></div>`;
+}
+// The choice playit.gg or router, the same for every game, and below it only what belongs to the chosen way.
+function wayBlock(p, id) {
+  const via = p.via?.[id], claiming = claimRunning(p.claim) && p.claim.game === id;
+  const chip = (mode, name) => `<button class="chip" aria-pressed="${via === mode}" ${mode === 'playit' && !p.linked && !p.preview ? `data-claim="${id}"` : `data-mode="${mode}" data-id="${id}"`}>${name}</button>`;
+  const note = !via ? 'Noch nichts ausgewählt. Beim Einrichten nimmt das Panel playit.gg, wenn es verbunden ist, sonst den Router.'
+    : p.chosen?.[id] ? '' : 'Das hat das Panel selbst ausgewählt. Klick auf einen Knopf, dann bleibt es dabei.';
+  return `<div class="chips" role="group" aria-label="Verbindungsweg">${chip('playit', 'Über playit.gg')}${chip('router', 'Über den Router')}</div>
+    ${note ? `<p class="muted">${note}</p>` : ''}
+    ${via === 'router' && !claiming ? `<p class="muted">Der Server ist über den Router erreichbar, wenn der Port dort freigegeben ist.</p>
+      <div class="row"><button class="btn" data-mode="router" data-id="${id}">Port im Router freigeben</button></div>` : playitBlock(p, id, p.games?.[id])}`;
 }
 // fresh: true = ask the server, an object = state pushed over SSE, nothing = reuse state younger than 10 s
 // (SSE keeps it current; loadGame and loadSetup call this on every visit).
@@ -1727,8 +1747,8 @@ async function renderReach(fresh) {
     const st = el.querySelector('[data-reach-state]');
     if (st.textContent.startsWith('Panel gerade nicht erreichbar')) setState(st, '');
     setHTML(el.querySelector('.reach-body'), `<h2>Erreichbarkeit</h2>
-      <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${premium ? ' Assetto Corsa braucht bei playit.gg TCP, und das gibt es nur mit Premium.' : ''}</p>
-      ${playitBlock(p, id, p.games?.[id])}
+      <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${premium ? ` ${esc(gData.name)} braucht bei playit.gg TCP, und das gibt es nur mit Premium.` : ''}</p>
+      ${wayBlock(p, id)}
       <div class="reach-more">
         <button class="link" data-check="${id}">Verbindung prüfen</button>
         ${p.linked ? '<button class="link" data-unlink>playit trennen</button>' : ''}
@@ -1780,12 +1800,13 @@ document.addEventListener('click', async e => {
       const r = await post(`/api/g/${b.dataset.id}/reach`, { mode: b.dataset.mode });
       // restart: the server runs on the old port (the server only says so when the port really changed)
       const msg = r.address ? `Erreichbar unter ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
-        : typeof r.router === 'string' ? `Router: ${r.router}` : `Port im Router freigegeben${r.router?.external ? `, Adresse: ${r.router.external}` : ''}`;
-      setState(st, msg, 'ok');
+        : typeof r.router === 'string' ? `Router: ${r.router}` : `Port im Router freigegeben${r.router?.external ? `, Adresse: ${r.router.external}` : ''}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`;
+      if (r.router?.cgnat) setState(st, `Im Router freigegeben, aber dein Anschluss hat keine eigene öffentliche IPv4-Adresse (${r.router.external}). Von außen kommt so niemand drauf. Nimm „Über playit.gg“.`, 'bad');
+      else setState(st, msg, 'ok');
       renderReach(true);
       if (b.dataset.id === 'mxbikes') loadSetup(); else loadGame();
     }
-  } catch (err) { setState(st, err.message, 'bad'); b.disabled = false; }
+  } catch (err) { setState(st, err.message, 'bad'); b.disabled = false; if (b.dataset.mode) renderReach(true); }
 });
 // One timer while a claim runs: ticks the elapsed time every second, asks the server every 3 s
 // (SSE also pushes changes; this covers a dropped event stream and a page opened mid-claim).
@@ -1813,12 +1834,13 @@ async function loadAdmin() {
   ].join('') || '<li class="empty">Noch niemand auf der Whitelist.</li>');
 }
 async function adminAct(act, name) {
+  const mc = currentGame === 'minecraft', st = mc ? $('#gAdminState') : $('#gState'); // the whitelist block is Minecraft only
   try {
     await post(`/api/g/${currentGame}/admin`, { act, name });
-    setState($('#gAdminState'), 'Erledigt', 'ok');
-    setTimeout(loadAdmin, 1500); // the server writes its JSON files a moment later
+    setState(st, mc ? 'Erledigt' : `${name} wird gekickt`, 'ok');
+    setTimeout(mc ? loadAdmin : loadPlayers, 1500); // the server writes its JSON files a moment later
     loadPlayers();
-  } catch (e) { setState($('#gAdminState'), e.message, 'bad'); }
+  } catch (e) { setState(st, e.message, 'bad'); }
 }
 $('#gWlForm').addEventListener('submit', e => { e.preventDefault(); adminAct('whitelist-add', $('#gWlName').value.trim()); });
 $('#gWlForm').addEventListener('click', e => { if (e.target.type === 'button' && e.target.dataset.act) adminAct(e.target.dataset.act, $('#gWlName').value.trim()); });
@@ -1832,7 +1854,7 @@ for (const sel of ['#gWl', '#gPlayers']) {
   });
 }
 
-// ---------- Backups (Minecraft: the world; MX Bikes and Assetto: the configuration) ----------
+// ---------- Backups (Minecraft: the world; the others: the configuration) ----------
 const RESTORE_ASK = { minecraft: 'Die aktuelle Welt durch dieses Backup ersetzen? Von der aktuellen Welt macht das Panel vorher noch ein Backup.',
   other: 'Die aktuellen Einstellungen durch dieses Backup ersetzen? Der Server muss gestoppt sein. Vom jetzigen Stand macht das Panel vorher noch ein Backup. Passwörter stehen im Backup, wie sie waren.' };
 function backupsUi(game, ids) {
@@ -1841,7 +1863,7 @@ function backupsUi(game, ids) {
     const help = $('#gBackupHelp');
     if (help && id !== 'mxbikes') {
       help.dataset.mc ??= help.textContent; // the HTML text is the Minecraft one
-      help.textContent = id === 'minecraft' ? help.dataset.mc : 'Das Panel sichert jeden Tag ab 4 Uhr die Dateien im Ordner cfg (server_cfg.ini, entry_list.ini …), wenn sie sich geändert haben, und behält die letzten 10. Keine Autos, Strecken oder Server-Programme. Wiederherstellen geht nur bei gestopptem Server.';
+      help.textContent = id === 'minecraft' ? help.dataset.mc : id === 'beammp' ? 'Das Panel sichert jeden Tag ab 4 Uhr die Einstellungen samt AuthKey, wenn sie sich geändert haben, und behält die letzten 10. Keine Mods. Wiederherstellen geht nur bei gestopptem Server.' : 'Das Panel sichert jeden Tag ab 4 Uhr die Dateien im Ordner cfg (server_cfg.ini, entry_list.ini …), wenn sie sich geändert haben, und behält die letzten 10. Keine Autos, Strecken oder Server-Programme. Wiederherstellen geht nur bei gestopptem Server.';
     }
     if (fresh) showLoading(box);
     let list = [];
@@ -1985,7 +2007,7 @@ async function loadSettings() {
   $('#resForm').innerHTML = r.games.map(g => `<div class="res-row" data-id="${g.id}">
       <span class="name">${esc(g.name)}</span>
       <label>CPU-Kerne <input type="number" min="0" max="${r.cpus}" value="${g.cores}" data-f="cores"></label>
-      ${g.ram ? `<label>Arbeitsspeicher (MB) <input type="number" min="0" step="256" value="${g.ramMb}" data-f="ramMb"> <span class="muted">${RAM_ZERO[g.id] || ''}</span></label>` : '<span class="muted">RAM lässt sich bei MX Bikes nicht begrenzen</span>'}
+      ${g.ram ? `<label>Arbeitsspeicher (MB) <input type="number" min="0" step="256" value="${g.ramMb}" data-f="ramMb"> <span class="muted">${RAM_ZERO[g.id] || ''}</span></label>` : `<span class="muted">RAM lässt sich bei ${esc(g.name)} nicht begrenzen</span>`}
       <button class="btn" type="button" data-save>Speichern</button>
     </div>`).join('');
 }
@@ -2331,7 +2353,7 @@ function pingTick() {
   if (!seen) { clearInterval(pingTimer); pingTimer = null; return; }
   refreshPing();
 }
-const PT_GAME = { mxbikes: 'MX Bikes', minecraft: 'Minecraft', assetto: 'Assetto Corsa' };
+const PT_GAME = { mxbikes: 'MX Bikes', minecraft: 'Minecraft', assetto: 'Assetto Corsa', beammp: 'BeamMP' };
 const PT_PROTO = { tcp: 'TCP', udp: 'UDP', both: 'TCP+UDP' };
 async function loadTunnels() {
   if (!pingTimer) pingTimer = setInterval(pingTick, 30000);

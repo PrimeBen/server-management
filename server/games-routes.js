@@ -1,5 +1,5 @@
 // Routes shared by all game servers (start/stop, reachability, connection check, autostart, schedule, resources)
-// and the game page of Minecraft and Assetto Corsa. Every module in server/games/ has the same server shape:
+// and the game page of Minecraft, Assetto Corsa and BeamMP. Every module in server/games/ has the same server shape:
 // id, name, proc { events, log, push, status, wasStopped }, start, stop, routerPorts, tunnels, applyPublicPorts,
 // usePlayit, connectHint. MX Bikes has its own pages (mxbikes-routes.js) instead of the generic game page.
 const fs = require('fs');
@@ -16,7 +16,7 @@ const notify = require('./notify');
 
 // Order matters: settings list and CPU-core assignment (resources.js) follow it.
 const GAMES = { mxbikes: require('./games/mxbikes') };
-for (const id of ['minecraft', 'assetto']) {
+for (const id of ['minecraft', 'assetto', 'beammp']) {
   try { GAMES[id] = require(`./games/${id}`); } catch (e) { console.error(`Spiel ${id} nicht geladen: ${e.message}`); }
 }
 // The games with the generic game page; MX Bikes' log and status go out as 'log'/'status' (mxbikes-routes.js).
@@ -44,8 +44,9 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
 
   app.get('/api/games', wrap(() => PAGED.map(g => ({ id: g.id, name: g.name, status: g.proc.status() }))));
 
-  // Where an Assetto Corsa server stands: what is done, what is next.
+  // Where an Assetto Corsa or BeamMP server stands: what is done, what is next.
   function guide(g) {
+    if (g.guide) return g.guide();
     if (!g.lineup) return null;
     const c = g.checks();
     const l = c.installed ? g.lineup() : { tracks: [], cars: [], slots: 0 };
@@ -64,8 +65,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     const checks = g.checks();
     return {
       id: g.id, name: g.name, checks, updateHint: checks.installed && g.updateHint ? g.updateHint() : null, status: g.proc.status(), log: g.proc.log,
-      // before the install only the version choice, so the first install already gets the wanted one
-      settings: checks.installed ? g.settingsFields() : g.settingsFields().filter(x => /^(version|mcVersion)$/.test(x.key)),
+      // before the install only the version choice, so the first install already gets the wanted one, and BeamMP's AuthKey, without which it can't start
+      settings: checks.installed ? g.settingsFields() : g.settingsFields().filter(x => /^(version|mcVersion|authKey)$/.test(x.key)),
       content: checks.installed && g.content?.list ? g.content.list() : [],
       can: { search: !!g.content?.search, upload: !!g.content?.upload, laps: !!g.laps },
       tunnels: g.tunnels(), playit: p, routerPorts: g.routerPorts(),
@@ -146,7 +147,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     if (!g.content?.upload) throw new Error('Hochladen gibt es für dieses Spiel nicht');
     // an upload that stops sending is cut after 2 minutes; unpacking sends nothing for a while, so the timer ends after the body
     req.setTimeout(120e3, () => req.destroy());
-    const file = await receive(req, req.query.name || 'upload.tar.gz', g.id === 'assetto' ? 12e9 : 512e6);
+    const file = await receive(req, req.query.name || 'upload.tar.gz', g.id === 'minecraft' ? 512e6 : 12e9);
     req.setTimeout(0);
     try { return await g.content.upload(file, String(req.query.name || '')); }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
@@ -230,6 +231,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     for (const p of list) (out[p.port] ||= []).push(p.proto.toUpperCase());
     return out;
   };
+  let closing = Promise.resolve(); // forwardings still being removed; opening one waits for it, else a quick switch back would lose its port
   function forgetRouter(id, before) {
     const s = store.get();
     const mapped = s.upnpMapped?.[id] || (id === 'mxbikes' && s.upnp ? portsByNumber(before) : null);
@@ -239,16 +241,23 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     if (id === 'mxbikes' && s.upnp) store.save({ upnp: false }); // MX Bikes renews it on every start otherwise
     if (!mapped || process.platform === 'win32') return;
     // background, best effort: without a router the lookup alone takes 3 s
-    (async () => {
+    closing = closing.then(async () => {
       for (const [port, protos] of Object.entries(mapped)) {
         await upnp.closePort(Number(port), undefined, protos).catch(e => console.error(`Portfreigabe ${port} entfernen: ${e.message}`));
       }
-    })();
+    });
   }
 
   // mode: 'playit' or 'router'. For playit the game moves to the public port playit hands out.
+  // One switch at a time per game: a tunnel can take two minutes, and must not overrule a later click on the router.
+  const switching = new Set();
   async function reach(id, mode) {
     const g = server(id);
+    if (switching.has(g.id)) throw new Error('Hier wird gerade umgestellt. Warte, bis das fertig ist, und versuch es dann noch mal');
+    switching.add(g.id);
+    try { return await switchTo(g, mode); } finally { switching.delete(g.id); }
+  }
+  async function switchTo(g, mode) {
     if (mode === 'playit') {
       const before = g.routerPorts();
       const out = await playit.ensureTunnels(g.id, g.tunnels());
@@ -259,34 +268,59 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       const moved = JSON.stringify(before) !== JSON.stringify(g.routerPorts());
       return { address: Object.values(out)[0].address, restart: moved && g.proc.status().running };
     }
-    const wasPlayit = !!playit.gameInfo(g.id).on;
+    const wasPlayit = !!playit.gameInfo(g.id).on, before = JSON.stringify(g.routerPorts());
     playit.disableGame(g.id);
     g.usePlayit(false);
     if (process.platform === 'win32') return { router: 'nur auf dem Linux-Server' };
     const byPort = portsByNumber(g.routerPorts());
     const results = [], opened = {};
-    try { for (const [port, protos] of Object.entries(byPort)) { results.push(await upnp.openPort(Number(port), undefined, protos)); opened[port] = protos; } }
+    await closing;
+    try {
+      for (const [port, protos] of Object.entries(byPort)) {
+        results.push(await upnp.openPort(Number(port), undefined, protos));
+        opened[port] = protos;
+        store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: opened } }); // at once: even when a later port fails, it can only be closed later if it is known
+      }
+    }
     catch (e) { // the router refused (no UPnP, CGNAT): the game would have neither way in, so playit.gg goes back on if it was on
-      if (wasPlayit) { const back = await reach(g.id, 'playit').then(() => true, () => false); throw new Error(`${e.message}${back ? ' playit.gg bleibt eingeschaltet.' : ''}`); }
+      if (wasPlayit) { const back = await switchTo(g, 'playit').then(() => true, () => false); throw new Error(`${e.message}${back ? ' playit.gg bleibt eingeschaltet.' : ''}`); }
       throw e;
     }
-    finally { if (Object.keys(opened).length) store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: opened } }); } // what was opened must be remembered even when a later port fails: it can only be closed later if it is known
     if (g.id === 'mxbikes') store.save({ upnp: true }); // MX Bikes renews the router lease on every start
-    return { router: results[0] };
+    return { router: results[0], restart: before !== JSON.stringify(g.routerPorts()) && g.proc.status().running };
   }
 
-  // Both setups (MX Bikes, the other games): playit.gg when linked, so no router forwarding is needed;
+  // The user's pick on the page: remembered, so the one-button setup keeps to it. A failed switch leaves the old pick,
+  // except for the router when playit is off: then the port may be forwarded by hand and the pick still counts.
+  async function choose(id, mode) {
+    if (mode !== 'playit' && mode !== 'router') throw new Error('Wähle playit.gg oder den Router');
+    const gid = server(id).id;
+    const r = await reach(gid, mode).catch(e => {
+      if (mode === 'router' && !playit.gameInfo(gid).on) store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
+      throw e;
+    });
+    store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
+    playit.events.emit('change'); // open pages were told before the pick was saved
+    return r;
+  }
+
+  // Both setups (MX Bikes, the other games): the way the user picked. Without a pick playit.gg when linked, so no router forwarding is needed;
   // the router only without playit or when playit fails (e.g. Assetto Corsa needs Premium for TCP).
   // Returns { state, note, playit, address, router } for the step list.
   async function makeReachable(id) {
     const g = server(id);
     if (process.platform === 'win32') return { state: 'skip', note: 'nur auf dem Linux-Server' };
+    const pick = store.get().reachVia?.[g.id];
     let viaPlayit = '';
-    if (playit.status().linked) {
+    if (pick === 'playit' && !playit.status().linked) return { state: 'fail', note: 'playit.gg ist ausgewählt, aber noch nicht verbunden. Verbinde es unter „Erreichbarkeit“ oder klick dort auf „Über den Router“.' };
+    if (pick !== 'router' && playit.status().linked) {
       try {
         const r = await reach(g.id, 'playit');
         return { state: 'ok', playit: true, address: r.address, note: `über playit.gg: ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}` };
-      } catch (e) { viaPlayit = `playit.gg: ${e.message}`; }
+      } catch (e) {
+        viaPlayit = `playit.gg: ${e.message}`;
+        if (pick) return { state: 'fail', note: viaPlayit }; // picked: never open the router instead
+      }
     }
     const list = Object.entries(portsByNumber(g.routerPorts())).map(([p, protos]) => `${p} (${protos.join('+')})`).join(', ');
     try {
@@ -300,10 +334,10 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     } catch (e) {
       return { state: 'fail', note: viaPlayit
         ? `${viaPlayit} Auch die Freigabe im Router hat nicht geklappt: ${e.message}`
-        : `${e.message}. Unter „Erreichbarkeit“ playit.gg verbinden oder den Port im Router freigeben.` };
+        : `${e.message}. Gib den Port im Router von Hand frei oder stell unter „Erreichbarkeit“ auf playit.gg um.` };
     }
   }
-  app.post('/api/g/:id/reach', wrap(req => reach(req.params.id, req.body?.mode)));
+  app.post('/api/g/:id/reach', wrap(req => choose(req.params.id, req.body?.mode)));
 
   // One table of all servers, for crash restarts, autostart and the schedule.
   const servers = {};
@@ -325,7 +359,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.get('/api/settings', wrap(() => ({
     cpus: resources.cpus(), totalMb: resources.totalMb(),
     features: { discordBot: process.env.MXB_DISCORD_BOT !== '0' }, // the page only asks for the bot section when this is on
-    games: Object.values(GAMES).map(g => ({ id: g.id, name: g.name, ...resources.get(g.id), ram: g.id !== 'mxbikes' })), // MX Bikes under Wine has no RAM setting
+    games: Object.values(GAMES).map(g => ({ id: g.id, name: g.name, ...resources.get(g.id), ram: !['mxbikes', 'beammp'].includes(g.id) })), // MX Bikes under Wine and BeamMP have no RAM setting
   })));
   // Discord webhook: the URL is write-only, the page only learns whether one is set and its last 4 characters.
   app.get('/api/notify', wrap(() => notify.view()));
@@ -489,7 +523,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     } catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
 
-  playit.onLinked(id => reach(id, 'playit')); // right after the claim: tunnels for the game the user linked from
+  playit.onLinked(id => choose(id, 'playit')); // right after the claim: tunnels for the game the user linked from
   if (playit.status().linked) playit.startAgent().catch(e => console.error('playit:', e.message));
   if (process.platform !== 'win32') playit.resumeClaim();
   return { GAMES, startGame, makeReachable };

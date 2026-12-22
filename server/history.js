@@ -4,7 +4,7 @@
 const fs = require('fs');
 const store = require('./store');
 
-const GAME_IDS = ['mxbikes', 'minecraft', 'assetto'];
+const GAME_IDS = ['mxbikes', 'minecraft', 'assetto', 'beammp'];
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const KEEP = 7 * DAY, FINE = DAY, BUCKET = 5 * MIN, FLUSH = 5 * MIN;
 const RANGES = { '6h': 6 * HOUR, '24h': DAY, '7d': 7 * DAY };
@@ -38,7 +38,8 @@ const valid = r => Array.isArray(r) && r.length === COLS && r.slice(0, 4).every(
 
 function create({ file, sample, now = Date.now }) {
   const saved = store.readJson(file).points;
-  let points = (Array.isArray(saved) ? saved : []).filter(valid);
+  // points from before a game was added have fewer columns: unknown for that game, not dropped
+  let points = (Array.isArray(saved) ? saved : []).map(r => (Array.isArray(r) && r.length > 4 && r.length < COLS ? [...r, ...Array(COLS - r.length).fill(null)] : r)).filter(valid);
   let dirty = false, lastWrite = 0, timer = null;
   const memo = new Map(); // range name -> { points, minute, result }
   function flush() {

@@ -19,6 +19,7 @@ if [ -z "${PANEL_PORT:-}" ] && [ -f /etc/systemd/system/mxb-panel.service ]; the
 fi
 PANEL_PORT="${PANEL_PORT:-8095}"
 case "$PANEL_PORT" in ''|*[!0-9]*) echo "PANEL_PORT muss eine Zahl sein."; exit 1;; esac
+case "${UPLOAD_MBIT:-0}" in *[!0-9]*) echo "UPLOAD_MBIT muss eine ganze Zahl sein (gemessener Upload in Mbit/s)."; exit 1;; esac
 
 # Another program (e.g. AMP on 8080) may already use the port; the panel would then fail to start.
 if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! systemctl is-active --quiet mxb-panel; then
@@ -74,6 +75,7 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 25565/tcp            # Minecraft
   ufw allow 9600                 # Assetto Corsa (UDP + TCP)
   ufw allow 8081/tcp             # Assetto Corsa HTTP
+  ufw allow 30814                # BeamMP (UDP + TCP)
 fi
 
 echo "== Dienst einrichten =="
@@ -83,7 +85,7 @@ NICE_LINE=""
 [ "${GAME_PRIORITY:-0}" = "1" ] && NICE_LINE="Nice=-5"
 cat > /etc/systemd/system/mxb-panel.service <<EOF
 [Unit]
-Description=Server Management (MX Bikes, Minecraft, Assetto Corsa)
+Description=Server Management (MX Bikes, Minecraft, Assetto Corsa, BeamMP)
 After=network-online.target
 Wants=network-online.target
 
@@ -132,6 +134,37 @@ else
   } > "$SYSCTL_FILE"
   sysctl --system >/dev/null 2>&1 || echo "Hinweis: sysctl konnte die Werte nicht laden (Container?). Das Panel läuft trotzdem."
   echo "Gespeichert in $SYSCTL_FILE. Rückgängig: sudo rm $SYSCTL_FILE && sudo sysctl --system"
+fi
+
+# Upload shared out so that mod downloads don't slow down the players: sudo UPLOAD_MBIT=<measured upload> bash install.sh
+# Off by default. A run without the variable leaves it as it is, UPLOAD_MBIT=0 removes it.
+SHAPER=/usr/local/sbin/mxb-upload-shaper
+SHAPER_UNIT=/etc/systemd/system/mxb-upload-shaper.service
+if [ "${UPLOAD_MBIT:-}" = "0" ]; then
+  systemctl disable --now mxb-upload-shaper 2>/dev/null || true
+  rm -f "$SHAPER" "$SHAPER_UNIT"
+elif [ -n "${UPLOAD_MBIT:-}" ]; then
+  echo "== Upload aufteilen ($UPLOAD_MBIT Mbit/s) =="
+  install -m 755 -o root -g root "$APP_DIR/scripts/upload-shaper.sh" "$SHAPER"
+  cat > "$SHAPER_UNIT" <<EOF
+[Unit]
+Description=Server Management: game traffic before downloads
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$SHAPER start $UPLOAD_MBIT
+ExecStop=$SHAPER stop
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable mxb-upload-shaper
+  systemctl restart mxb-upload-shaper || echo "Hinweis: Die Aufteilung ließ sich nicht einschalten, das Netz läuft normal weiter. Grund: journalctl -u mxb-upload-shaper"
+  echo "Ausschalten: sudo UPLOAD_MBIT=0 bash install.sh"
 fi
 
 systemctl daemon-reload

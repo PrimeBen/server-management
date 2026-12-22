@@ -478,6 +478,16 @@ function disableGame(game) {
 
 const gameInfo = game => state().games[game] || { on: false };
 
+// The way in use per game, for the choice on the page: { id: 'playit' | 'router' }. store.reachVia holds what the user picked.
+function ways(games) {
+  const s = store.get();
+  const out = {};
+  for (const id of Object.keys(s.upnpMapped || {})) out[id] = 'router';
+  if (s.upnp) out.mxbikes = 'router';
+  for (const [id, g] of Object.entries(games)) if (g.on) out[id] = 'playit';
+  return { ...out, ...s.reachVia };
+}
+
 function status() {
   const games = state().games;
   return {
@@ -491,7 +501,7 @@ function status() {
     agentLog: agentError ? agentLog() : [],
     agentWaiting: agentWaiting > 0,
     preview: process.platform === 'win32',
-    games,
+    games, via: ways(games), chosen: store.get().reachVia || {},
     tunnels: Object.values(games).filter(g => g.on).reduce((n, g) => n + Object.keys(g.ports || {}).length, 0),
   };
 }

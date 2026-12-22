@@ -13,6 +13,7 @@ const upnp = require('../server/upnp');
 // No real router, no real playit: stubs that record what was asked.
 const calls = [];
 let linked = true, tunnelError = null;
+const { gameInfo } = playit;
 Object.assign(playit, {
   status: () => ({ linked, agent: { running: true } }),
   startAgent: async () => {},
@@ -93,6 +94,19 @@ test('reach: playit fails (Assetto without Premium) -> router, and the note says
   } finally { restore(); tunnelError = null; }
 });
 
+test('reach: BeamMP opens its tunnel like the others and stays on its own port', async () => {
+  asLinux();
+  try {
+    calls.length = 0;
+    const r = await makeReachable('beammp');
+    assert.equal(r.state, 'ok');
+    assert.equal(r.playit, true);
+    assert.deepEqual(calls, [['tunnels', 'beammp']]);
+    assert.doesNotMatch(r.note, /Port hat sich geändert/);
+    assert.deepEqual(require('../server/games/beammp').routerPorts().map(p => p.port), [30814, 30814]);
+  } finally { restore(); }
+});
+
 test('reach: the restart hint only comes when the port really changed', async () => {
   asLinux();
   const mx = require('../server/games/mxbikes');
@@ -103,6 +117,68 @@ test('reach: the restart hint only comes when the port really changed', async ()
     assert.equal((await call('post /api/g/:id/reach', { params: { id: 'mxbikes' }, body: { mode: 'playit' } })).restart, true);
     assert.equal((await call('post /api/g/:id/reach', { params: { id: 'mxbikes' }, body: { mode: 'playit' } })).restart, false);
   } finally { mx.proc.status = status; restore(); }
+});
+
+test('reach: the pick is kept by the setup, for playit and for the router', async () => {
+  asLinux();
+  const pick = (id, mode) => call('post /api/g/:id/reach', { params: { id }, body: { mode } });
+  try {
+    await pick('beammp', 'router');
+    calls.length = 0;
+    assert.equal((await makeReachable('beammp')).state, 'ok');
+    assert.deepEqual(calls, [['open', 30814, 'UDP+TCP']], 'router picked: no tunnel although playit is linked');
+
+    await pick('beammp', 'playit');
+    await wait(20);
+    calls.length = 0;
+    linked = false;
+    assert.match((await makeReachable('beammp')).note, /noch nicht verbunden/);
+    linked = true;
+    tunnelError = 'kaputt';
+    assert.equal((await makeReachable('beammp')).state, 'fail');
+    assert.ok(!calls.some(c => c[0] === 'open'), 'playit picked: the router stays closed');
+
+    await pick('assetto', 'router');
+    assert.match((await pick('assetto', 'playit')).error, /kaputt/);
+    assert.equal(store.get().reachVia.assetto, 'router', 'failed switch keeps the old pick');
+    assert.match((await pick('assetto', 'egal')).error, /Wähle/);
+  } finally { restore(); linked = true; tunnelError = null; }
+});
+
+test('reach: switching back and forth quickly ends on the last pick with an open port', async () => {
+  asLinux();
+  const pick = mode => call('post /api/g/:id/reach', { params: { id: 'minecraft' }, body: { mode } });
+  const { closePort, openPort } = upnp;
+  const { ensureTunnels } = playit;
+  try {
+    await pick('router');
+    calls.length = 0;
+    upnp.closePort = async (...a) => { await wait(40); return closePort(...a); }; // a router lookup takes seconds
+    await pick('playit');
+    await pick('router');
+    assert.deepEqual(calls.map(c => c[0]), ['tunnels', 'close', 'open'], 'the old forwarding is gone before the new one is made');
+
+    // a slow tunnel and an impatient second click
+    playit.ensureTunnels = async (...a) => { await wait(40); return ensureTunnels(...a); };
+    const slow = pick('playit');
+    assert.match((await pick('router')).error, /gerade umgestellt/);
+    assert.ok((await slow).address);
+    assert.equal(store.get().reachVia.minecraft, 'playit');
+    await wait(60);
+
+    // the router takes the first port and refuses the second: back to playit, nothing stays open or recorded
+    await call('post /api/g/:id/reach', { params: { id: 'assetto' }, body: { mode: 'playit' } });
+    await wait(150); // what earlier picks left to close
+    playit.gameInfo = id => ({ on: id === 'assetto' });
+    calls.length = 0;
+    let n = 0;
+    upnp.openPort = async (...a) => { if (n++) throw new Error('Router lehnt ab'); return openPort(...a); };
+    assert.match((await call('post /api/g/:id/reach', { params: { id: 'assetto' }, body: { mode: 'router' } })).error, /lehnt ab playit\.gg bleibt eingeschaltet/);
+    await wait(100);
+    assert.deepEqual(calls.map(c => c[0]), ['open', 'tunnels', 'close']);
+    assert.equal(store.get().upnpMapped.assetto, undefined);
+    assert.equal(store.get().reachVia.assetto, 'playit');
+  } finally { Object.assign(upnp, { closePort, openPort }); Object.assign(playit, { ensureTunnels, gameInfo }); restore(); }
 });
 
 test('connection check: never opens a router port (read only)', async () => {

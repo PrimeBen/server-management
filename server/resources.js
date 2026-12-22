@@ -35,7 +35,7 @@ function set(id, { cores = 0, ramMb = 0 } = {}) {
 
 // Each limited game gets its own cores, in this order, so two limited games don't share the same few
 // cores while the rest idle. Wraps around when the sum is more than the machine has.
-const ORDER = ['mxbikes', 'minecraft', 'assetto'];
+const ORDER = ['mxbikes', 'minecraft', 'assetto', 'beammp'];
 function coreList(id, all = read(), n = cpus()) {
   const cores = Number(all[id]?.cores) || 0;
   if (!cores || cores >= n) return '';
