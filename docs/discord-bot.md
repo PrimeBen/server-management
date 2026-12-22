@@ -6,7 +6,7 @@ Der Bot lässt Leute auf deinem Discord-Server die Spielserver ansehen, starten 
 
 ## Befehle
 
-Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. Dazu gibt es `/server status` (alle auf einen Blick), `/panel status`, `/backup` und `/gratis`.
+Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto`, `/minecraft` und `/beammp`. Dazu gibt es `/server status` (alle auf einen Blick), `/panel status`, `/backup` und `/gratis`.
 
 | Unterbefehl | Wer | Wirkung |
 | --- | --- | --- |
@@ -18,6 +18,8 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto` und `/minecraft`. D
 | `/mxbikes session <sitzung>` | nur Erlaubte | startet die Session (`!start …`), Server muss laufen |
 | `/mxbikes kick <fahrer>` | nur Erlaubte | wirft den Fahrer mit dieser Startnummer raus |
 | `/mxbikes nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
+| `/beammp kick <spieler>` | nur Erlaubte | wirft den Spieler mit genau diesem Namen raus |
+| `/beammp nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen |
 | `/<spiel> adresse` | wie Status | Adresse zum Beitreten, nie das Passwort |
 | `/minecraft backup` | nur Erlaubte | legt ein Backup der Welt an |
 | `/minecraft whitelist <aktion> <name>` | nur Erlaubte | Spieler hinzufügen oder entfernen |

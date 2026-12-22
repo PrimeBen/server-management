@@ -74,7 +74,7 @@ const span = ms => {
 // games: { id: { name } }; status(id) -> { running, since, players: number|null, riders: string[]|null };
 // config(): current config (read per call, so saved changes apply at once).
 function createBot({ games, startGame, stopGame, status, admin = async () => { throw new Error('keine Admin-Befehle'); }, players = async () => null, laps = async () => null,
-  address = async () => null, panel = async () => null, gratis = async () => ({ games: [], errors: [] }), mc = {}, backup = {}, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
+  address = async () => null, panel = async () => null, gratis = async () => ({ games: [], errors: [] }), mc = {}, bm = {}, backup = {}, config: getConfig = config, log = m => console.error(m), now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), cooldownMs = 5000, capPerMin = 10 }) {
   const gameIds = Object.keys(games);
   const last = new Map(), busy = new Set();
   let actions = [];
@@ -89,6 +89,8 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
         sub('kick', 'Fahrer rauswerfen (Nummer aus /mxbikes spieler)', [str('fahrer', 'Startnummer')]),
         sub('nachricht', 'Nachricht an alle im Server-Chat', [str('text', 'Text, höchstens 120 Zeichen')])],
       assetto: [sub('runden', 'Die schnellsten Runden')],
+      beammp: [sub('kick', 'Spieler rauswerfen (Name aus /beammp spieler)', [str('spieler', 'Genauer Name')]),
+        sub('nachricht', 'Nachricht an alle im Server-Chat', [str('text', 'Text, höchstens 120 Zeichen')])],
       minecraft: [sub('backup', 'Backup der Welt anlegen'),
         sub('whitelist', 'Whitelist pflegen', [str('aktion', 'Hinzufügen oder entfernen', { choices: [{ name: 'hinzufügen', value: 'add' }, { name: 'entfernen', value: 'remove' }] }), str('name', 'Minecraft-Name')])],
     };
@@ -227,6 +229,16 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
       if (!s.running) return say(`${label(id)}: gestoppt`);
       const list = names.slice(0, 25).map(n => clean(n)).join(', ');
       return say(names.length ? `${label(id)}: ${names.length} Fahrer: ${list}` : `${label(id)}: gerade fährt niemand`);
+    }
+    if (id === 'beammp' && ['kick', 'nachricht'].includes(sub)) { // only the allowed ones; kick checks that the name is online
+      if (!allowed(i)) return deny('Das darfst du nicht.');
+      if (!status(id)?.running) return deny(`${label(id)} läuft nicht.`);
+      const v = String((sub === 'kick' ? i.options?.spieler : i.options?.text) || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 120);
+      if (!v) return deny('Das habe ich nicht verstanden.');
+      const c = capped(); if (c) return c;
+      log(`[Panel] Discord-Bot: ${i.user.id} beammp ${sub} ${v}`);
+      try { await (sub === 'kick' ? bm.kick(v) : bm.say(v)); } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
+      return say(sub === 'kick' ? `${clean(v)} wird rausgeworfen.` : 'Nachricht gesendet.');
     }
     if (['session', 'kick', 'nachricht'].includes(sub)) { // MX Bikes admin commands: only the allowed ones, one fixed command each
       if (id !== 'mxbikes') return deny('Unbekannter Befehl.');
@@ -508,6 +520,7 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     address: addressOf, panel: panelInfo, gratis: () => fg.current(),
     backup: { list: id => GAMES[id].backups.list(), create: id => GAMES[id].backups.create('discord') },
     mc: { backup: () => GAMES.minecraft.backups.create('discord'), whitelist: (act, name) => GAMES.minecraft.admin.action(`whitelist-${act}`, name) },
+    bm: { kick: name => GAMES.beammp.admin.action('kick', name), say: text => GAMES.beammp.command(`say ${text}`) },
     players: async id => { const l = await GAMES[id].players?.(); return Array.isArray(l) ? l.map(p => p.name || String(p)) : null; },
     laps: async id => GAMES[id].laps?.list().best || null });
   let overview, free, expiry;

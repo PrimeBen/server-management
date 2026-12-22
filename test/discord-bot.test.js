@@ -338,3 +338,19 @@ test('Gratisspiele: jedes Spiel nur einmal, nur im eingestellten Kanal', async (
   assert.equal(sent.length, 1);
   assert.throws(() => bot.save({ freeGamesChannel: 'abc' }), /keine Discord-ID/);
 });
+
+test('BeamMP: kick und nachricht, nur Erlaubte, nur bei laufendem Server', async () => {
+  const sent = [];
+  const m = make({ allowedUsers: [U] }, { games: { beammp: { name: 'BeamMP' } }, bm: { kick: async n => { if (n !== 'Anna B') throw new Error('Dieser Spieler ist nicht online'); sent.push(['kick', n]); }, say: async t => { sent.push(['say', t]); } } });
+  const run = (sub, options, user = U) => { m.tick(6000); return m.b.handle({ type: 'command', user: { id: user }, roles: [], name: 'beammp', sub, options }); };
+  assert.deepStrictEqual(m.b.commands().at(-1).options.map(o => o.name).slice(-2), ['kick', 'nachricht']);
+  assert.match((await run('kick', { spieler: 'Anna B' })).content, /läuft nicht/);
+  m.running.add('beammp');
+  assert.match((await run('kick', { spieler: 'Anna B' }, '99999999999999999')).content, /darfst du nicht/);
+  assert.match((await run('kick', { spieler: 'Anna B' })).content, /Anna B wird rausgeworfen/);
+  assert.match((await run('kick', { spieler: 'Anna' })).content, /nicht online/);
+  m.tick(61000);
+  assert.match((await run('nachricht', { text: 'Hallo\nexit' })).content, /gesendet/);
+  assert.match((await run('nachricht', { text: ' ' })).content, /nicht verstanden/);
+  assert.deepStrictEqual(sent, [['kick', 'Anna B'], ['say', 'Hallo exit']]);
+});

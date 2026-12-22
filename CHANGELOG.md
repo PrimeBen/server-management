@@ -2,6 +2,10 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.5.1 (22.12.2026)
+
+- Discord-Bot: `/beammp kick <spieler>` und `/beammp nachricht <text>`.
+
 ## 2.5.0 (22.12.2026)
 
 - Erreichbarkeit: Bei jedem Spiel wählst du jetzt „Über playit.gg“ oder „Über den Router“. Das Panel merkt sich die Wahl und hält sich auch bei „Alles einrichten“ daran. Ohne Wahl bleibt es wie bisher: playit.gg, wenn verbunden, sonst der Router.
