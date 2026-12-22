@@ -2033,13 +2033,13 @@ async function loadBot() {
   const f = $('#botForm');
   $('#botSection').hidden = false;
   f.enabled.checked = r.enabled; f.statusPublic.checked = r.statusPublic;
-  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || ''; f.commandChannels.value = (r.commandChannels || []).join(', '); f.freeGamesChannel.value = r.freeGamesChannel || ''; f.resultsChannel.value = r.resultsChannel || '';
+  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || ''; f.commandChannels.value = (r.commandChannels || []).join(', '); f.freeGamesChannel.value = r.freeGamesChannel || ''; f.resultsChannel.value = r.resultsChannel || ''; f.backupChannel.value = r.backupChannel || '';
   $('#botHint').textContent = r.tokenSet ? `Token gespeichert (${r.tokenHint}). Leer lassen behält ihn.` : 'Noch kein Token gespeichert.';
   if (!r.installed) setState($('#botState'), 'Das Paket discord.js ist nicht installiert (siehe docs/discord-bot.md).', 'bad');
   else setState($('#botState'), BOT_STATE[r.state] + (r.error ? `: ${r.error}` : ''), r.state === 'fehler' ? 'bad' : r.state === 'bereit' ? 'ok' : '');
 }
 function botBody() {
-  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value, commandChannels: f.commandChannels.value, freeGamesChannel: f.freeGamesChannel.value, resultsChannel: f.resultsChannel.value };
+  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value, commandChannels: f.commandChannels.value, freeGamesChannel: f.freeGamesChannel.value, resultsChannel: f.resultsChannel.value, backupChannel: f.backupChannel.value };
   if (f.token.value.trim()) body.token = f.token.value.trim();
   return body;
 }

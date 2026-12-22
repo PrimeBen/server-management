@@ -22,7 +22,7 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).
 - Tägliche Backups: Minecraft-Welt, bei MX Bikes und Assetto die Konfiguration. Download, Wiederherstellen und Löschen im Panel.
-- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel, Statusmeldungen, Backup- und Rennergebnisse in einem eigenen Kanal, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
+- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel, Statusmeldungen, Rennergebnisse und Backup-Meldungen in eigenen Kanälen, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
 
 ## Voraussetzungen
 
@@ -205,7 +205,7 @@ Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Se
 - Minecraft und Assetto Corsa sind bis zur Installation getestet, ein echter Start auf Linux steht aus.
 - Das Update im Panel ist mit Test-Repositories geprüft, nicht als Dienst auf einem echten Server.
 - Die Netzwerk-Einstellungen und das Tuning laufender Server ([docs/laufzeit.md](docs/laufzeit.md)), die Dateiformate von Minecraft 26.x ([docs/minecraft-einstellungen.md](docs/minecraft-einstellungen.md)) und der Discord-Bot gegen echtes Discord.
-- Die Temperaturen (Linux: sysfs und `nvidia-smi`, Windows: LibreHardwareMonitor), `GAME_PRIORITY=1`, die Konfigurations-Backups und die Meldungen im Ergebnis-Kanal sind nur mit Attrappen getestet.
+- Die Temperaturen (Linux: sysfs und `nvidia-smi`, Windows: LibreHardwareMonitor), `GAME_PRIORITY=1`, die Konfigurations-Backups und die Meldungen im Ergebnis- und Backup-Kanal sind nur mit Attrappen getestet.
 - Für `allowed_bikes` nimmt das Panel den Dateinamen des Bikes. Weicht die interne ID davon ab, trägst du sie unter „Server“ in der Konfigurationsdatei von Hand ein.
 
 ## Entwicklung

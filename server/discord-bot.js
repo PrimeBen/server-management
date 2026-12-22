@@ -18,6 +18,7 @@ const config = () => {
     allowedUsers: ids(c.allowedUsers), allowedRoles: ids(c.allowedRoles),
     statusChannel: SNOWFLAKE.test(c.statusChannel) ? c.statusChannel : '', commandChannels: ids(c.commandChannels),
     freeGamesChannel: SNOWFLAKE.test(c.freeGamesChannel) ? c.freeGamesChannel : '', resultsChannel: SNOWFLAKE.test(c.resultsChannel) ? c.resultsChannel : '',
+    backupChannel: SNOWFLAKE.test(c.backupChannel) ? c.backupChannel : '',
   };
 };
 const parseIds = (v, what) => {
@@ -44,6 +45,11 @@ function save(body = {}) {
     const ch = String(body.resultsChannel).trim();
     if (ch && !SNOWFLAKE.test(ch)) throw new Error('Ergebnis-Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
     next.resultsChannel = ch;
+  }
+  if (body.backupChannel !== undefined) {
+    const ch = String(body.backupChannel).trim();
+    if (ch && !SNOWFLAKE.test(ch)) throw new Error('Backup-Kanal: „' + clean(ch, 24) + '“ ist keine Discord-ID (17 bis 20 Ziffern)');
+    next.backupChannel = ch;
   }
   if (body.commandChannels !== undefined) next.commandChannels = parseIds(body.commandChannels, 'Befehlskanäle');
   if (body.statusChannel !== undefined) {
@@ -183,7 +189,7 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
       const lines = r.games.map(g => `${g.store}: ${clean(g.title, 80)}${when(g)} <${g.url}>`);
       return say(lines.length ? `Gerade kostenlos:\n${lines.join('\n')}` : `Gerade ist bei Epic und Steam nichts kostenlos.${r.errors.length ? ` (${r.errors.join('; ')})` : ''}`);
     }
-    if (i.name === 'backup') { // only the allowed ones; the result also goes into the results channel (createReports)
+    if (i.name === 'backup') { // only the allowed ones; the result also goes into the backup channel (createReports)
       if (!allowed(i)) return deny('Das darfst du nicht.');
       const id = i.options?.spiel;
       if (!Object.hasOwn(games, id) || !backup.list) return deny('Unbekanntes Spiel.');
@@ -396,13 +402,12 @@ function createFreeGames({ svc, getConfig = config, current, now = Date.now, log
   return { poll, embed };
 }
 
-// Backup and race results into their own channel. Events that happen while the bot is not connected are not posted afterwards.
+// Race results into the results channel, backups into the backup channel (empty = results channel). Events that happen while the bot is not connected are not posted afterwards.
 // Dedupe: the daily backup retries every 10 minutes, so the same failure goes out once per game per day; a warning goes out when it starts, not again after every restart.
 const lapTime = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
 function createReports({ svc, getConfig = config, now = Date.now, log = m => console.error(m), getState = botState, setState = saveBotState }) {
-  const target = () => ({ ch: getConfig().resultsChannel, conn: svc.live() });
-  const send = async payload => {
-    const { ch, conn } = target();
+  const send = async (payload, isBackup) => {
+    const c = getConfig(), ch = (isBackup && c.backupChannel) || c.resultsChannel, conn = svc.live();
     if (!ch || !conn) return false;
     try { await conn.send(ch, payload); return true; } catch (e) { log(`[Panel] Discord-Bot: Ergebnis nicht gesendet: ${String(e.message).slice(0, 200)}`); return false; }
   };
@@ -414,7 +419,7 @@ function createReports({ svc, getConfig = config, now = Date.now, log = m => con
       if (e.kind === 'ok') { if (warned.delete(key)) setState({ backupWarned: [...warned] }); return; }
       if (warned.has(key)) return;
       // remembered only after it was really posted: at panel start the bot is not connected yet
-      if (await send({ embeds: [{ title: `Backup-Warnung: ${who}`, color: 0xfaa61a, description: clean(e.text, 300) }] })) setState({ backupWarned: [...warned.add(key)] });
+      if (await send({ embeds: [{ title: `Backup-Warnung: ${who}`, color: 0xfaa61a, description: clean(e.text, 300) }] }, true)) setState({ backupWarned: [...warned.add(key)] });
       return;
     }
     const days = { ...(st.backupFailDay || {}) };
@@ -428,7 +433,7 @@ function createReports({ svc, getConfig = config, now = Date.now, log = m => con
     else return;
     const files = e.attachment?.text ? [{ attachment: Buffer.from(e.attachment.text, 'utf8'), name: e.attachment.name }] : undefined;
     if (files) embed.footer = { text: 'Passwörter und Schlüssel in der Datei sind geschwärzt' };
-    if (await send({ embeds: [embed], ...(files ? { files } : {}) }) && autoFail) setState({ backupFailDay: { ...days, [e.game]: day } });
+    if (await send({ embeds: [embed], ...(files ? { files } : {}) }, true) && autoFail) setState({ backupFailDay: { ...days, [e.game]: day } });
   }
   // r: { event, session, riders: [{ num, name, laps, best, lastLapAt }] } from the live timing; ordered by laps and finish time in a race, by best lap otherwise
   async function race(label, r) {
@@ -444,7 +449,7 @@ function createReports({ svc, getConfig = config, now = Date.now, log = m => con
 
 const view = (svc, installed) => {
   const c = config(), s = svc.status();
-  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, freeGamesChannel: c.freeGamesChannel, resultsChannel: c.resultsChannel, installed: installed(), state: s.state, error: s.error };
+  return { enabled: c.enabled, tokenSet: !!c.token, tokenHint: c.token ? '…' + c.token.slice(-4) : '', allowedUsers: c.allowedUsers, allowedRoles: c.allowedRoles, statusPublic: c.statusPublic, statusChannel: c.statusChannel, commandChannels: c.commandChannels, freeGamesChannel: c.freeGamesChannel, resultsChannel: c.resultsChannel, backupChannel: c.backupChannel, installed: installed(), state: s.state, error: s.error };
 };
 
 // Called by index.js unless MXB_DISCORD_BOT=0. Registers routes (after auth), starts the bot if enabled + token set.

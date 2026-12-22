@@ -1,6 +1,6 @@
 {
   "name": "mxb-server-panel",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "description": "Web-Panel für Spielserver unter Linux: MX Bikes (Wine), Minecraft (Fabric) und Assetto Corsa",
   "homepage": "https://github.com/PrimeBen/server-management#readme",

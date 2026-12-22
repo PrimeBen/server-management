@@ -506,7 +506,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <label>Rollen-IDs (Komma getrennt) <input name="allowedRoles" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Befehlskanäle: Kanal-IDs, in denen der Bot Befehle annimmt (Komma getrennt, leer = in jedem Kanal) <input name="commandChannels" autocomplete="off" placeholder="123456789012345678"></label>
           <label>Kanal-ID für kostenlose Spiele von Epic und Steam (leer = keine) <input name="freeGamesChannel" autocomplete="off" placeholder="123456789012345678"></label>
-          <label>Kanal-ID für Backup-Ergebnisse und Rennergebnisse (leer = keine) <input name="resultsChannel" autocomplete="off" placeholder="123456789012345678"></label>
+          <label>Kanal-ID für Rennergebnisse (leer = keine) <input name="resultsChannel" autocomplete="off" placeholder="123456789012345678"></label>
+          <label>Kanal-ID für Backup-Meldungen (leer = wie Rennergebnisse) <input name="backupChannel" autocomplete="off" placeholder="123456789012345678"></label>
           <p class="muted">Der Bot braucht dort „Nachrichten senden“, „Links einbetten“ und „Dateien anhängen“. Die Konfigurationsdatei im Anhang ist geschwärzt.</p>
           <label>Kanal-ID für Statusmeldungen (leer = keine) <input name="statusChannel" autocomplete="off" placeholder="123456789012345678"></label>
           <p class="muted">Der Bot schreibt dort, wenn ein Server startet, stoppt oder abstürzt (welche Ereignisse, stellst du unter „Benachrichtigungen“ ein). Der Kanal kann ein anderer sein als der, aus dem du Befehle schickst. Der Bot braucht dort das Recht „Nachrichten senden“. Kanal-ID: Rechtsklick auf den Kanal → ID kopieren.</p>

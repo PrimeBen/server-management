@@ -2,6 +2,10 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.3.0 (22.12.2026)
+
+- Discord-Bot: Backup-Meldungen können in einen eigenen Kanal, getrennt von den Rennergebnissen. Bleibt das Feld leer, gehen sie wie bisher in den Ergebnis-Kanal.
+
 ## 2.2.0 (22.12.2026)
 
 ### Neu

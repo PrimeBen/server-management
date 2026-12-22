@@ -106,6 +106,17 @@ test('Bot-Berichte: Backup mit geschwärztem Anhang, Fehler nur einmal pro Tag, 
   assert.equal(none.sent.length, 0);
 });
 
+test('Bot-Berichte: eigener Backup-Kanal, Rennergebnisse bleiben im Ergebnis-Kanal', async () => {
+  const { r, sent } = reports({ resultsChannel: '1', backupChannel: '2' });
+  await r.backup({ game: 'g', kind: 'created', name: 'a', size: 1 });
+  await r.backup({ game: 'g', kind: 'warn', key: 'disk', text: 'voll' });
+  await r.race('MX Bikes', { session: { name: 'race1' }, riders: [{ num: '1', name: 'Anna', laps: 1, best: 1, lastLapAt: 1 }] });
+  assert.deepEqual(sent.map(s => s[0]), ['2', '2', '1']);
+  const only = reports({ backupChannel: '2' });
+  await only.r.race('MX Bikes', { session: { name: 'race1' }, riders: [{ num: '1', name: 'Anna', laps: 1, best: 1, lastLapAt: 1 }] });
+  assert.equal(only.sent.length, 0);
+});
+
 test('Bot-Berichte: Rennergebnis nach Runden, sonst nach bester Runde', async () => {
   const { r, sent } = reports();
   const riders = [{ num: '1', name: 'Anna', laps: 5, best: 70000, lastLapAt: 400000 }, { num: '2', name: 'Bob', laps: 5, best: 69000, lastLapAt: 390000 }, { num: '3', name: 'Cem', laps: 4, best: 60000, lastLapAt: 300000 }];
