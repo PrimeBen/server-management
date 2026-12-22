@@ -2,6 +2,7 @@
 // deadline for slow request bodies, connection cap and the error handler that never shows paths or stack traces.
 const fs = require('fs');
 const os = require('os');
+const HOSTNAME = os.hostname().toLowerCase(); // os.hostname() costs ~30 µs per call, and this runs on every request; shortcut: a hostname change needs a panel restart
 const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
@@ -45,7 +46,7 @@ function hostAllowed(hostHeader, extra = []) {
   if (!h) return false;
   if (h.startsWith('[')) { const end = h.indexOf(']'); return end > 0 && net.isIPv6(h.slice(1, end)); }
   h = h.replace(/:\d+$/, '').replace(/\.$/, '');
-  if (net.isIP(h) || h === 'localhost' || h === os.hostname().toLowerCase()) return true;
+  if (net.isIP(h) || h === 'localhost' || h === HOSTNAME) return true;
   if (!h.includes('.') && /^[a-z0-9-]+$/.test(h)) return true;
   if (HOME_SUFFIX.test(h)) return true;
   return extra.some(x => x === h || (x.startsWith('*.') && h.endsWith(x.slice(1))));

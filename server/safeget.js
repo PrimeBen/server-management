@@ -54,7 +54,9 @@ function safeGet(url, { idleMs = 90e3, maxRedirects = 5, allowPrivate = false, e
       if ([301, 302, 303, 307, 308].includes(statusCode) && res.headers.location) {
         res.resume();
         if (left <= 0) return reject(new Error('Zu viele Weiterleitungen'));
-        return hop(new URL(res.headers.location, u).href, left - 1).then(resolve, reject);
+        let next;
+        try { next = new URL(res.headers.location, u).href; } catch { return reject(new Error('Ungültiger Weiterleitungs-Link')); } // a throw here would escape as uncaughtException
+        return hop(next, left - 1).then(resolve, reject);
       }
       answer = res;
       resolve({ status: statusCode, headers: res.headers, res, url: u.href });

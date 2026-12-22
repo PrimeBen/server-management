@@ -73,7 +73,7 @@ function reconcile(now = new Date()) {
   }
 }
 
-const scheduled = id => entriesOf(id).length > 0;
+const scheduled = id => entriesOf(id).some(e => e.start && e.stop); // a row with only one time never starts the server by itself: boot autostart must not defer to it
 
 const DAY_NAMES = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const toMin = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));

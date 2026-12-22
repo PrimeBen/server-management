@@ -105,7 +105,11 @@ function createUpdater({
     if (changed) {
       // --no-save: npm must not rewrite package-lock.json, otherwise the next update sees a local change
       try { await npm(['install', '--omit=dev', '--no-save', '--no-fund', '--no-audit', '--ignore-scripts']); }
-      catch (e) { throw new Error(`Der neue Stand ist geladen, aber npm install hat nicht geklappt: ${detail(e)}. Führe im Panel-Ordner "npm install --omit=dev" aus und starte das Panel neu.`); }
+      catch (e) {
+        // new code with old node_modules would crash at the next start, and a retry would see "nothing changed": back to the old state (the tree was clean)
+        const back = await git(['reset', '--hard', old]).then(() => true, () => false);
+        throw new Error(`npm install hat nicht geklappt: ${detail(e)}. ${back ? 'Das Update wurde zurückgenommen, das Panel läuft wie vorher. Versuch es später noch einmal.' : `Der neue Stand ist geladen, aber nicht vollständig installiert: führe im Panel-Ordner "npm install --omit=dev" aus und starte das Panel neu.`}`);
+      }
     }
     const commit = await git(['log', '-1', '--format=%h', 'HEAD']);
     if (!isSystemd) return { updated: true, restarting: false, commit, message: `Aktualisiert auf ${commit}. Das Panel läuft nicht als Dienst, starte es jetzt selbst neu, damit der neue Stand gilt.` };
@@ -120,7 +124,7 @@ function routes(app, wrap, updater, shutdown) {
   app.get('/api/update/check', wrap(() => updater.check()));
   app.post('/api/update/run', wrap(async (req, res) => {
     const r = await updater.run();
-    if (r.restarting) res.on('finish', () => setTimeout(() => shutdown(1), 200));
+    if (r.restarting) res.on('close', () => setTimeout(() => shutdown(1), 200)); // 'close' also fires when the browser left meanwhile: the new code is on disk and must run
     return r;
   }));
 }

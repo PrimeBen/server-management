@@ -127,7 +127,7 @@ test('update: routes restart only after the answer went out, one run at a time',
   await assert.rejects(u.check(), /läuft gerade/);
   assert.equal((await first).restarting, true);
   assert.deepEqual(codes, []);
-  res.emit('finish');
+  res.emit('close'); // also what happens when the browser left before the answer was written: the restart must still come
   await new Promise(ok => setTimeout(ok, 300));
   assert.deepEqual(codes, [1]);
 });
@@ -156,4 +156,36 @@ test('update: npm runs without install scripts', async t => {
   const calls = [];
   await createUpdater({ dir: r.panel, platform: 'linux', isSystemd: true, npm: async a => { calls.push(a); } }).run();
   assert.ok(calls[0].includes('--ignore-scripts'), calls[0].join(' '));
+});
+
+test('update: data folder (password, Discord token and IDs, backups) and untracked files stay byte for byte after an update', async t => {
+  assert.match(fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf8'), /^data\/$/m, 'the real .gitignore keeps data/ out of git');
+  const r = repos();
+  t.after(r.cleanup);
+  r.commit('.gitignore', 'data/\n', 'data/ nicht versionieren');
+  const u = createUpdater({ dir: r.panel, platform: 'linux', isSystemd: true, npm: async () => {} });
+  await u.run();
+  const keep = {
+    'data/panel.json': JSON.stringify({ passwordHash: 'scrypt:abc', discordBot: { enabled: true, token: 'T.O.K', allowedUsers: ['111111111111111111'], statusChannel: '222222222222222222', resultsChannel: '333333333333333333', freeGamesChannel: '444444444444444444' }, discordBotState: { overview: { channel: '1', message: '2' } } }),
+    'data/backups/mxbikes/konfig-1.tar.gz': 'binary-ish', 'data/games/assetto/server/cfg/server_cfg.ini': 'ADMIN_PASSWORD=geheim', 'Konsole mit Passwort.txt': 'passwort: geheim',
+  };
+  for (const [f, text] of Object.entries(keep)) { fs.mkdirSync(path.dirname(path.join(r.panel, f)), { recursive: true }); fs.writeFileSync(path.join(r.panel, f), text); }
+  r.commit('server.js', 'neu', 'Neuer Code');
+  r.commit('package.json', '{"name":"x","dependencies":{}}\n', 'Neue Abhängigkeit');
+  const res = await u.run();
+  assert.equal(res.restarting, true);
+  assert.equal(fs.readFileSync(path.join(r.panel, 'server.js'), 'utf8'), 'neu', 'the update really ran');
+  for (const [f, text] of Object.entries(keep)) assert.equal(fs.readFileSync(path.join(r.panel, f), 'utf8'), text, f);
+});
+
+test('update: a failed npm install after the merge goes back to the old state, so a retry is possible', async t => {
+  const r = repos();
+  t.after(r.cleanup);
+  const before = git(r.panel, 'rev-parse', 'HEAD');
+  r.commit('package.json', '{"name":"x","dependencies":{"y":"1"}}\n', 'Neue Abhängigkeit');
+  const u = createUpdater({ dir: r.panel, platform: 'linux', isSystemd: true, npm: async () => { throw new Error('ENOTFOUND'); } });
+  await assert.rejects(u.run(), /zurückgenommen/);
+  assert.equal(git(r.panel, 'rev-parse', 'HEAD'), before);
+  const again = createUpdater({ dir: r.panel, platform: 'linux', isSystemd: true, npm: async () => {} });
+  assert.equal((await again.run()).updated, true, 'the next try sees the new commit again');
 });
