@@ -2,7 +2,7 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
-## 2.2.0 (noch nicht veröffentlicht)
+## 2.2.0 (22.12.2026)
 
 ### Neu
 
