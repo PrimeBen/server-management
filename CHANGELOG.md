@@ -2,7 +2,7 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
-## Noch nicht veröffentlicht
+## 2.4.2 (22.12.2026)
 
 - Assetto Corsa: Hinter playit.gg flogen nach gut einer Minute ohne TCP-Daten alle Fahrer gleichzeitig raus. Der playit-Agent schließt stille TCP-Verbindungen. Das Panel schaltet deshalb beim Start hinter playit `EnableWeatherFx` aus, dann sendet der Server jede Sekunde Daten. Regen und weiche Wetterwechsel gibt es hinter playit damit nicht. Ohne playit kommt der alte Wert beim nächsten Start zurück.
 
