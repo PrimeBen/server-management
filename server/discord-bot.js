@@ -320,10 +320,10 @@ function createService({ connect, getConfig = config, onInteraction, commands, o
     try { await k?.destroy(); } catch {} // already gone is fine
   }
   // Server messages (start, stop, crash ...) into the status channel: never throws, never waits for Discord.
-  function post(text) {
+  function post(text, onSent) {
     const ch = getConfig().statusChannel;
     if (!ch || state !== 'bereit' || !conn?.send) return;
-    Promise.resolve(conn.send(ch, text)).catch(e => log(`[Panel] Discord-Bot: Statusmeldung nicht gesendet: ${scrub(e)}`));
+    Promise.resolve(conn.send(ch, text)).then(id => onSent?.(ch, id)).catch(e => log(`[Panel] Discord-Bot: Statusmeldung nicht gesendet: ${scrub(e)}`));
   }
   // direct access to the live connection for the overview and the free-games posts (null when not connected)
   const live = () => (state === 'bereit' && conn?.send ? conn : null);
@@ -346,6 +346,27 @@ function statusMessage(text, kind, now = Date.now()) {
   const at = text.indexOf(': ');
   return { embeds: [{ title: at > 0 ? text.slice(0, at) : 'Server-Status', description: (at > 0 ? text.slice(at + 2) : text).slice(0, 300),
     color: STATUS_COLORS[kind] ?? 0x747f8d, timestamp: new Date(now).toISOString() }] };
+}
+
+// "Server gestartet" and "Server gestoppt" disappear after two hours. Remembered in the state, so a panel restart does not leave them behind.
+const EXPIRE_MS = 2 * 3600e3;
+function createExpiry({ svc, now = Date.now, getState = botState, setState = saveBotState }) {
+  let busy = false;
+  const list = () => getState().expiring || [];
+  const add = (channel, message) => { if (message) setState({ expiring: [...list(), { channel, message, at: now() }] }); };
+  async function sweep() {
+    const conn = svc.live();
+    if (!conn?.remove || busy) return;
+    busy = true;
+    try {
+      for (const m of list().filter(x => now() - x.at >= EXPIRE_MS)) {
+        // a failed delete is tried again on the next sweep, unless the message is already gone (10008) or a day old
+        const done = await conn.remove(m.channel, m.message).then(() => true, e => e?.code === 10008 || now() - m.at > 86400e3);
+        if (done) setState({ expiring: list().filter(x => x.message !== m.message) });
+      }
+    } finally { busy = false; }
+  }
+  return { add, sweep };
 }
 
 // Hourly overview of all servers in the status channel: the new one is sent first, then the old one is deleted.
@@ -489,18 +510,20 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     mc: { backup: () => GAMES.minecraft.backups.create('discord'), whitelist: (act, name) => GAMES.minecraft.admin.action(`whitelist-${act}`, name) },
     players: async id => { const l = await GAMES[id].players?.(); return Array.isArray(l) ? l.map(p => p.name || String(p)) : null; },
     laps: async id => GAMES[id].laps?.list().best || null });
-  let overview, free;
-  const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands(), onReady: () => { overview?.post(); setTimeout(() => free?.poll(), 20e3).unref(); } });
+  let overview, free, expiry;
+  const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands(), onReady: () => { overview?.post(); expiry?.sweep().catch(() => {}); setTimeout(() => free?.poll(), 20e3).unref(); } });
   overview = createOverview({ svc, games, status });
+  expiry = createExpiry({ svc });
   free = createFreeGames({ svc, current: () => fg.current() });
   const reports = createReports({ svc });
   require('./backups').events.on('backup', e => reports.backup(e).catch(() => {})); // posts report their own failures
   GAMES.mxbikes?.proc.events.on('result', r => reports.race('MX Bikes', r).catch(() => {}));
   setInterval(() => overview.post(), 3600e3).unref();
+  setInterval(() => expiry.sweep().catch(() => {}), 5 * 60e3).unref();
   setInterval(() => free.poll(), 3 * 3600e3).unref();
   svc.shutdown = async () => { await overview.goodbye(); await svc.stop(); };
   const installed = () => transport.installed();
-  notifier.listen((text, kind) => svc.post(statusMessage(text, kind))); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
+  notifier.listen((text, kind) => svc.post(statusMessage(text, kind), ['start', 'stop'].includes(kind) ? expiry.add : undefined)); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));
   app.post('/api/discord-bot', wrap(async req => {
     const before = config();
@@ -514,4 +537,4 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   return svc;
 }
 
-module.exports = { statusMessage, SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createFreeGames, createReports, view, wire };
+module.exports = { statusMessage, SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createExpiry, createFreeGames, createReports, view, wire };

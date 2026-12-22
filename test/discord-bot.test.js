@@ -258,6 +258,26 @@ test('Statusmeldung als Karte: Titel ist das Spiel, Farbe nach Art', () => {
   assert.strictEqual(bot.statusMessage('ohne Doppelpunkt', 'unbekannt').embeds[0].title, 'Server-Status');
 });
 
+test('Gestartet/gestoppt: nach zwei Stunden gelöscht, auch nach einem Neustart; Fehlschlag wird wiederholt', async () => {
+  let st = {}, t = 0, fail = null; const removed = [];
+  const conn = { send: async () => 'm1', remove: async (c, id) => { if (fail) throw fail; removed.push([c, id]); }, destroy: async () => {} };
+  const make = () => bot.createExpiry({ svc: { live: () => conn }, now: () => t, getState: () => st, setState: p => { st = { ...st, ...p }; } });
+  const svc = bot.createService({ getConfig: () => ({ enabled: true, token: TOKEN, statusChannel: 'c1' }), log: () => {}, connect: async () => conn });
+  await svc.start();
+  svc.post('MX Bikes: Server gestartet', make().add);
+  await new Promise(setImmediate);
+  t = 2 * 3600e3 - 1; await make().sweep();
+  assert.deepEqual(removed, []);
+  t++; fail = new Error('offline'); await make().sweep();
+  assert.equal(st.expiring.length, 1, 'kept for the next try');
+  fail = null; await make().sweep();
+  assert.deepEqual(removed, [['c1', 'm1']]);
+  assert.deepEqual(st.expiring, []);
+  make().add('c1', 'm2'); t += 2 * 3600e3; fail = Object.assign(new Error('Unknown Message'), { code: 10008 });
+  await make().sweep();
+  assert.deepEqual(st.expiring, [], 'deleted by hand: not tried again');
+});
+
 test('Befehlskanäle: nur in den eingetragenen Kanälen, leer heißt überall', async () => {
   const C1 = '111111111111111111', C2 = '222222222222222222';
   const run = (cfg, channel) => {

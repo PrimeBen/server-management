@@ -2,6 +2,10 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.4.3 (22.12.2026)
+
+- Discord-Bot: „Server gestartet“ und „Server gestoppt“ verschwinden nach etwa zwei Stunden aus dem Statuskanal. Abstürze bleiben stehen. Der Bot braucht dort das Recht „Nachrichtenverlauf lesen“.
+
 ## 2.4.2 (22.12.2026)
 
 - Assetto Corsa: Hinter playit.gg flogen nach gut einer Minute ohne TCP-Daten alle Fahrer gleichzeitig raus. Der playit-Agent schließt stille TCP-Verbindungen. Das Panel schaltet deshalb beim Start hinter playit `EnableWeatherFx` aus, dann sendet der Server jede Sekunde Daten. Regen und weiche Wetterwechsel gibt es hinter playit damit nicht. Ohne playit kommt der alte Wert beim nächsten Start zurück.
