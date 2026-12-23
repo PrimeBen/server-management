@@ -8,7 +8,7 @@ const { publicMessage } = require('./security');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
-const { bikeClass } = require('./bikeclass');
+const { installedClass } = require('./bikeclass');
 const modsources = require('./modsources');
 const playit = require('./playit');
 const upnp = require('./upnp');
@@ -128,6 +128,15 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   // ---------- Server control ----------
   app.post('/api/server/start', wrap(() => startGame('mxbikes')));
   app.post('/api/server/stop', wrap(() => game.stop()));
+  // used by "Jetzt fahren": the server reads its track only at the start
+  app.post('/api/server/restart', wrap(async () => {
+    if (!game.proc.status().running) return { restarted: false };
+    game.stop();
+    for (let i = 0; i < 100 && game.proc.status().running; i++) await new Promise(r => setTimeout(r, 200));
+    if (game.proc.status().running) throw new Error('Der Server ließ sich nicht stoppen. Schau in die Konsole unter „Server“.');
+    await startGame('mxbikes');
+    return { restarted: true };
+  }));
   app.post('/api/server/command', wrap(req => game.command(String(req.body?.text || '').replace(/[\r\n]/g, ' ').slice(0, 200))));
 
   // Admin buttons, mapped to the documented chat commands.
@@ -234,7 +243,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       });
     }
     // Class of a bike: the one of its mxb-mods post, else guessed from the title or file name.
-    for (const b of bikes) b.cls = b.post?.cls || bikeClass(b.title || b.name);
+    for (const b of bikes) b.cls = installedClass(b);
     return { body: {
       tracks, bikes, stockTracks, stockSource: fromFolder ? 'folder' : 'fallback', stockFolder: stock.value.folder,
       trackPacks: modsources.groupPacks(tracks, src), bikePacks: modsources.groupPacks(bikes, src),

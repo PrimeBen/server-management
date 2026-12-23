@@ -203,7 +203,10 @@ function listInstalled(modsDir) {
   for (const cat of TRACK_CATEGORIES) {
     for (const e of list(path.join(modsDir, 'tracks', cat))) tracks.push({ name: modName(e.name), file: e.name, category: cat });
   }
-  const bikes = list(path.join(modsDir, 'bikes')).map(e => ({ name: modName(e.name), file: e.name }));
+  // a folder next to "<name>.pkz" holds that bike's paints (OEM pack): it is not a second bike
+  const all = list(path.join(modsDir, 'bikes'));
+  const packed = new Set(all.filter(e => !e.isDirectory()).map(e => modName(e.name).toLowerCase()));
+  const bikes = all.filter(e => !e.isDirectory() || !packed.has(e.name.toLowerCase())).map(e => ({ name: modName(e.name), file: e.name }));
   return { tracks, bikes };
 }
 

@@ -58,3 +58,11 @@ test('set-password run as root gives the settings files back to the data folder 
   require('child_process').execFileSync(process.execPath, ['-r', preload, path.join(__dirname, '..', 'server', 'index.js'), '--set-password', 'geheim1234'], { env: { ...process.env, MXB_DATA: data }, stdio: 'pipe' });
   assert.match(fs.readFileSync(log, 'utf8'), /panel\.json /);
 });
+
+test('restart for "Jetzt fahren" does nothing while the server is off', async t => {
+  const panel = await require('./panel-harness').startPanel();
+  t.after(() => panel.stop());
+  const r = await panel.json('POST', '/api/server/restart', {}, { cookie: await panel.login() });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.json(), { restarted: false });
+});

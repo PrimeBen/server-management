@@ -2,6 +2,12 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.7.0 (23.12.2026)
+
+- MX Bikes: Die Bikes des OEM-Pakets stehen in denselben Klassen wie im Spiel (MX1 OEM, MX1-2T OEM, MX2 OEM, MX2-2T OEM, MX3 OEM, MX-E OEM, Classic MX1 und MX2). „Alle“ hakt eine ganze Klasse an. Die Pakete stehen darunter zum Aktualisieren und Löschen.
+- MX Bikes: Neuer Knopf „Jetzt fahren“ bei jeder Strecke. Läuft der Server, startet er mit dieser Strecke neu.
+- MX Bikes: Bikes mit einem Lackierungs-Ordner standen doppelt in der Liste.
+
 ## 2.6.2 (23.12.2026)
 
 - Discord-Bot: Die Nachricht im Beitritts-Kanal ist jetzt eine farbige Karte je Spiel. Adressen lassen sich mit einem Klick kopieren. Der Bot braucht dort zusätzlich das Recht „Links einbetten“.
