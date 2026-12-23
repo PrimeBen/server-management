@@ -34,7 +34,7 @@ const cap = s => (s.length > 300 ? s.slice(0, 299) + '…' : s);
 
 function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs = 10000, maxRetryMs = 30000, log = m => console.error(m) } = {}) {
   let queue = [], pumping = false;
-  const listeners = new Set(); // other sinks (the Discord bot) get the same events as the webhook
+  const listeners = new Map(); // other sinks (the Discord bot) get the same events as the webhook; value: can it deliver now?
 
   // One POST. Resolves with the HTTP status; rejects on network errors (message without the URL).
   async function post(url, content) {
@@ -78,7 +78,7 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
     try {
       const c = get();
       if (!c.events[kind]) return;
-      for (const l of listeners) { try { l(text, kind); } catch {} } // a broken sink must not stop the others
+      for (const l of listeners.keys()) { try { l(text, kind); } catch {} } // a broken sink must not stop the others
       if (!c.webhook) return;
       queue.push(text);
       pump().catch(() => {}); // pump logs its own failures
@@ -140,14 +140,14 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
   // at most once per version and game (remembered in panel.json, so a panel restart doesn't repeat it)
   function updateCheck(id, g) {
     try {
-      if (!get().webhook || !get().events.update) return;
+      if (!get().events.update || !(get().webhook || [...listeners.values()].some(on => on()))) return;
       const h = g.updateHint();
       if (!h?.newer || !h.latest || get().seen?.[id] === h.latest) return;
       event('update', `${g.name}: Neue Version verfügbar (${clean(h.latest)}, installiert: ${clean(h.have)})`);
       store.save({ notify: { ...config(), seen: { ...config().seen, [id]: h.latest } } });
     } catch {} // notifications must never break the caller
   }
-  return { event, test, wire, idle, updateCheck, listen: fn => { listeners.add(fn); return () => listeners.delete(fn); } };
+  return { event, test, wire, idle, updateCheck, listen: (fn, active = () => true) => { listeners.set(fn, active); return () => listeners.delete(fn); } };
 }
 
 module.exports = { EVENTS, valid, view, save, clean, createNotifier, notifier: createNotifier() };

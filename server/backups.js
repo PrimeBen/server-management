@@ -39,9 +39,9 @@ function createBackups(game) {
   };
 
   // sorted names + contents: the same configuration gives the same hash
-  const hash = () => {
+  const hash = (items = game.targets()) => {
     const h = crypto.createHash('sha1');
-    for (const [n, p] of Object.entries(game.targets()).sort(([a], [b]) => a.localeCompare(b))) h.update(n + '\0').update(fs.readFileSync(p));
+    for (const [n, p] of Object.entries(items).sort(([a], [b]) => a.localeCompare(b))) h.update(n + '\0').update(fs.readFileSync(p));
     return h.digest('hex');
   };
 
@@ -79,14 +79,16 @@ function createBackups(game) {
     let name = `${base}.tar.gz`;
     for (let i = 2; fs.existsSync(path.join(dir(), name)); i++) name = `${base}-${i}.tar.gz`;
     const out = path.join(dir(), name), stage = fs.mkdtempSync(path.join(dir(), '.stage-'));
+    let saved = '';
     try {
       for (const [n, p] of Object.entries(items)) { fs.mkdirSync(path.dirname(path.join(stage, n)), { recursive: true }); fs.copyFileSync(p, path.join(stage, n)); }
       await tar(['-czf', out + '.tmp', '-C', stage, '.']);
       fs.renameSync(out + '.tmp', out);
+      saved = hash(Object.fromEntries(Object.keys(items).map(n => [n, path.join(stage, n)]))); // what is in the backup, not what the file says by now
     } catch (e) { fs.rmSync(out + '.tmp', { force: true }); throw e; }
     finally { fs.rmSync(stage, { recursive: true, force: true }); }
     for (const b of list().filter(b => AUTO_RE.test(b.name)).slice(KEEP)) fs.rmSync(path.join(dir(), b.name), { force: true });
-    try { saveState({ lastHash: hash(), lastAt: Date.now() }); } catch {} // the backup exists; at worst the next tick makes one more
+    try { saveState({ lastHash: saved, lastAt: Date.now(), failDay: '' }); } catch {} // the backup exists; at worst the next tick makes one more
     return { name, size: fs.statSync(out).size, items };
   }
 
@@ -140,11 +142,13 @@ function createBackups(game) {
     if (freeBytes != null) emit(freeBytes < MIN_FREE ? { game: game.id, label: game.label, kind: 'warn', key: 'disk', text: `Nur noch ${(freeBytes / 1e9).toFixed(1)} GB Platz frei` } : { game: game.id, kind: 'ok', key: 'disk' });
     let changed;
     try { changed = Object.keys(game.targets()).length > 0 && hash() !== st.lastHash; } catch { return; }
-    const stale = changed && st.lastAt && Date.now() - st.lastAt > STALE_MS;
+    const stale = changed && st.failDay && st.lastAt && Date.now() - st.lastAt > STALE_MS;
     emit(stale ? { game: game.id, label: game.label, kind: 'warn', key: 'stale', text: 'Die Konfiguration hat sich geändert, aber seit über 48 Stunden gibt es kein neues Backup' } : { game: game.id, kind: 'ok', key: 'stale' });
-    if (!changed || now.getHours() < 4 || st.failDay === now.toDateString()) return;
+    const day = now.toDateString();
+    if (!changed || now.getHours() < 4 || st.failDay === day || st.autoDay === day) return;
     if (busy) return; // a manual backup or a restore is running: the next tick tries again
-    return create('auto').catch(() => { try { saveState({ failDay: now.toDateString() }); } catch {} }); // create() already reported it; a full disk must not throw here (returned for the tests)
+    const note = patch => { try { saveState(patch); } catch {} }; // a full disk must not throw here
+    return create('auto').then(() => note({ autoDay: day }), () => note({ failDay: day })); // create() already reported a failure (returned for the tests)
   }
   function startDailyBackups() {
     for (const f of ls()) if (/^\.(stage|restore)-/.test(f) || f.endsWith('.tar.gz.tmp')) fs.rmSync(path.join(dir(), f), { recursive: true, force: true }); // leftovers of a crash

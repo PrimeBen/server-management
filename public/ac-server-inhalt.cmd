@@ -23,6 +23,7 @@ function Find-AC {
   }
   $libs += "${env:ProgramFiles(x86)}\Steam"
   foreach ($l in $libs) {
+    if (-not (Test-Path $l)) { continue } # a library on a drive that is not plugged in
     $p = Join-Path $l 'steamapps\common\assettocorsa'
     if (Test-Path (Join-Path $p 'content\cars')) { return $p }
   }

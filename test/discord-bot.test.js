@@ -368,15 +368,15 @@ test('Beitritts-Kanal: one message per game, a new start replaces only that one,
   const sent = [], edited = [], removed = [], up = new Set();
   let n = 0, st = {};
   const started = { mxbikes: 1, minecraft: 1 };
-  const conn = { send: async (ch, p) => { sent.push(p.content); return `m${++n}`; }, edit: async (ch, m, p) => edited.push([m, p.content]), remove: async (ch, m) => removed.push(m) };
+  const conn = { send: async (ch, p) => { sent.push(p.embeds[0].fields[0].value); return `m${++n}`; }, edit: async (ch, m, p) => edited.push([m, p.embeds[0].title]), remove: async (ch, m) => removed.push(m) };
   const j = bot.createJoinPosts({ svc: { live: () => conn }, getConfig: () => ({ joinChannel: U }), games: GAMES, status: id => ({ running: up.has(id), since: started[id] }),
-    address: async id => `${id}: host:1`, getState: () => st, setState: p => { st = { ...st, ...p }; } });
+    address: async id => ({ address: `${id}:1` }), getState: () => st, setState: p => { st = { ...st, ...p }; } });
   up.add('mxbikes'); await j.sync('mxbikes'); await j.sync('mxbikes'); // a second status event posts nothing
   up.add('minecraft'); await j.sync('minecraft');
   up.delete('mxbikes'); await j.sync('mxbikes');
   started.mxbikes = 2; up.add('mxbikes'); await j.sync('mxbikes');
-  assert.deepStrictEqual(sent, ['mxbikes: host:1', 'minecraft: host:1', 'mxbikes: host:1']);
-  assert.deepStrictEqual(edited, [['m1', 'MX Bikes ist gerade aus.']]);
+  assert.deepStrictEqual(sent, ['mxbikes', 'minecraft', 'mxbikes'].map(id => '```\n' + id + ':1\n```'));
+  assert.deepStrictEqual(edited, [['m1', '🏍️  MX Bikes ist gerade aus']]);
   assert.deepStrictEqual(removed, ['m1']);
   await j.goodbye();
   assert.deepStrictEqual(edited.slice(1).map(e => e[0]), ['m3', 'm2']);
@@ -384,4 +384,20 @@ test('Beitritts-Kanal: one message per game, a new start replaces only that one,
   assert.strictEqual(sent.length, 3);
   started.minecraft = 9; await j.sync('minecraft'); // restarted without the stop having been seen
   assert.strictEqual(sent.length, 4);
+});
+
+test('Beitritts-Kanal: the card says what to type where', () => {
+  const values = c => c.fields.map(f => f.value.replace(/`|\n/g, ''));
+  assert.deepStrictEqual(values(bot.joinCard('beammp', 'BeamMP', { address: 'a.ply.gg:123' })), ['a.ply.gg', '123']);
+  assert.deepStrictEqual(values(bot.joinCard('mxbikes', 'MX Bikes', { address: 'a.ply.gg:5', link: 'steam://run/655500//-directconnect%201.2.3.4:5/' })), ['a.ply.gg:5', '-directconnect 1.2.3.4:5']);
+  assert.match(bot.joinCard('assetto', 'Assetto Corsa', { address: 'h:1', link: 'https://x/y' }).description, /\(https:\/\/x\/y\)/);
+  assert.match(bot.joinCard('minecraft', 'Minecraft', {}).description, /kennt das Panel nicht/);
+});
+
+test('Beitritts-Kanal: Assetto shows the HTTP port Content Manager asks for', () => {
+  const ac = require('../server/games/assetto');
+  const shown = bot.cardAddress('assetto', ac, 'h.example:9600');
+  assert.notStrictEqual(shown, 'h.example:9600');
+  assert.ok(ac.connectHint('h.example:9600').includes(shown), 'same address as on the panel page');
+  assert.strictEqual(bot.cardAddress('minecraft', ac, 'h.example:25565'), 'h.example:25565');
 });

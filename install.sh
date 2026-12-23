@@ -56,15 +56,16 @@ sudo -u "$RUN_USER" bash -c 'cd "$1" && npm install --omit=dev --no-save --no-fu
 if ! grep -q '"passwordHash": "[^"]' "$APP_DIR/data/panel.json" 2>/dev/null; then
   echo "== Passwort für das Panel festlegen =="
   while true; do
-    read -rsp "Passwort (mind. 8 Zeichen): " PW || { echo; echo "Kein Terminal zum Eingeben. Passwort stattdessen so setzen: sudo -u $RUN_USER env PANEL_PASSWORD='...' node server/index.js --set-password"; exit 1; }; echo
+    read -rsp "Passwort (mind. 8 Zeichen): " PW || { echo; echo "Kein Terminal zum Eingeben. Melde dich normal am Server an und starte dort: cd '$APP_DIR' && sudo -u $RUN_USER node server/index.js --set-password (fragt nach dem Passwort)"; exit 1; }; echo
     read -rsp "Nochmal: " PW2; echo
     [ "$PW" = "$PW2" ] && [ ${#PW} -ge 8 ] && break
     echo "Passwörter stimmen nicht überein oder sind zu kurz."
   done
-  sudo -u "$RUN_USER" env PANEL_PASSWORD="$PW" bash -c 'cd "$1" && node server/index.js --set-password' _ "$APP_DIR"
+  # through the environment, not as a sudo argument: sudo writes its command line into the system log
+  PANEL_PASSWORD="$PW" runuser -u "$RUN_USER" -- bash -c 'cd "$1" && node server/index.js --set-password' _ "$APP_DIR"
 fi
 
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+if command -v ufw >/dev/null && LANGUAGE= LC_ALL=C ufw status | grep -q "Status: active"; then
   echo "== Firewall-Ports öffnen =="
   # The panel speaks plain http: open it only for home networks, not for the whole internet.
   for NET in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
@@ -176,12 +177,12 @@ IP="${IP:-<Server-IP>}"
 echo
 echo "Fertig. Panel öffnen: http://$IP:$PANEL_PORT und unter Einrichtung auf \"Alles einrichten\" drücken."
 echo "Status ansehen: systemctl status mxb-panel   Logs: journalctl -u mxb-panel -f"
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+if command -v ufw >/dev/null && LANGUAGE= LC_ALL=C ufw status | grep -q "Status: active"; then
   echo
   echo "Die Firewall lässt das Panel (Port $PANEL_PORT) nur aus dem Heimnetz zu."
   echo "Über Tailscale freigeben: sudo ufw allow in on tailscale0 to any port $PANEL_PORT proto tcp"
   echo "Von überall freigeben (Passwort geht dann unverschlüsselt übers Internet): sudo ufw allow $PANEL_PORT/tcp"
-  if ufw status | grep -Eq "^$PANEL_PORT/tcp +ALLOW +Anywhere"; then
+  if LANGUAGE= LC_ALL=C ufw status | grep -Eq "^$PANEL_PORT/tcp +ALLOW +Anywhere"; then
     echo "Hinweis: Eine ältere Regel gibt Port $PANEL_PORT schon für alle frei. Entfernen mit: sudo ufw delete allow $PANEL_PORT/tcp"
   fi
 fi

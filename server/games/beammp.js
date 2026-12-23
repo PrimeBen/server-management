@@ -290,7 +290,13 @@ function list() {
 }
 const needStopped = () => { if (proc.status().running) throw new Error('Stopp erst den Server, dann änderst du die Mods.'); };
 
-const fileName = orig => path.basename(orig).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '');
+// A name in another alphabet would shrink to "_.zip" and overwrite the next one: it gets a short hash of the original.
+const fileName = orig => {
+  const base = path.basename(orig);
+  const name = base.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '');
+  if (!/(?!\p{Script=Latin})\p{L}/u.test(base)) return name;
+  return name.replace(/(\.zip)?$/i, `-${crypto.createHash('sha1').update(base).digest('hex').slice(0, 8)}$1`);
+};
 
 // The ZIP stays packed: BeamMP hands it to the players as it is. It is only listed, to find the maps in it.
 async function upload(filePath, origName = '') {

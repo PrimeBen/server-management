@@ -283,7 +283,7 @@ const joinFile = async address => ['@echo off', 'rem MX Bikes beenden, dann dies
 
 // Config backups: dedicated.ini and the saved profiles (profiles/NAME.ini). Not mods, results or the game folder; panel.json holds the secrets and is never included.
 const profilesDir = () => path.join(store.paths.data, 'profiles');
-const PROFILE_RE = /^profiles\/([\w][\w .-]{0,60})\.ini$/;
+const PROFILE_RE = /^profiles\/(?!\.)([\w äöüÄÖÜß.-]{1,60})\.ini$/; // same characters as profile names (mxbikes-routes.js)
 const backups = require('../backups').createBackups({
   id: 'mxbikes', label: 'MX Bikes', dir: () => path.join(store.paths.data, 'backups', 'mxbikes'), running: () => proc.status().running,
   targets: () => {

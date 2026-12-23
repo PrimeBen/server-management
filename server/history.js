@@ -25,8 +25,9 @@ function merge(rows) {
 function add(points, p, now = p[0]) {
   const all = [...points, p].filter(r => r[0] > now - KEEP);
   const out = [], bucket = new Map();
+  const cut = Math.floor((now - FINE) / BUCKET) * BUCKET; // only whole buckets: merging one twice would skew its average
   for (const r of all) {
-    if (r[0] >= now - FINE) { out.push(r); continue; }
+    if (r[0] >= cut) { out.push(r); continue; }
     const k = Math.floor(r[0] / BUCKET);
     if (!bucket.has(k)) bucket.set(k, []);
     bucket.get(k).push(r);

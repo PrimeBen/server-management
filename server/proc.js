@@ -37,8 +37,15 @@ async function orphansGone(maxMs = 30000) {
 function killOrphan(pidFile, looksLike, cwd, { read, cwd: cwdOf, kill, later } = sys) {
   let pid;
   try { pid = Number(read(pidFile)); } catch { return false; }
-  try { fs.rmSync(pidFile, { force: true }); } catch {} // pid file may not exist
-  if (!Number.isInteger(pid) || pid <= 1 || !cwd || process.platform === 'win32') return false;
+  const drop = () => { try { fs.rmSync(pidFile, { force: true }); } catch {} }; // pid file may not exist
+  if (!Number.isInteger(pid) || pid <= 1 || !cwd || process.platform === 'win32') { drop(); return false; }
+  // parent is a running panel: not an orphan (second panel start), leave the game and its pid file alone
+  try {
+    const stat = read(`/proc/${pid}/stat`);
+    const parent = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1];
+    if (/node.*index\.js/.test(read(`/proc/${parent}/cmdline`).replace(/\0/g, ' '))) return false;
+  } catch {} // no such process: decided below
+  drop();
   try {
     if (!looksLike.test(read(`/proc/${pid}/cmdline`).replace(/\0/g, ' '))) return false;
     if (path.resolve(cwdOf(pid)) !== path.resolve(cwd)) return false;
@@ -78,7 +85,7 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
     stopping = false;
     proc = p;
     startedAt = Date.now();
-    p.stdin.on('error', () => {});
+    p.stdin?.on('error', () => {}); // no pipes when spawn fails (too many open files): the 'error' event below reports it
     readLines(p, filter ? l => { if (filter(l) !== false) push(l); } : push);
     if (pidFile && p.pid) try { fs.mkdirSync(path.dirname(pidFile), { recursive: true }); fs.writeFileSync(pidFile, String(p.pid)); } catch {} // pid file is only a restart aid
     const ended = msg => {

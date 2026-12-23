@@ -89,13 +89,21 @@ function move(src, dest, merge) {
     fs.rmSync(src, { recursive: true, force: true });
     return dest;
   }
-  fs.rmSync(dest, { recursive: true, force: true });
-  try { fs.renameSync(src, dest); }
-  catch (e) {
-    if (e.code !== 'EXDEV') throw e;
-    fs.cpSync(src, dest, { recursive: true });
-    fs.rmSync(src, { recursive: true, force: true });
+  // the old one is only set aside until the new one is completely there
+  const old = fs.existsSync(dest) ? `${dest}.alt-${process.pid}` : '';
+  if (old) fs.renameSync(dest, old);
+  try {
+    try { fs.renameSync(src, dest); }
+    catch (e) {
+      if (e.code !== 'EXDEV') throw e;
+      fs.cpSync(src, dest, { recursive: true });
+      fs.rmSync(src, { recursive: true, force: true });
+    }
+  } catch (e) {
+    if (old) { fs.rmSync(dest, { recursive: true, force: true }); fs.renameSync(old, dest); }
+    throw e;
   }
+  if (old) fs.rmSync(old, { recursive: true, force: true });
   return dest;
 }
 
@@ -110,7 +118,7 @@ function watching(fn) {
 }
 
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
-function placeTree(root, kind, category, modsDir) {
+function placeTree(root, kind, category, modsDir, name = 'Mod') {
   if (!TRACK_CATEGORIES.includes(category)) category = 'motocross'; // a bike archive with a "tracks" folder has no category
   const placed = [];
   const target = kind === 'track' ? path.join(modsDir, 'tracks', category) : path.join(modsDir, 'bikes');
@@ -142,11 +150,27 @@ function placeTree(root, kind, category, modsDir) {
   const stem = p => path.basename(p).replace(/\.pkz$/i, '').replace(/server/gi, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
   const servers = kind === 'track' ? pkzs.filter(p => /server/i.test(path.basename(p))) : [];
   const twin = p => servers.some(sv => stem(sv) === stem(p)); // "Foo2" is another track than "Foo Server"
-  for (const p of pkzs) if (!servers.length || servers.includes(p) || !twin(p)) placed.push(move(p, path.join(target, path.basename(p))));
+  // the same file name twice: one would silently replace the other. A "server" folder wins; equal size = same file.
+  const byName = new Map();
+  for (const p of pkzs) if (!servers.length || servers.includes(p) || !twin(p)) {
+    const key = path.basename(p).toLowerCase(), had = byName.get(key);
+    const rank = f => (kind === 'track' && /server/i.test(path.relative(root, f)) ? 1 : 0);
+    if (had && rank(had) === rank(p) && fs.statSync(had).size !== fs.statSync(p).size)
+      throw new Error(`Im Archiv liegt „${path.basename(p)}“ zweimal mit verschiedenem Inhalt. Entpack es selbst und lade nur die richtige Datei hoch.`);
+    if (!had || rank(p) >= rank(had)) byName.set(key, p);
+  }
+  for (const p of byName.values()) placed.push(move(p, path.join(target, path.basename(p))));
 
   // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s).
+  // Loose files (the mod was zipped without its folder): everything goes into one, named after the archive,
+  // else they are invisible in the list. Readmes, pictures and system files alone don't count.
   if (!placed.length) {
-    for (const e of entries(root)) placed.push(move(path.join(root, e.name), path.join(target, e.name), kind === 'bike'));
+    const all = entries(root);
+    const junk = /^\.|^(thumbs\.db|desktop\.ini)$|\.(txt|md|pdf|url|html?|jpe?g|png|zip|rar|7z)$/i;
+    if (all.some(e => !e.isDirectory() && !junk.test(e.name))) {
+      for (const e of all) move(path.join(root, e.name), path.join(target, name, e.name), true);
+      placed.push(path.join(target, name));
+    } else for (const e of all.filter(e => e.isDirectory())) placed.push(move(path.join(root, e.name), path.join(target, e.name), kind === 'bike'));
   }
   return placed;
 }
@@ -162,7 +186,7 @@ async function installFile(file, kind, category, modsDir, tmpDir) {
   const dir = fs.mkdtempSync(path.join(tmpDir, 'x-'));
   try {
     await extract(file, dir);
-    const placed = placeTree(dir, kind, category, modsDir);
+    const placed = placeTree(dir, kind, category, modsDir, path.basename(file).replace(ARCHIVE, ''));
     if (!placed.length) throw new Error('Im Archiv wurde nichts Brauchbares gefunden');
     return placed;
   } finally {
@@ -240,7 +264,8 @@ function swapGameFolder(base, fresh, oldDir, keep) {
   if (!exeDir) throw new Error('Keine mxbikes.exe gefunden');
   const rel = path.relative(fresh, exeDir);
   const backup = base + '-alt';
-  let from = oldDir && fs.existsSync(oldDir) ? oldDir : '';
+  // a saved path that no longer exists (panel folder moved) must not mean "nothing to keep"
+  let from = oldDir && fs.existsSync(oldDir) ? oldDir : (fs.existsSync(base) ? findExe(base) : '');
   if (fs.existsSync(base)) {
     fs.renameSync(base, backup);
     const inside = from && path.relative(base, from);

@@ -314,6 +314,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const cfg = readConfig();
     const rot = ini.getRotation(cfg);
     if (!rot.includes(name)) return;
+    // the same track in another category is still there: it stays in the rotation
+    if (!replacement && files.listInstalled(modsDir()).tracks.some(t => t.name === name)) return;
     ini.setRotation(cfg, replacement ? rot.map(t => (t === name ? replacement : t)) : rot.filter(t => t !== name));
     writeConfig(cfg);
   }

@@ -285,8 +285,7 @@ async function runAgent() {
 
 // A crash after a good start: restart after a pause, at most 3 times in 10 minutes.
 let crashes = [];
-agent.events.on('status', s => {
-  if (s.running || agentJob || agent.wasStopped() || !secret() || revoked) return; // startup failures: runAgent reports them
+function restartLater() {
   crashes = crashes.filter(t => Date.now() - t < 10 * 60e3);
   if (crashes.length >= 3) {
     agentError = `${exitMessage()} Er ist 3-mal in 10 Minuten abgestürzt, das Panel startet ihn nicht mehr von selbst. Prüf das Log und klick dann auf „playit-Agent starten“.`;
@@ -297,8 +296,13 @@ agent.events.on('status', s => {
   changed();
   setTimeout(() => {
     if (agent.status().running || agent.wasStopped() || !secret()) return;
-    startAgent().catch(() => {}); // agent errors are shown through agentError
+    // a restart that dies at once raises no handled status event: plan the next try here
+    startAgent().catch(() => { if (!agent.wasStopped() && secret() && !revoked) restartLater(); });
   }, cfg.restartMs ?? 10000).unref?.();
+}
+agent.events.on('status', s => {
+  if (s.running || agentJob || agent.wasStopped() || !secret() || revoked) return; // startup failures: runAgent reports them
+  restartLater();
 });
 
 // GitHub publishes a SHA-256 for every release file. Only for the real download address (tests use their own server).
@@ -583,17 +587,20 @@ function customRemove(name) {
 // All tunnels of the account that the panel made: game tunnels (read-only) and custom ones.
 // Custom ones that are missing from the account (deleted there, new account) are created again.
 async function tunnelList() {
-  const defs = customs();
-  if (!secret() || revoked) return { linked: !!secret(), tunnels: [], defs };
+  if (!secret() || revoked) return { linked: !!secret(), tunnels: [], defs: customs() };
   let run = await api('/v1/agents/rundata');
   const errors = {};
   let made = false;
-  for (const d of customBusy ? [] : defs) { // not while an add or removal runs
-    const name = customName(d.name);
-    if ([...run.tunnels, ...run.pending].some(t => t.name === name)) continue;
-    try { await makeTunnel(run, name, { portType: PORT_TYPE[d.proto], localPort: d.port }, false); made = true; } catch (e) { errors[d.name] = e.message; }
-  }
+  const missing = () => customs().filter(d => ![...run.tunnels, ...run.pending].some(t => t.name === customName(d.name)));
+  // Recreating takes its turn with add and remove (and a second list call skips it), then looks again: else double or deleted tunnels.
+  if (!customBusy && missing().length) await serial(async () => {
+    run = await api('/v1/agents/rundata');
+    for (const d of missing()) {
+      try { await makeTunnel(run, customName(d.name), { portType: PORT_TYPE[d.proto], localPort: d.port }, false); made = true; } catch (e) { errors[d.name] = e.message; }
+    }
+  });
   if (made) run = await api('/v1/agents/rundata');
+  const defs = customs(); // read after the waiting: never write an old list back
   const out = [];
   const seen = new Map(run.tunnels.map(t => [t.name, t.display_address]));
   if (defs.some(d => seen.get(customName(d.name)) && seen.get(customName(d.name)) !== d.address)) {

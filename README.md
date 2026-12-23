@@ -22,8 +22,8 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 - CPU-Kerne und RAM pro Spiel begrenzen. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch, dazu Temperaturen von CPU, RAM, Platten, Mainboard und GPU, soweit die Maschine sie meldet (unter Windows über LibreHardwareMonitor).
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).
-- Tägliche Backups: Minecraft-Welt, bei MX Bikes, Assetto und BeamMP die Konfiguration. Download, Wiederherstellen und Löschen im Panel.
-- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel (bei MX Bikes und BeamMP auch Kicken und Nachrichten), bei Assetto der Ping der Fahrer, Statusmeldungen (Start und Stopp verschwinden nach etwa zwei Stunden), ein Beitritts-Kanal mit der aktuellen Adresse je Spiel, Rennergebnisse und Backup-Meldungen in eigenen Kanälen, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
+- Tägliche Backups: Minecraft-Welt, bei MX Bikes, Assetto und BeamMP die Konfiguration (höchstens ein automatisches pro Tag). Download, Wiederherstellen und Löschen im Panel.
+- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel (bei MX Bikes und BeamMP auch Kicken und Nachrichten), bei Assetto der Ping der Fahrer, Statusmeldungen (Start und Stopp verschwinden nach etwa zwei Stunden), ein Beitritts-Kanal mit einer Karte je Spiel und der aktuellen Adresse (der Bot braucht dort auch „Links einbetten“), Rennergebnisse und Backup-Meldungen in eigenen Kanälen, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
 
 ## Voraussetzungen
 
@@ -207,6 +207,7 @@ Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Se
 - BeamMP: Beitreten hat auf dem echten Server geklappt. Einstellungen und Protokoll stammen aus dem Quellcode von BeamMP 3.9.3, sonst ist mit Attrappen getestet. Offen ist, ob playit.gg Spieler trennt, die länger als 60 Sekunden an einer Karte laden.
 - Ob der MX-Bikes-Server den Mod-Ordner aus `mxbikes.ini` liest, ist offen. Einen Schalter „Mods an“ gibt es in der Datei nicht.
 - Der Beitritts-Kanal und `/ping` des Discord-Bots gegen echtes Discord und einen echten Assetto-Server.
+- Die Reparaturen aus 2.6.2 unter Linux: Schutz vor einem zweiten Panel-Start, Firewall-Erkennung und Passwort-Eingabe in `install.sh`.
 - Live-Timing und Remote-Admin sind gegen einen nachgebauten Server geprüft, nicht gegen den echten.
 - playit.gg hat keine offizielle Schnittstelle. Das Panel nutzt die des Agents und ist nur gegen einen nachgebauten Server getestet, nicht mit einem echten Konto.
 - Minecraft ist bis zur Installation getestet, ein echter Start auf Linux steht aus.

@@ -31,6 +31,12 @@ function find(root) {
     }
     level = next;
   }
+  // several worlds in the ZIP: the one server.properties names is the one that was played
+  if (props) {
+    const level = (fs.readFileSync(path.join(props, 'server.properties'), 'utf8').match(/^\s*level-name\s*=\s*(.*?)\s*$/m) || [])[1];
+    const named = level && path.join(props, path.basename(level));
+    if (named && !/^\.\.?$/.test(path.basename(level)) && fs.existsSync(path.join(named, 'level.dat'))) world = named;
+  }
   // a ZIP of just the config folder's contents: loose config files at the top (one wrapper folder allowed)
   if (!config && !world && !props) {
     let top = root;
@@ -57,17 +63,21 @@ function compare(a, b) {
 function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
   const staging = () => path.join(serverDir(), '.import');
   const rm = f => fs.rmSync(f, { recursive: true, force: true });
-  let pending = null, applying = false;
+  let pending = null, applying = false, analyzing = false;
   rm(staging()); // left over from a crash
 
   const clear = () => { pending = null; rm(staging()); };
   // while apply() moves the files out of the staging folder, nothing else may empty it
-  const idle = () => { if (applying) throw new Error('Der Import läuft gerade. Warte, bis er fertig ist.'); };
+  const idle = () => {
+    if (applying) throw new Error('Der Import läuft gerade. Warte, bis er fertig ist.');
+    if (analyzing) throw new Error('Es wird gerade schon eine ZIP geprüft. Warte kurz.');
+  };
   function discard() { idle(); clear(); return {}; }
 
   async function analyze(file, name) {
     if (!/\.zip$/i.test(name)) throw new Error('Bitte die Exaroton-Dateien als .zip hochladen');
     discard();
+    analyzing = true;
     try {
       await files.extract(file, staging());
       const { world, config, server } = find(staging());
@@ -83,7 +93,7 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
       if (config) info.configs = { count: countFiles(config) };
       pending = { world, config, server };
       return info;
-    } catch (e) { clear(); throw e; }
+    } catch (e) { clear(); throw e; } finally { analyzing = false; }
   }
 
   async function apply({ world, configs, server }) {
@@ -97,6 +107,8 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
     applying = true;
     const done = await lock(async backup => {
       const out = { world: false, configs: 0, server: [], backup: '' };
+      // the backup comes first: if it fails (disk full), nothing has been changed yet
+      if (doWorld && worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) out.backup = await backup('vor-import');
       // the panel's port and world folder are read before anything changes
       const text = doServer.some(f => f.name === 'server.properties') ? props(fs.readFileSync(doServer.find(f => f.name === 'server.properties').from, 'utf8')) : '';
       for (const f of doServer) {
@@ -108,7 +120,6 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
       if (doConfigs) { fs.cpSync(p.config, path.join(serverDir(), 'config'), { recursive: true, force: true }); out.configs = countFiles(p.config); }
       if (doWorld) {
         const [level, ...others] = worldFolders();
-        if ([level, ...others].some(f => fs.existsSync(path.join(serverDir(), f)))) out.backup = await backup('vor-import');
         try {
           for (const f of [level, ...others]) rm(path.join(serverDir(), f));
           fs.renameSync(p.world, path.join(serverDir(), level));

@@ -718,3 +718,44 @@ test('minecraft: a damaged mods.json (null, strings, array) does not break the m
     assert.deepEqual(m.view().mods.filter(x => x.id.startsWith('a b')).map(x => x.status), ['uploaded'], bad);
   }
 });
+
+test('minecraft: mods that could not be loaded after a version change come with the next update', async () => {
+  const fake = await fakeApis();
+  const sdir2 = path.join(dataDir, 'server'), state = () => path.join(dataDir, 'state.json');
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  try {
+    await mc.install();
+    await mc.content.install('C');
+    fs.writeFileSync(state(), JSON.stringify({ ...JSON.parse(fs.readFileSync(state(), 'utf8')), wantedVersion: '1.21.11' }));
+    fake.brokenC = true; // the download fails during the change
+    await mc.install();
+    assert.ok(!fs.existsSync(path.join(sdir2, 'mods', 'c-1.0.jar')));
+    fake.brokenC = false;
+    await mc.install(); // "Aktualisieren" again
+    assert.ok(fs.existsSync(path.join(sdir2, 'mods', 'c-1.0.jar')), 'mod is back');
+  } finally { fake.server.close(); }
+});
+
+test('minecraft: a pinned dependency for another Minecraft version is not taken', async () => {
+  const fake = await fakeApis();
+  try {
+    fake.versions.C[0].game_versions = ['1.20.1']; // the build A pins
+    fake.versions.C.push({ ...fake.versions.C[0], id: 'c2', game_versions: ['26.1'], date_published: '2026-06-01' });
+    assert.deepEqual((await resolve('A', '26.1')).map(v => v.id), ['a1', 'b1', 'c2']);
+  } finally { fake.server.close(); }
+});
+
+test('minecraft: a start during a backup waits for it instead of failing', async () => {
+  const fake = await fakeApis();
+  try {
+    await mc.install();
+    writeWorld('v1');
+    const backup = mc.backups.create('manuell');
+    let settled = false;
+    const start = Promise.resolve().then(() => mc.start()).then(() => 'ok', e => e.message).finally(() => { settled = true; });
+    await new Promise(r => setImmediate(r));
+    assert.equal(settled, false, 'waits');
+    await backup;
+    assert.doesNotMatch(await start, /Backup/); // here it may still fail: no Java on the test machine
+  } finally { if (mc.proc.status().running) mc.stop(); fake.server.close(); }
+});

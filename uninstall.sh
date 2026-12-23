@@ -28,7 +28,7 @@ if [ -f "$SYSCTL_FILE" ] && ask "Netzwerk-Einstellungen ($SYSCTL_FILE) entfernen
   sysctl --system >/dev/null 2>&1 || true
 fi
 
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active" \
+if command -v ufw >/dev/null && LANGUAGE= LC_ALL=C ufw status | grep -q "Status: active" \
    && ask "Firewall-Regeln von install.sh entfernen (Panel-Port $PANEL_PORT, 54210, 25565, 9600, 8081, 30814)? Spielserver anderer Programme auf diesen Ports verlieren dann ihre Freigabe."; then
   for NET in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
     ufw delete allow from "$NET" to any port "$PANEL_PORT" proto tcp || true

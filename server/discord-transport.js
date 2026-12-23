@@ -30,7 +30,9 @@ async function connect({ token, onInteraction, commands }) {
       clearTimeout(slow);
       await deferring;
       const body = { content: String(r.content ?? '').slice(0, 1990), components: r.components || [], allowedMentions: { parse: [] }, ...(r.ephemeral ? { flags: 64 } : {}) };
-      if (deferring) await (i.isButton() && !r.update ? i.followUp(body) : i.editReply(body));
+      // the automatic deferReply was public: a private answer replaces it, an edit would stay visible to everyone
+      if (deferring && r.ephemeral && !i.isButton()) { await i.deleteReply(); await i.followUp(body); }
+      else if (deferring) await (i.isButton() && !r.update ? i.followUp(body) : i.editReply(body));
       else await (i.isButton() && r.update ? i.update(body) : i.reply(body));
     } catch (e) { clearTimeout(slow); console.error(`[Panel] Discord-Bot: Antwort nicht gesendet (${e?.code ?? ''}): ${String(e?.message || e).slice(0, 200)}`); } // a timed-out interaction must not crash the panel
   });

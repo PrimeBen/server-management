@@ -179,7 +179,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.delete('/api/g/:id/import', wrap(req => feature(req.params.id, 'importer').discard()));
   app.get('/api/g/:id/files', wrap(req => feature(req.params.id, 'files').list(String(req.query.path || ''))));
   app.get('/api/g/:id/files/download', (req, res) => {
-    try { res.download(feature(req.params.id, 'files').file(String(req.query.path || ''))); }
+    try { res.download(feature(req.params.id, 'files').file(String(req.query.path || '')), { dotfiles: 'allow' }); }
     catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });
   app.put('/api/g/:id/files', wrap(async req => {
@@ -475,7 +475,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       // A tunnel without its own local port forwards to the same port as the public one: the game must use it.
       const have = new Set(g.routerPorts().map(p => p.port));
       const wrong = g.tunnels().filter(t => t.localPort == null).flatMap(t => [t.key, ...Object.keys(t.extra || {})]).map(k => info.ports?.[k]?.port).filter(p => p && !have.has(p));
-      add('Server nutzt den Port des Tunnels', !wrong.length, wrong.length
+      // BeamMP's tunnel has a local port of its own: nothing to compare, so no row that would always be green
+      if (g.tunnels().some(t => t.localPort == null)) add('Server nutzt den Port des Tunnels', !wrong.length, wrong.length
         ? `Der Tunnel leitet auf Port ${wrong.join(', ')}, der Server ist auf einen anderen eingestellt. Klick unter „Erreichbarkeit“ auf „Tunnel prüfen“ und starte den Server danach neu.` : '');
       // Content Manager reads the server info over HTTP at the same IP as the game: do what it does, through the public address
       const http = info.ports?.http?.address, game = info.ports?.game?.address;

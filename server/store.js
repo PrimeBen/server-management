@@ -24,9 +24,15 @@ const parse = file => {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('kein JSON-Objekt');
   return data;
 };
+// Not allowed to read is not damaged (file owned by root after a command with sudo): falling back to the
+// .bak or the defaults would bring the old password back and the next save would overwrite the real file.
+const denied = (e, file) => (e.code === 'EACCES' || e.code === 'EPERM'
+  ? new Error(`Das Panel darf data/${path.basename(file)} nicht lesen (gehört die Datei root, weil ein Befehl mit sudo lief?). Führe im Panel-Ordner "sudo bash install.sh" aus.`)
+  : null);
 function readJson(file) {
   try { return parse(file); } catch (e) {
     if (e.code === 'ENOENT') return {};
+    if (denied(e, file)) throw denied(e, file);
     const name = path.basename(file);
     const copy = `${file}.kaputt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
     try { fs.copyFileSync(file, copy); fs.chmodSync(copy, 0o600); } catch {} // the damaged copy is a courtesy
@@ -55,7 +61,7 @@ let settings = { ...defaults, ...readJson(SETTINGS_FILE) };
 // next save. Memory changes only after the write worked.
 function save(patch) {
   let disk = null;
-  try { disk = parse(SETTINGS_FILE); } catch {} // no settings file: defaults
+  try { disk = parse(SETTINGS_FILE); } catch (e) { if (denied(e, SETTINGS_FILE)) throw denied(e, SETTINGS_FILE); } // no settings file: defaults
   const next = { ...defaults, ...(disk || settings), ...patch };
   writeJson(SETTINGS_FILE, next);
   settings = next;

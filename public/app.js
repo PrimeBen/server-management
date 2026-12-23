@@ -64,6 +64,15 @@ function upload(url, file, progressEl) {
   });
 }
 
+// Upload buttons stay locked until the upload is through: a double tap would send the file twice.
+function onUpload(sel, run) {
+  $(sel).addEventListener('click', async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try { await run(); } finally { b.disabled = false; }
+  });
+}
+
 // ---------- Login ----------
 function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#loginPw').focus(); }
 
@@ -181,7 +190,7 @@ function connectEvents() {
     setStatus(d.status);
     // every game: after a gap Minecraft or Assetto Corsa may have stopped meanwhile
     for (const [id, st] of Object.entries(d.games || {})) if (id !== 'mxbikes') setStatus(st, id);
-    if (currentGame !== 'mxbikes') loadGame(true);
+    if (currentGame !== 'mxbikes') loadGame(false, undefined, true); // not fresh: a reconnect keeps unsaved input
     jobs.clear(); // jobs that ended or vanished (panel restart) during the gap
     d.jobs.forEach(j => jobs.set(j.id, j));
     renderJobsSoon();
@@ -369,7 +378,7 @@ function renderSetupJob(j) {
   }
 }
 
-$('#btnGameUpload').addEventListener('click', async () => {
+onUpload('#btnGameUpload', async () => {
   const f = $('#gameFile').files[0];
   if (!f) return setState($('#gameState'), 'Erst eine ZIP-Datei auswählen', 'bad');
   setState($('#gameState'), 'Wird hochgeladen. Danach wird entpackt, das kann ein paar Minuten dauern.');
@@ -610,8 +619,9 @@ async function loadBrowse(kind) {
     try { lists[kind] = await api(`/api/mxb/${kind}`); }
     catch (e) { return setState($('#browseState'), e.message, 'bad'); }
   }
+  if (browse.kind !== kind) return; // the user switched to the other list meanwhile
   if (kind === 'bike') bikeChips();
-  if (browse.kind === kind) renderGrid(); // the user may have switched to the other list meanwhile
+  renderGrid();
 }
 
 // Bike classes (same ids and order as server/bikeclass.js; the server guesses the class from the title).
@@ -701,7 +711,8 @@ async function openDetail(item, kind) {
   setState($('#dState'), '');
   $('#detail').showModal();
   try {
-    const d = await api(`/api/mxb-details?url=${encodeURIComponent(currentItem.link)}`);
+    const d = await api(`/api/mxb-details?url=${encodeURIComponent(item.link)}`);
+    if (item !== currentItem) return; // another mod was opened meanwhile
     if (d.shop) return void ($('#dLinks').innerHTML = '<p>Diese Mod gibt es nur im MXB-Shop. Kauf sie dort, lade sie herunter und dann unter „Auf dem Server“ → „Eigene Datei hochladen“ hoch.</p>');
     if (!d.links.length) return void ($('#dLinks').innerHTML = '<p>Keine Download-Links gefunden. Schau auf der Seite bei mxb-mods.com nach.</p>');
     // Server versions first: that's what belongs on the server.
@@ -714,7 +725,7 @@ async function openDetail(item, kind) {
           ? `<a class="btn" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener">Selbst laden</a>`
           : `<button class="btn ${i === 0 ? 'primary' : ''}" data-url="${esc(l.url)}">Auf Server installieren</button>`}
       </div>`).join('');
-  } catch (err) { $('#dLinks').innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+  } catch (err) { if (item === currentItem) $('#dLinks').innerHTML = `<p class="err">${esc(err.message)}</p>`; }
 }
 
 $('#dLinks').addEventListener('click', async e => {
@@ -926,7 +937,7 @@ $('#btnBikes').addEventListener('click', async () => {
 });
 
 $('#upKind').addEventListener('change', e => { $('#upCat').hidden = e.target.value === 'bike'; });
-$('#btnModUpload').addEventListener('click', async () => {
+onUpload('#btnModUpload', async () => {
   const f = $('#modFile').files[0];
   if (!f) return setState($('#modState'), 'Erst eine Datei auswählen', 'bad');
   const q = new URLSearchParams({ kind: $('#upKind').value, category: $('#upCat').value, name: f.name });
@@ -1121,7 +1132,7 @@ $('#btnSchedSave').addEventListener('click', async () => {
     start: r.querySelector('[data-f="start"]').value,
     stop: r.querySelector('[data-f="stop"]').value,
   }));
-  try { await post('/api/schedule', { entries }); setState($('#schedState'), 'Zeitplan gespeichert', 'ok'); loadSchedule(); renderAutostart(); }
+  try { await post('/api/schedule', { entries }); await loadSchedule(); if (!$('#btnSchedSave').disabled) setState($('#schedState'), 'Zeitplan gespeichert', 'ok'); renderAutostart(); }
   catch (e) { setState($('#schedState'), e.message, 'bad'); }
 });
 
@@ -1195,6 +1206,8 @@ function routeGame(id, sec) {
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-g'; });
   document.querySelectorAll('#view-g [data-sec]').forEach(el => { el.hidden = el.dataset.sec !== sec; });
   $('#gTitle').textContent = g.name;
+  // the form of another game must not stay there to be saved while (or if) this one does not load
+  if (gSettingsFor.split(':')[0] !== id) { $('#gSettings').innerHTML = ''; gSettingsFor = ''; }
   $('#gCmdInput').placeholder = id === 'beammp' ? 'Befehl, z. B. say Hallo zusammen' : 'Befehl …';
   setLog($('#gConsole'), []);
   gSec = sec;
@@ -1205,15 +1218,18 @@ let gSec = 'overview', gData = null;
 // fresh = navigation: everything is rebuilt. Otherwise (SSE status/job events) only status parts are
 // refreshed, so unsaved edits, focus and messages survive. changed = 'content' after uploads/deletes/installs.
 let gSettingsFor = '';
-async function loadGame(fresh, changed) {
+async function loadGame(fresh, changed, relog) {
   const id = currentGame;
   if (id === 'mxbikes') return;
   let d;
-  try { d = await api(`/api/g/${id}`); } catch (e) { return setState($('#gState'), e.message, 'bad'); }
+  try { d = await api(`/api/g/${id}`); } catch (e) {
+    if (gSec === 'settings' && !$('#gSettings').childElementCount) $('#gSettings').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    return setState($('#gState'), e.message, 'bad');
+  }
   if (id !== currentGame) return;
   gData = d;
   setStatus(d.status, id);
-  if (fresh) setLog($('#gConsole'), d.log);
+  if (fresh || relog) setLog($('#gConsole'), d.log);
   const c = d.checks;
   setHTML($('#gInstallRow'), `<button class="btn primary" id="btnGAuto">${d.status.running ? 'Alles prüfen' : c.installed ? 'Einrichten und starten' : 'Alles einrichten und starten'}</button>
     ${c.installed ? '<button class="btn" id="btnGInstall">Aktualisieren</button>' : ''}`);
@@ -1266,8 +1282,10 @@ async function loadLaps() {
   const box = $('#gLaps');
   box.hidden = !gData?.can?.laps;
   if (box.hidden) return;
+  const id = currentGame;
   try {
-    const l = await api(`/api/g/${currentGame}/laps`);
+    const l = await api(`/api/g/${id}/laps`);
+    if (id !== currentGame) return;
     setHTML($('#gLapsBest'), l.best.length ? l.best.map((r, i) => `<li><span class="name">${i + 1}. ${esc(r.name)}</span><span class="cat">${lapFmt(r.ms)}</span></li>`).join('') : '<li class="empty">Noch keine gültige Runde.</li>');
     setHTML($('#gLapsLast'), l.last.map(r => `<li><span class="name">${esc(r.name)}${r.cuts ? ` <span class="muted">(${r.cuts}× Abkürzung)</span>` : ''}</span><span class="cat">${lapFmt(r.ms)} · ${esc(new Date(r.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }))}</span></li>`).join(''));
   } catch { box.hidden = true; }
@@ -1281,8 +1299,10 @@ async function loadPlayers(fresh) {
   loadLaps();
   let list = [];
   if (fresh) showLoading($('#gPlayers'));
-  try { list = await api(`/api/g/${currentGame}/players`); }
-  catch (e) { return setHTML($('#gPlayers'), `<li class="empty err">Spielerliste nicht abrufbar: ${esc(e.message)}</li>`); }
+  const id = currentGame;
+  try { list = await api(`/api/g/${id}/players`); }
+  catch (e) { if (id !== currentGame) return; return setHTML($('#gPlayers'), `<li class="empty err">Spielerliste nicht abrufbar: ${esc(e.message)}</li>`); }
+  if (id !== currentGame) return; // the Kick buttons would hit the other game
   const acts = currentGame === 'minecraft' ? n => `<span class="row-actions"><button class="link" data-act="op" data-name="${esc(n)}">OP geben</button><button class="btn small" data-act="kick" data-name="${esc(n)}">Kicken</button><button class="btn small danger" data-act="ban" data-name="${esc(n)}">Sperren</button></span>`
     : currentGame === 'beammp' ? n => `<span class="row-actions"><button class="btn small" data-act="kick" data-name="${esc(n)}">Kicken</button></span>` : () => '';
   setHTML($('#gPlayers'), list.length ? list.map(p => `<li><span class="name">${esc(p.name)}</span><span class="cat">${esc(p.car || '')}</span>${acts(p.name)}</li>`).join('')
@@ -1396,18 +1416,19 @@ $('#gContent').addEventListener('click', async e => {
   try { await api(`/api/g/${currentGame}/content/${encodeURIComponent(id)}`, { method: 'DELETE' }); setState($('#gContentState'), `„${name}“ gelöscht`, 'ok'); loadGame(false, 'content'); }
   catch (err) { setState($('#gContentState'), err.message, 'bad'); }
 });
-$('#btnGUpload').addEventListener('click', async () => {
+onUpload('#btnGUpload', async () => {
   const picked = [...$('#gFile').files];
   if (!picked.length) return setState($('#gUploadState'), 'Erst eine Datei auswählen', 'bad');
   setState($('#gUploadState'), 'Wird hochgeladen …');
+  const game = currentGame; // switching games meanwhile must not redirect the remaining files
   try {
     const r = [];
     for (const file of picked) { // Minecraft: several .jar or .zip files, one after the other
       if (picked.length > 1) setState($('#gUploadState'), `Wird hochgeladen: ${file.name} (${r.length + 1} von ${picked.length}) …`);
-      const got = await upload(`/api/g/${currentGame}/upload?name=${encodeURIComponent(file.name)}`, file, $('#gProgress'));
+      const got = await upload(`/api/g/${game}/upload?name=${encodeURIComponent(file.name)}`, file, $('#gProgress'));
       if (Array.isArray(got)) r.push(...got);
     }
-    setState($('#gUploadState'), r.length ? `Fertig: ${currentGame === 'minecraft' && r.length > 1 && r.every(x => /\.jar$/.test(x)) ? `${r.length} Mods übernommen` : summarise(r)}` : 'Fertig', 'ok');
+    setState($('#gUploadState'), r.length ? `Fertig: ${game === 'minecraft' && r.length > 1 && r.every(x => /\.jar$/.test(x)) ? `${r.length} Mods übernommen` : summarise(r)}` : 'Fertig', 'ok');
     loadGame(false, 'content');
   }
   catch (e) { setState($('#gUploadState'), e.message, 'bad'); }
@@ -1439,13 +1460,14 @@ $('#fList').addEventListener('click', async e => {
   try { await api(`/api/g/${currentGame}/files?path=${encodeURIComponent(fJoin(del))}`, { method: 'DELETE' }); setState($('#fState'), `„${del}“ gelöscht`, 'ok'); loadFiles(fPath); }
   catch (err) { setState($('#fState'), err.message, 'bad'); }
 });
-$('#btnFUpload').addEventListener('click', async () => {
+onUpload('#btnFUpload', async () => {
   const picked = [...$('#fFile').files];
   if (!picked.length) return setState($('#fState'), 'Erst eine Datei auswählen', 'bad');
+  const game = currentGame, dir = fPath; // where it was started, also if the user clicks elsewhere
   try {
     for (const [i, f] of picked.entries()) {
       setState($('#fState'), `Wird hochgeladen: ${f.name}${picked.length > 1 ? ` (${i + 1} von ${picked.length})` : ''} …`);
-      await upload(`/api/g/${currentGame}/files?path=${encodeURIComponent(fPath)}&name=${encodeURIComponent(f.name)}`, f, $('#fProgress'));
+      await upload(`/api/g/${game}/files?path=${encodeURIComponent(dir)}&name=${encodeURIComponent(f.name)}`, f, $('#fProgress'));
     }
     $('#fFile').value = '';
     setState($('#fState'), picked.length > 1 ? `${picked.length} Dateien hochgeladen` : `„${picked[0].name}“ hochgeladen`, 'ok');
@@ -1460,8 +1482,8 @@ $('#btnFMkdir').addEventListener('click', async () => {
 });
 
 // ---------- Minecraft: import from Exaroton ----------
-const impReset = () => { $('#impResult').hidden = true; $('#impResult').innerHTML = ''; };
-$('#btnImpCheck').addEventListener('click', async () => {
+const impReset = () => { $('#impResult').hidden = true; setHTML($('#impResult'), ''); };
+onUpload('#btnImpCheck', async () => {
   const file = $('#impFile').files[0];
   if (!file) return setState($('#impState'), 'Erst eine ZIP auswählen', 'bad');
   impReset();
@@ -1501,7 +1523,7 @@ $('#impResult').addEventListener('click', async e => {
 const MM_CATS = { adventure: 'Abenteuer', decoration: 'Dekoration', economy: 'Wirtschaft', equipment: 'Ausrüstung', food: 'Essen', 'game-mechanics': 'Spielmechanik', library: 'Bibliothek', magic: 'Magie', management: 'Verwaltung', minigame: 'Minispiel', mobs: 'Mobs', optimization: 'Leistung', social: 'Sozial', storage: 'Lagerung', technology: 'Technik', transportation: 'Transport', utility: 'Werkzeuge', worldgen: 'Weltgenerierung' };
 const BM_CATS = { land: 'Autos', maps: 'Karten', parts: 'Teile und Umbauten', skins: 'Lackierungen', boats: 'Boote', sounds: 'Sounds' }; // keys: server/beamng.js
 const MM_CHIP = { current: ['Aktuell', 'ok'], update: ['Update verfügbar', 'up'], uploaded: ['Hochgeladen (nicht verwaltet)', ''], disabled: ['Deaktiviert', ''] };
-let mmData = null, mmBusy = false;
+let mmData = null, mmBusy = false, mmAgain = null;
 
 // Called by renderContent on every refresh: the list comes from disk (cheap); a check with Modrinth only on navigation and after jobs.
 function mcModsShow(d, mode) {
@@ -1519,7 +1541,7 @@ function mcModsShow(d, mode) {
   if (mc) loadMcMods(!!d.checks.installed && (mode === 'fresh' || mode === 'content'));
 }
 async function loadMcMods(check, force) {
-  if (mmBusy) return;
+  if (mmBusy) return void (mmAgain = [check || mmAgain?.[0], force || mmAgain?.[1]]); // run it afterwards
   mmBusy = true;
   try {
     if (check) setState($('#mmState'), 'Suche nach Updates …');
@@ -1527,7 +1549,12 @@ async function loadMcMods(check, force) {
     catch (e) { mmData = await api('/api/g/minecraft/mods'); setState($('#mmState'), 'Updates konnten nicht geprüft werden: ' + e.message, 'bad'); }
     drawMcMods();
   } catch (e) { setState($('#mmState'), e.message, 'bad'); }
-  finally { mmBusy = false; }
+  finally {
+    mmBusy = false;
+    const again = mmAgain;
+    mmAgain = null;
+    if (again) loadMcMods(...again);
+  }
 }
 function drawMcMods() {
   const f = $('#mmFilter').value.trim().toLowerCase();
@@ -1566,6 +1593,7 @@ $('#mmList').addEventListener('click', async e => {
     if (d.mm === 'update' || d.mm === 'dep') {
       await post('/api/g/minecraft/content', { id: d.pid, title: d.name });
       b.disabled = true;
+      lastHTML.delete($('#mmList')); // the next draw brings the button back, also after a failed install
       return setState($('#mmState'), d.name + ' wird installiert, Fortschritt unter „Aufgaben“');
     }
     if (d.mm === 'remove' && !confirm('„' + d.name + '“ wirklich vom Server löschen?')) return;
@@ -2219,8 +2247,8 @@ $('#btnUpdRun').addEventListener('click', async () => {
   if (!confirm('Das Panel lädt den neuen Stand und startet neu. Laufende Spielserver werden dabei gestoppt. Von selbst starten sie danach nur, wenn „Mit dem Server-Rechner starten“ an ist, sonst startest du sie wieder von Hand. Jetzt aktualisieren?')) return;
   $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = true;
   setState($('#updState'), 'Lade Update …');
-  let r;
-  try { r = await post('/api/update/run'); }
+  let r, boot;
+  try { ({ boot } = await api('/api/me')); r = await post('/api/update/run'); }
   catch (err) {
     setState($('#updState'), err.message, 'bad');
     $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = false;
@@ -2229,15 +2257,15 @@ $('#btnUpdRun').addEventListener('click', async () => {
   $('#btnUpdRun').hidden = true;
   $('#btnUpdRun').disabled = $('#btnUpdCheck').disabled = false;
   if (!r.restarting) return setState($('#updState'), `Update installiert. ${r.message}`, 'ok');
-  setState($('#updState'), r.message + ' Danach meldest du dich neu an.');
-  // Logins live in memory: the new panel answers "not logged in", or the old one went away in between.
+  setState($('#updState'), r.message + ' Die Seite lädt danach von selbst neu.');
+  // Logins survive the restart: the new process shows by its boot id (or the old one went away in between).
   const until = Date.now() + 180e3;
   let wentDown = false;
   while (Date.now() < until) {
     await new Promise(ok => setTimeout(ok, 1500));
     try {
       const me = await (await fetch('/api/me', { cache: 'no-store' })).json();
-      if (wentDown || !me.authed) { try { sessionStorage.setItem('mxbp-updated', '1'); } catch {} return location.reload(); }
+      if (wentDown || !me.authed || me.boot !== boot) { try { sessionStorage.setItem('mxbp-updated', '1'); } catch {} return location.reload(); }
     } catch { wentDown = true; }
   }
   setState($('#updState'), 'Das Panel ist nach 3 Minuten noch nicht wieder da. Sieh auf dem Server mit "systemctl status mxb-panel" nach.', 'bad');
@@ -2286,7 +2314,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && sy
 api('/api/me').then(r => {
   $('#chkEvery').checked = !!r.every;
   if (r.authed && !(r.every && !sessionStorage.getItem('mxbp-tab'))) boot(); else { earlyGames = null; showLogin(); }
-});
+}).catch(e => { earlyGames = null; showLogin(); $('#loginErr').textContent = e.message; }); // else the page stays blank
 $('#chkEvery').addEventListener('change', async e => {
   try { await post('/api/settings/login-every-time', { on: e.target.checked }); sessionStorage.setItem('mxbp-tab', '1'); setState($('#everyState'), e.target.checked ? 'Eingeschaltet' : 'Ausgeschaltet', 'ok'); }
   catch (err) { e.target.checked = !e.target.checked; setState($('#everyState'), err.message, 'bad'); }
@@ -2357,8 +2385,8 @@ $('#gWorld').addEventListener('click', async e => {
     }
     try {
       await post(`/api/g/${currentGame}/world`, { props, rules });
+      await loadWorld(); // draws the page anew, so the message comes after it
       setState($('#wState'), 'Gespeichert', 'ok');
-      loadWorld();
     } catch (err) { setState($('#wState'), err.message, 'bad'); }
   }
 });

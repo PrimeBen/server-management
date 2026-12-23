@@ -163,14 +163,14 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
     return say(`${label(id)} wird gestoppt.`);
   }
   async function doRestart(id, who) {
-    if (!status(id)?.running) return deny(`${label(id)} läuft nicht. Mit /server start starten.`);
+    if (!status(id)?.running) return deny(`${label(id)} läuft nicht. Mit /${id} start starten.`);
     const g = guard(id, who, 'startet neu'); if (g) return g;
     const c = capped(); if (c) return c;
     busy.add(id);
     (async () => { // runs on after the reply: Discord wants an answer within 3 seconds
       try {
         await stopGame(id);
-        for (let n = 0; n < 40 && status(id)?.running; n++) await sleep(1000);
+        for (let n = 0; n < 90 && status(id)?.running; n++) await sleep(1000);
         if (status(id)?.running) throw new Error('Server stoppt nicht');
         await startGame(id);
       } catch (e) { log(`[Panel] Discord-Bot: Neustart von ${id} fehlgeschlagen: ${e.message}`); }
@@ -355,7 +355,7 @@ function createService({ connect, getConfig = config, onInteraction, commands, o
   return {
     post, live, start: () => attempt(false), stop, status: () => ({ state, error }),
     reload: async () => { await stop(); return attempt(false); },
-    test: async () => { await stop(); const s = await attempt(true); if (!getConfig().enabled) await stop(); return { ok: s === 'bereit', state: s, error }; },
+    test: async () => { await stop(); const s = await attempt(true), why = error; if (!getConfig().enabled) await stop(); return { ok: s === 'bereit', state: s, error: why }; }, // stop() clears error
   };
 }
 
@@ -429,6 +429,37 @@ function createOverview({ svc, getConfig = config, games, status, now = Date.now
   return { post, goodbye, embed };
 }
 
+// The card in the join channel. Code blocks give a copy button in Discord; steam:// links are not clickable there,
+// so MX Bikes gets the Steam launch option instead.
+const CARD = { mxbikes: ['🏍️', 0xe8590c], minecraft: ['⛏️', 0x3ba55d], assetto: ['🏎️', 0xd63031], beammp: ['🚗', 0x3b82f6] };
+function joinCard(id, name, { address = '', link = '' } = {}, since = 0) {
+  const [icon, color] = CARD[id] || ['🎮', 0x5865f2];
+  const box = v => '```\n' + String(v).replace(/`/g, '') + '\n```';
+  const field = (title, value, inline = false) => ({ name: title, value, inline });
+  const at = address.lastIndexOf(':');
+  const fields = [], how = [];
+  if (!address) how.push('Eine öffentliche Adresse kennt das Panel nicht.');
+  else if (id === 'beammp') {
+    fields.push(field('IP', box(address.slice(0, at)), true), field('Port', box(address.slice(at + 1)), true));
+    how.push('BeamMP öffnen → **Direct Connect** → IP und Port eintragen. Mods lädt BeamMP selbst.');
+  } else {
+    fields.push(field('Adresse', box(address)));
+    if (id === 'minecraft') how.push('**Mehrspieler → Server hinzufügen** → Adresse einfügen.');
+    if (id === 'assetto') how.push(link ? `**[▶ Mit Content Manager beitreten](${link})**` : 'In Content Manager unter **Online → Server hinzufügen** eintragen.');
+    if (id === 'mxbikes') {
+      const direct = String(link).match(/-directconnect%20([\d.]+:\d+)/)?.[1];
+      if (direct) fields.push(field('Steam → MX Bikes → Eigenschaften → Startoptionen', box(`-directconnect ${direct}`)));
+      else how.push('Den Startbefehl für Steam kann das Panel gerade nicht erstellen. Es gibt ihn nur ohne Beitrittspasswort.');
+    }
+  }
+  if (since) how.push(`Gestartet <t:${sec(since)}:R>`);
+  return { title: `${icon}  ${name} ist online`, color, description: how.join('\n'), fields, footer: { text: '🟢 Online' } };
+}
+const offCard = (id, name, now = Date.now()) => ({ title: `${(CARD[id] || ['🎮'])[0]}  ${name} ist gerade aus`, color: 0x747f8d, description: `Seit <t:${sec(now)}:R>`, footer: { text: '⚫ Offline' } });
+
+// Content Manager's "Server hinzufügen" wants Assetto's HTTP port, not the game port.
+const cardAddress = (id, g, address) => id === 'assetto' ? address.replace(/:\d+$/, `:${g.routerPorts()[2].port}`) : address;
+
 // One message per game in the join channel: how to get onto the server. A new start replaces that game's message
 // only; after a stop it says "gerade aus", so nobody tries a dead address. address(id) never holds a password.
 function createJoinPosts({ svc, getConfig = config, games, status, address, log = m => console.error(m), getState = botState, setState = saveBotState }) {
@@ -436,25 +467,39 @@ function createJoinPosts({ svc, getConfig = config, games, status, address, log 
   const posts = () => getState().joinPosts || {};
   const put = (id, post) => setState({ joinPosts: { ...posts(), [id]: post } });
   // gone already (10008) is fine; anything else (usually a missing right) has to show in the log
-  const failed = e => { if (e?.code !== 10008) log(`[Panel] Discord-Bot: alte Beitritts-Nachricht nicht geändert (fehlt „Nachrichtenverlauf lesen“?): ${String(e?.message || e).slice(0, 200)}`); };
+  let logged = ''; // the 5-minute sync would repeat a lasting error (rights, deleted channel) and push everything else out of the log
+  const once = m => { if (m !== logged) log(logged = m); };
+  const gone = e => e?.code === 10008 || e?.code === 10003; // message or channel deleted
+  const failed = e => { if (!gone(e)) once(`[Panel] Discord-Bot: alte Beitritts-Nachricht nicht geändert (fehlt „Nachrichtenverlauf lesen“?): ${String(e?.message || e).slice(0, 200)}`); };
   const off = async (id, conn) => {
     const cur = posts()[id];
     if (!cur?.up) return;
-    await conn.edit(cur.channel, cur.message, { content: `${games[id].name} ist gerade aus.` }).catch(failed);
-    put(id, { ...cur, up: false });
+    const done = await conn.edit(cur.channel, cur.message, { content: '', embeds: [offCard(id, games[id].name)] }) // content: '' clears an old text message
+      .then(() => !(logged = ''), e => { failed(e); return gone(e); }); // else the card still says "online": try again later
+    if (done) put(id, { ...cur, up: false });
   };
   async function update(id) {
     const ch = getConfig().joinChannel, conn = svc.live(), cur = posts()[id];
-    if (!ch || !conn) return;
+    if (!conn) return;
     const s = status(id) || {};
-    if (!s.running) return off(id, conn);
-    if (cur?.channel === ch && cur.since === s.since) return; // this start is posted (a stopping game still counts as running)
-    const text = await Promise.resolve(address(id)).catch(() => null);
-    const message = await conn.send(ch, { content: text || `${games[id].name} läuft. Eine öffentliche Adresse kennt das Panel nicht.` });
-    put(id, { channel: ch, message, up: true, since: s.since });
+    if (!s.running) return off(id, conn); // also with the channel cleared meanwhile: the old card must not stay "online"
+    if (!ch) return;
+    const posted = cur?.channel === ch && cur.since === s.since; // this start is posted (a stopping game still counts as running)
+    if (posted && (!cur.up || !conn.edit)) return;
+    const info = await Promise.resolve(address(id)).catch(() => null);
+    const shown = info ? `${info.address} ${info.link || ''}` : '';
+    const card = () => ({ content: '', embeds: [joinCard(id, games[id].name, info || {}, s.since)] });
+    if (posted) { // the address can appear or change while the server runs; a failed lookup keeps the card
+      if (!info || shown === cur.shown || (!info.link && cur.shown?.startsWith(`${info.address} `))) return;
+      await conn.edit(ch, cur.message, card()).then(() => { logged = ''; put(id, { ...cur, shown }); }, failed);
+      return;
+    }
+    const message = await conn.send(ch, { embeds: card().embeds });
+    logged = '';
+    put(id, { channel: ch, message, up: true, since: s.since, shown });
     if (cur?.message && conn.remove) await conn.remove(cur.channel, cur.message).catch(failed);
   }
-  const queue = fn => (chain = chain.then(fn).catch(e => log(`[Panel] Discord-Bot: Beitritts-Nachricht nicht gesendet: ${String(e.message).slice(0, 200)}`)));
+  const queue = fn => (chain = chain.then(fn).catch(e => once(`[Panel] Discord-Bot: Beitritts-Nachricht nicht gesendet: ${String(e.message).slice(0, 200)}`)));
   const sync = id => queue(() => update(id));
   const syncAll = () => Promise.all(Object.keys(games).map(sync));
   const goodbye = () => queue(async () => { const conn = svc.live(); if (conn) for (const id of Object.keys(games)) await off(id, conn); });
@@ -478,9 +523,11 @@ function createFreeGames({ svc, getConfig = config, current, now = Date.now, log
       const seen = new Set(getState().freeSeen || []);
       const fresh = games.filter(g => !seen.has(g.key) && (!g.endsAt || g.endsAt > now()));
       for (const g of fresh.slice(0, 10)) {
-        await conn.send(ch, { embeds: [embed(g)] });
-        seen.add(g.key);
-        setState({ freeSeen: [...seen].slice(-200) });
+        try { // one post Discord refuses must not hold back the others
+          await conn.send(ch, { embeds: [embed(g)] });
+          seen.add(g.key);
+          setState({ freeSeen: [...seen].slice(-200) });
+        } catch (e) { log(`[Panel] Discord-Bot: Gratisspiel nicht gesendet: ${String(e.message).slice(0, 200)}`); }
       }
     } catch (e) { log(`[Panel] Discord-Bot: Gratisspiele nicht gesendet: ${String(e.message).slice(0, 200)}`); }
     finally { busy = false; }
@@ -505,7 +552,7 @@ function createReports({ svc, getConfig = config, now = Date.now, log = m => con
       if (e.kind === 'ok') { if (warned.delete(key)) setState({ backupWarned: [...warned] }); return; }
       if (warned.has(key)) return;
       // remembered only after it was really posted: at panel start the bot is not connected yet
-      if (await send({ embeds: [{ title: `Backup-Warnung: ${who}`, color: 0xfaa61a, description: clean(e.text, 300) }] }, true)) setState({ backupWarned: [...warned.add(key)] });
+      if (await send({ embeds: [{ title: `Backup-Warnung: ${who}`, color: 0xfaa61a, description: clean(e.text, 300) }] }, true)) setState({ backupWarned: [...new Set([...(getState().backupWarned || []), key])] }); // read again after the await
       return;
     }
     const days = { ...(st.backupFailDay || {}) };
@@ -519,7 +566,7 @@ function createReports({ svc, getConfig = config, now = Date.now, log = m => con
     else return;
     const files = e.attachment?.text ? [{ attachment: Buffer.from(e.attachment.text, 'utf8'), name: e.attachment.name }] : undefined;
     if (files) embed.footer = { text: 'Passwörter und Schlüssel in der Datei sind geschwärzt' };
-    if (await send({ embeds: [embed], ...(files ? { files } : {}) }, true) && autoFail) setState({ backupFailDay: { ...days, [e.game]: day } });
+    if (await send({ embeds: [embed], ...(files ? { files } : {}) }, true) && autoFail) setState({ backupFailDay: { ...getState().backupFailDay, [e.game]: day } });
   }
   // r: { event, session, riders: [{ num, name, laps, best, lastLapAt }] } from the live timing; ordered by laps and finish time in a race, by best lap otherwise
   async function race(label, r) {
@@ -555,19 +602,15 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     const r = await require('./upnp').checkPort(p.port, undefined, p.proto.toUpperCase()).catch(() => null);
     return r?.mapped && r.external && !r.cgnat ? `${r.external}:${p.port}` : '';
   };
-  const addressOf = async (id, viaRouter) => { // never the password
+  const partsOf = async (id, viaRouter) => { // never the password
     const g = GAMES[id], info = require('./playit').gameInfo(id), a = info.on ? (info.ports?.game || Object.values(info.ports || {})[0])?.address : viaRouter ? await routerAddress(g) : '';
     if (!a) return null;
     const link = id === 'assetto' ? await g.joinLink?.(a).catch(() => '') : id === 'mxbikes' ? await g.joinUrl?.(a).catch(() => '') : '';
-    return `${g.name}: ${a}${link ? `\n<${link}>` : ''}`;
+    return { address: cardAddress(id, g, a), link: link || '' };
   };
-  // the join channel says what to type where: BeamMP wants IP and port apart, the MX Bikes link needs a server without password
-  const joinText = async id => {
-    const text = await addressOf(id, true);
-    if (!text) return null;
-    if (id === 'beammp') return `${GAMES[id].name}: ${GAMES[id].connectHint(text.slice(text.indexOf(': ') + 2))}`;
-    if (id === 'mxbikes' && !text.includes('steam://')) return `${text}\nDen Beitritts-Link gibt es nur, wenn der Server kein Beitrittspasswort hat.`;
-    return text;
+  const addressOf = async id => {
+    const p = await partsOf(id);
+    return p && `${GAMES[id].name}: ${p.address}${p.link ? `\n<${p.link}>` : ''}`;
   };
   const panelInfo = async () => {
     const os = require('os');
@@ -587,7 +630,7 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   const svc = createService({ connect: transport.connect, onInteraction: bot.handle, commands: bot.commands(), onReady: () => { overview?.post(); joins?.syncAll(); expiry?.sweep().catch(() => {}); setTimeout(() => free?.poll(), 20e3).unref(); } });
   overview = createOverview({ svc, games, status });
   expiry = createExpiry({ svc });
-  joins = createJoinPosts({ svc, games, status: id => GAMES[id].proc.status(), address: id => joinText(id) });
+  joins = createJoinPosts({ svc, games, status: id => GAMES[id].proc.status(), address: id => partsOf(id, true) });
   for (const id of Object.keys(games)) GAMES[id].proc.events.on('status', () => joins.sync(id));
   free = createFreeGames({ svc, current: () => fg.current() });
   const reports = createReports({ svc });
@@ -596,9 +639,11 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   setInterval(() => overview.post(), 3600e3).unref();
   setInterval(() => expiry.sweep().catch(() => {}), 5 * 60e3).unref();
   setInterval(() => free.poll(), 3 * 3600e3).unref();
+  setInterval(() => joins.syncAll(), 5 * 60e3).unref(); // address changed (playit, router) or an edit failed
   svc.shutdown = async () => { await Promise.race([Promise.all([overview.goodbye(), joins.goodbye()]), new Promise(r => setTimeout(r, 3000).unref())]); await svc.stop(); }; // together: the panel waits 4 s at most
   const installed = () => transport.installed();
-  notifier.listen((text, kind) => svc.post(statusMessage(text, kind), ['start', 'stop'].includes(kind) ? expiry.add : undefined)); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
+  notifier.listen((text, kind) => svc.post(statusMessage(text, kind), ['start', 'stop'].includes(kind) ? expiry.add : undefined),
+    () => !!svc.live() && !!config().statusChannel); // the same events as the webhook (Einstellungen → Benachrichtigungen decides which)
   app.get('/api/discord-bot', wrap(() => view(svc, installed)));
   app.post('/api/discord-bot', wrap(async req => {
     const before = config();
@@ -613,4 +658,4 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
   return svc;
 }
 
-module.exports = { statusMessage, SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createExpiry, createFreeGames, createJoinPosts, createReports, view, wire };
+module.exports = { statusMessage, SNOWFLAKE, validToken, config, save, createBot, createService, createOverview, createExpiry, createFreeGames, createJoinPosts, joinCard, cardAddress, createReports, view, wire };

@@ -182,9 +182,11 @@ function updateHint() {
 }
 
 let installing = false; // start() must not run while the server files are being replaced
+let uploading = false; // nor while a pack or mod is being unpacked
 async function install(...args) {
   if (installing) throw new Error('Läuft schon');
   if (starting) throw new Error('Der Server startet gerade, bitte kurz warten');
+  if (uploading) throw new Error('Gerade läuft ein Upload, bitte kurz warten');
   installing = true;
   try { return await installFiles(...args); } finally { installing = false; }
 }
@@ -311,6 +313,7 @@ async function busyPorts(p) {
 let starting = false, abortStart = false;
 function start() {
   if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
+  if (uploading) throw new Error('Gerade läuft ein Upload, bitte kurz warten');
   if (process.platform !== 'linux') throw new Error('Assetto Corsa läuft im Panel nur auf dem Linux-Server');
   if (!checks().installed) throw new Error('AssettoServer ist noch nicht installiert');
   const c = parsedCfg();
@@ -322,7 +325,8 @@ function start() {
     if (busy.length) throw new Error(`${busy.map(b => `Port ${b.port} (${b.proto.toUpperCase()})`).join(' und ')} ${busy.length > 1 ? 'sind' : 'ist'} belegt. Läuft noch ein alter AssettoServer oder ein anderes Programm? Auf dem Server siehst du es mit: sudo ss -tulpn | grep ${busy[0].port}`);
     // RCON is not a game port, but the same crash happens when something else holds it: take the next free one
     let rp = rconPort();
-    for (let i = 0; i < 20 && !(await canBind(rp, 'tcp')); i++) rp++;
+    const p = ports(), game = [p.udp, p.tcp, p.http];
+    for (let i = 0; i < 20 && (game.includes(rp) || !(await canBind(rp, 'tcp'))); i++) rp++;
     if (abortStart) throw new Error('Start abgebrochen (Stopp während der Portprüfung)'); // not a silent return: the caller would report a successful start
     if (installing) throw new Error('Gerade wird installiert, bitte kurz warten');
     launch(c, rp);
@@ -744,7 +748,8 @@ function installMods(root) {
   if (!ok.length) throw new Error(`Ungültiger Ordnername im Archiv: ${bad[0][1]}`);
   return ok.map(([sub, id, src]) => {
     const dest = contentDir(sub, id);
-    fs.rmSync(dest, { recursive: true, force: true });
+    // a car is replaced (no old data/ next to a new data.acd); a track is merged, so a layout add-on keeps the base track
+    if (sub === 'cars') fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.cpSync(src, dest, { recursive: true, filter: s => !SKIP.test(s) || fs.statSync(s).isDirectory() });
     return `${sub === 'cars' ? 'Auto' : 'Strecke'}: ${id}`;
@@ -867,16 +872,17 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   return lineup();
 }
 
-let uploading = false;
 async function upload(filePath, origName = '') {
   if (!/\.(tar\.gz|tgz|tar|zip|7z|rar)$/i.test(origName || filePath)) throw new Error(`Bitte eine .zip, .7z, .rar oder .tar.gz hochladen. ${PACK_HELP}`);
   if (proc.status().running) throw new Error('Stopp erst den Server, dann lädst du Inhalte hoch.');
+  if (starting) throw new Error('Der Server startet gerade, bitte kurz warten');
   if (uploading || installing) throw new Error('Es läuft gerade schon ein Upload oder eine Installation. Bitte kurz warten.');
   uploading = true;
   fs.mkdirSync(store.paths.tmp, { recursive: true });
   const tmp = fs.mkdtempSync(path.join(store.paths.tmp, 'ac-'));
   try {
     await extract(filePath, tmp);
+    if (proc.status().running) throw new Error('Stopp erst den Server, dann lädst du Inhalte hoch.');
     const root = findPackRoot(tmp);
     if (!root) return installMods(tmp);
     if (!fs.existsSync(path.join(root, 'cfg', 'entry_list.ini'))) {
@@ -884,11 +890,11 @@ async function upload(filePath, origName = '') {
     }
     const name = ini.get(ini.parse(fs.readFileSync(path.join(root, 'cfg', 'server_cfg.ini'), 'latin1')), 'SERVER', 'NAME') || '';
     if (/x:\w+$/.test(name)) throw new Error(`Der Servername endet auf „x:…“ (Server-Details „Via ID in name“). AssettoServer startet so nicht. ${PACK_HELP}`);
-    for (const e of fs.readdirSync(root)) {
-      if (/^acServer(\.exe|Wrapper.*)?$/i.test(e)) fs.rmSync(path.join(root, e), { recursive: true, force: true });
-    }
     fs.mkdirSync(dir(), { recursive: true });
-    fs.cpSync(root, dir(), { recursive: true, force: true });
+    // only the content: a pack from someone else must not replace the server program or add plugins
+    for (const e of ['cfg', 'content', 'system']) {
+      if (fs.existsSync(path.join(root, e))) fs.cpSync(path.join(root, e), path.join(dir(), e), { recursive: true, force: true });
+    }
 
     reapplyPanel();
 

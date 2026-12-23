@@ -45,17 +45,29 @@ function apply(s, action, running) {
 
 // Every minute since the last tick, at most the last 15: a tick that came late (busy machine, sleep)
 // still runs what it skipped, but only the last action per game.
-let lastTick = 0;
+// It goes by the wall clock: the hour skipped in spring is made up for, the repeated one in autumn does not run twice.
+let lastTick = 0, lastWall = 0;
+const wallOf = m => m - new Date(m * MINUTE).getTimezoneOffset(); // local time as a minute number
+const wallTime = w => { const d = new Date(w * MINUTE); return { getDay: () => d.getUTCDay(), toTimeString: () => d.toISOString().slice(11) }; };
 function tick(now = new Date()) {
   const minute = Math.floor(now.getTime() / MINUTE);
   if (minute === lastTick) return;
   const first = lastTick ? Math.max(lastTick + 1, minute - CATCH_UP + 1) : minute;
   lastTick = minute;
+  const times = [];
+  for (let m = first; m <= minute; m++) {
+    const w = wallOf(m);
+    for (let v = Math.min(wallOf(m - 1) + 1, w); v <= w; v++) {
+      if (v <= lastWall && lastWall - v < 90) continue; // had it already; further back means the clock was set
+      lastWall = v;
+      times.push(wallTime(v));
+    }
+  }
   for (const [id, s] of Object.entries(servers)) {
     try {
       const entries = entriesOf(id);
       let action = null;
-      for (let m = first; m <= minute; m++) action = due(entries, new Date(m * MINUTE)) || action;
+      for (const t of times) action = due(entries, t) || action;
       if (action) apply(s, action, s.status().running);
     } catch (e) { s.push?.(`[Panel] Zeitplan: ${e.message}`); }
   }

@@ -11,7 +11,6 @@ const logs = require('./logs'); // before the other modules: it records what the
 const store = require('./store');
 const { safeName } = require('./download');
 const security = require('./security');
-const mx = require('./games/mxbikes');
 
 // ---------- Password ----------
 const hash = (pw, salt = crypto.randomBytes(16).toString('hex')) =>
@@ -29,17 +28,17 @@ function askHidden(prompt) {
   process.stderr.write(prompt);
   process.stdin.setRawMode(true);
   const buf = Buffer.alloc(1);
-  let line = '';
+  const bytes = []; // decoded at the end: an umlaut is two bytes
   try {
     for (;;) {
       if (!fs.readSync(0, buf, 0, 1, null)) break;
-      const c = buf.toString('utf8');
-      if (c === '\r' || c === '\n') break;
-      if (c === '\x03') { process.stderr.write('\n'); process.exit(1); }
-      if (c === '\x7f' || c === '\b') line = line.slice(0, -1); else line += c;
+      const c = buf[0];
+      if (c === 13 || c === 10) break;
+      if (c === 3) { process.stderr.write('\n'); process.exit(1); }
+      if (c === 127 || c === 8) { while ((bytes.pop() & 0xc0) === 0x80); } else bytes.push(c); // backspace removes a whole character
     }
   } finally { process.stdin.setRawMode(false); process.stderr.write('\n'); }
-  return line;
+  return Buffer.from(bytes).toString('utf8');
 }
 // Password: from the environment (PANEL_PASSWORD), asked for on a terminal, or as an argument (which every user of
 // the machine sees in the process list while it runs: only for scripts that cannot do better).
@@ -51,9 +50,30 @@ if (process.argv.includes('--set-password')) {
   }
   if (!pw || pw.length < 8) { console.error('Passwort mit mindestens 8 Zeichen nötig. Aufruf: npm run set-password (fragt nach)'); process.exit(1); }
   store.save({ passwordHash: hash(pw) });
-  console.log('Passwort gespeichert.');
+  // run with sudo: give the files back to the folder's owner, or the panel may not read them any more
+  if (process.getuid?.() === 0) {
+    const { uid, gid } = fs.statSync(store.paths.data);
+    for (const n of ['panel.json', 'panel.json.bak']) try { fs.chownSync(path.join(store.paths.data, n), uid, gid); } catch {} // no .bak yet
+  }
+  console.log('Passwort gespeichert. Läuft das Panel gerade, gilt es erst nach einem Neustart (sudo systemctl restart mxb-panel, das stoppt auch die Spielserver).');
   process.exit(0);
 }
+// One panel per data folder, also on another port. Linux only, and the pid must be running exactly this index.js:
+// a lock left by a crash or reboot (even with the pid reused) never blocks the start.
+const lockFile = path.join(store.paths.data, 'panel.pid');
+if (process.platform === 'linux') {
+  let other = false;
+  try {
+    const pid = Number(fs.readFileSync(lockFile, 'utf8')), proc = f => fs.readFileSync(`/proc/${pid}/${f}`, 'utf8');
+    const args = proc('cmdline').split('\0'), cwd = fs.readlinkSync(`/proc/${pid}/cwd`);
+    other = pid !== process.pid && Number(/^Tgid:\s*(\d+)/m.exec(proc('status'))?.[1]) === pid // not one of our own threads
+      && !args.includes('--set-password') && args.slice(1).some(a => a && path.resolve(cwd, a) === __filename);
+  } catch {} // no lock, or no such process
+  if (other) { console.error('Das Panel läuft schon. Kein zweiter Start.'); process.exit(1); }
+  try { fs.writeFileSync(lockFile, String(process.pid)); } catch {} // only a guard, never a reason not to start
+}
+// only here: loading a game module stops servers an earlier panel left behind, set-password must not do that
+const mx = require('./games/mxbikes');
 
 const app = express();
 app.disable('x-powered-by');
@@ -66,11 +86,6 @@ const authed = req => sessions.has(cookie(req));
 const viaHttps = req => !!req.socket.encrypted || (process.env.MXB_TRUST_PROXY === '1' && req.headers['x-forwarded-proto'] === 'https');
 const setCookie = (req, res, token) => res.setHeader('Set-Cookie', `mxbp=${token}; HttpOnly; SameSite=Strict; Path=/${store.get().loginEveryTime ? '' : '; Max-Age=2592000'}${viaHttps(req) ? '; Secure' : ''}`);
 const newToken = () => crypto.randomBytes(32).toString('hex');
-
-// Leftovers of uploads, downloads and unpacking cut off by a crash or restart.
-for (const f of fs.readdirSync(store.paths.tmp)) {
-  if (/^(up|dl|x|ac)-/.test(f)) fs.rmSync(path.join(store.paths.tmp, f), { recursive: true, force: true });
-}
 
 // ---------- Compression ----------
 const gzip = promisify(zlib.gzip);
@@ -161,7 +176,7 @@ app.post('/api/logout', (req, res) => { sessions.delete(cookie(req)); closeStale
 app.get('/api/me', (req, res) => {
   const ok = authed(req);
   if (ok) setCookie(req, res, cookie(req));
-  res.json({ authed: ok, every: ok && !!store.get().loginEveryTime });
+  res.json({ authed: ok, every: ok && !!store.get().loginEveryTime, boot: performance.timeOrigin }); // boot: tells the update page a new process answers
 });
 
 app.use('/api', (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: 'Bitte anmelden' })));
@@ -349,6 +364,19 @@ app.use(sec.error);
 for (const k of ['uncaughtException', 'unhandledRejection']) process.on(k, e => console.error(`[Panel] Unbehandelter Fehler (${k}): ${e?.stack || e}`));
 
 const port = Number(process.env.PORT) || store.get().panelPort;
-const server = app.listen(port, () => console.log(`Server Management läuft auf http://localhost:${port}`));
+const server = app.listen(port, () => {
+  // Leftovers of uploads, downloads and unpacking cut off by a crash or restart. Only once the port is ours:
+  // a second panel started by mistake must not delete the first one's files.
+  for (const f of fs.readdirSync(store.paths.tmp)) {
+    if (/^(up|dl|x|ac)-/.test(f)) fs.rmSync(path.join(store.paths.tmp, f), { recursive: true, force: true });
+  }
+  console.log(`Server Management läuft auf http://localhost:${port}`);
+});
+// port taken: end at once, before autostart or the schedule start a second game server
+server.on('error', e => {
+  if (server.listening) return console.error(`[Panel] Verbindungsfehler: ${e.message}`); // running panel: stay up
+  console.error(`[Panel] Start nicht möglich (läuft das Panel schon?): ${e.message}`);
+  process.exit(1);
+});
 security.limitConnections(server);
 server.requestTimeout = 0; // the game ZIP is several GB; Node's default would cut the upload after 5 minutes
