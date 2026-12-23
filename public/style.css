@@ -305,6 +305,10 @@ html { scroll-padding-top: 56px; } /* focused fields must not end up under the s
 .cfg.narrow { max-width: 560px; }
 .reach { max-width: 760px; padding-top: 16px; border-top: 1px solid var(--line); margin-top: 24px; }
 .reach h2 { margin-bottom: 4px; }
+.direct { padding: 16px; margin-bottom: 24px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.direct .addr-list { margin-top: 12px; }
+.direct-name { min-width: 40px; color: var(--text-2); }
+.direct .addr { user-select: all; }
 .reach .addr { font: 600 20px/1.2 var(--cond); font-stretch: condensed; }
 .grid .card .btn { justify-self: start; }
 #gQ { max-width: 360px; margin-bottom: 12px; }

@@ -64,6 +64,67 @@ test('mods: ZIP stays packed, its map can be chosen, removing the active map fal
   await assert.rejects(bm.content.upload(zip, 'kaputt.zip'), /keine lesbare ZIP/);
 });
 
+test('mods from beamng.com: browse, search, link, install, and clear words when the site refuses', async () => {
+  const { _test: { site, cache } } = require('../server/beamng');
+  const d = require('./tmp')('mxbs-bmr-');
+  fs.mkdirSync(path.join(d, 'levels', 'repo_map'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'levels', 'repo_map', 'info.json'), '{}');
+  execFileSync(TAR, ['-a', '-cf', path.join(d, 'r.zip'), '-C', d, 'levels']);
+  const zip = fs.readFileSync(path.join(d, 'r.zip'));
+  const item = (id, name) => `<li class="resourceListItem visible" id="resource-1"><a href="resources/${id}/" class="resourceIcon"><img src="data/resource_icons/1/1.jpg?1" alt="" /></a>
+    <h3 class="title"><a href="resources/categories/land.3/?prefix_id=4" class="prefixLink"><span>Beta</span></a><a
+    href="resources/${id}/">${name}</a></h3><div class="tagLine"> Ein &quot;Test&quot; </div><dt>Downloads:</dt> <dd>1,234</dd></li>`;
+  let mode = '', asked = [];
+  const srv = http.createServer((req, res) => {
+    asked.push(req.url);
+    if (mode === 'crowdsec') return res.end('<script>window.__crowdsecChallengeStatus</script>');
+    const page = req.url.match(/^\/resources\/categories\/terrains-levels-maps\.9\/\?order=download_count&page=(\d+)$/)?.[1];
+    if (page) return res.end(`<div data-last="9"></div>${item(`karte-${page}.${page}`, `Karte &amp; ${page} <b>x</b>`)}`);
+    if (req.url === '/resources/karte-7.7/') return res.end('<h1><span class="prefix">Beta</span> Karte 7 <span>1.0</span></h1><a href="resources/karte-7.7/download?version=70" class="inner">Download <small>3 MB .zip</small></a>');
+    if (req.url === '/resources/fremd.8/') return res.end('<h1>Fremd</h1><a href="https://anderswo.example/x.zip">Go to download</a>');
+    if (req.url === '/resources/karte-7.7/download?version=70') {
+      res.setHeader('Content-Disposition', 'attachment; filename="../repo map.zip"');
+      if (mode === 'short') { res.setHeader('Content-Length', zip.length + 10); res.write(zip); return setTimeout(() => res.destroy(), 20); }
+      res.setHeader('Content-Length', zip.length);
+      return res.end(zip);
+    }
+    res.statusCode = 404; res.end('');
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const old = site.url;
+  Object.assign(site, { url: `http://127.0.0.1:${srv.address().port}/`, test: true });
+  try {
+    const c = bm.content, opts = { category: 'maps', sort: 'downloads' };
+    const r = await c.search('', 0, opts);
+    assert.deepEqual([r.hits.length, r.total, r.next], [1, 9, 1]);
+    assert.deepEqual([r.hits[0].id, r.hits[0].name, r.hits[0].description, r.hits[0].installed], ['karte-1.1', 'Karte & 1 x', 'Ein "Test" · 1.234 Downloads', false]);
+    const s = await c.search('karte 7', 0, opts);
+    assert.deepEqual([s.hits.length, s.next], [0, 5], 'five pages at a time');
+    const s2 = await c.search('KARTE 7', s.next, opts);
+    assert.deepEqual([s2.hits.map(h => h.id), s2.next], [['karte-7.7'], 9]);
+    asked = []; await c.search('karte 7', 0, opts); assert.equal(asked.length, 0, 'cached');
+    const l = await c.search('https://www.beamng.com/resources/karte-7.7/updates');
+    assert.deepEqual([l.hits[0].name, l.hits[0].description, l.hits[0].file], ['Karte 7', '3 MB', undefined]);
+
+    mode = 'short';
+    await assert.rejects(c.install('karte-7.7'), /abgebrochen/);
+    assert.deepEqual(c.list(), []);
+    mode = '';
+    assert.match((await c.install('karte-7.7'))[0], /Karte: repo_map/);
+    assert.deepEqual(c.list().map(m => m.id), ['repo_map.zip']);
+    assert.equal((await c.search('karte 7', 5, opts)).hits[0].installed, true);
+    c.remove('repo_map.zip');
+    assert.equal((await c.search('karte 7', 5, opts)).hits[0].installed, false);
+    assert.deepEqual(fs.readdirSync(require('../server/store').paths.tmp).filter(f => f.startsWith('dl-')), []);
+
+    await assert.rejects(c.install('fremd.8'), /nicht direkt auf beamng/);
+    await assert.rejects(c.install('../../x'), /kein Link/);
+    await assert.rejects(c.install('weg.9'), /nicht \(mehr\)/);
+    mode = 'crowdsec'; cache.clear();
+    await assert.rejects(c.search('', 0, opts), /lässt das Panel gerade nicht rein/);
+  } finally { Object.assign(site, { url: old, test: false }); cache.clear(); srv.close(); srv.closeAllConnections(); }
+});
+
 test('players: read from the information packet, a silent port gives none', async () => {
   const srv = net.createServer(s => s.once('data', c => {
     assert.equal(String(c), 'I');

@@ -205,6 +205,11 @@ function connectEvents() {
     if (j.id === 'setup') renderSetupJob(j);
     if (j.id === `auto-${currentGame}`) { renderSteps($('#gSteps'), j); if (j.state !== 'lädt') loadGameSoon('content'); }
     if (j.state === 'fertig' && location.hash === '#installed') loadInstalled(true);
+    const pre = `content-${currentGame}-`;
+    if (j.id.startsWith(pre) && j.state !== 'lädt') { // the button in the search results
+      const b = [...document.querySelectorAll('#gGrid [data-ginst]')].find(x => x.dataset.ginst === j.id.slice(pre.length));
+      if (b) { b.disabled = j.state === 'fertig'; b.textContent = j.state === 'fertig' ? 'Installiert' : 'Installieren'; setState($('#gSearchState'), j.state === 'fertig' ? `${j.title} ist installiert` : j.error, j.state === 'fertig' ? 'ok' : 'bad'); }
+    }
     if (/^(install|content)-/.test(j.id) && j.state !== 'lädt' && currentGame !== 'mxbikes') loadGameSoon('content');
   });
 }
@@ -1220,6 +1225,7 @@ async function loadGame(fresh, changed) {
   $('#gUpdate').hidden = !d.updateHint?.newer;
   $('#gUpdate').textContent = d.updateHint?.note || '';
   $('#gHint').textContent = d.hint || '';
+  $('#gHint').hidden = id === 'beammp' && d.playit.on; // the box below shows IP and port
   $('#gGuide').hidden = !d.guide;
   if (d.guide) {
     setHTML($('#gGuide'), d.guide.map(st => `<li class="${st.ok ? 'ok' : ''}">${st.href && !st.ok ? `<a href="${st.href}">${esc(st.name)}</a>` : esc(st.name)}${st.note ? ` <small>${esc(st.note)}</small>` : ''}</li>`).join(''));
@@ -1316,7 +1322,7 @@ $('#gSettings').addEventListener('submit', async e => {
 });
 
 const UPLOAD_HINT = {
-  beammp: 'Autos, Karten und andere BeamNG-Mods als .zip, auch mehrere auf einmal, z. B. von beamng.com. Nicht entpacken: BeamMP gibt die Datei so an deine Freunde weiter, sie laden sie beim Beitreten automatisch. Eine Karte wählst du danach unter „Einstellungen“.',
+  beammp: 'Eigene Autos, Karten und andere BeamNG-Mods als .zip, auch mehrere auf einmal. Mods von beamng.com holst du unten mit einem Klick. Nicht entpacken: BeamMP gibt die Datei so an deine Freunde weiter, sie laden sie beim Beitreten automatisch. Eine Karte wählst du danach unter „Einstellungen“.',
   assetto: 'Auto- oder Strecken-Mods als .zip, .7z oder .rar, z. B. von assettoworld.com. Das Panel behält nur, was der Server braucht. Die ZIP vom PC-Programm und Content-Manager-Pakete gehen auch.',
   minecraft: 'Eigene Mods als .jar, mehrere auf einmal, oder eine .zip mit vielen Mods. Aus einer ZIP nimmt das Panel alle .jar-Dateien, auch aus Unterordnern. Es müssen Fabric-Mods für dieselbe Minecraft-Version sein.',
 };
@@ -1350,17 +1356,26 @@ $('#gQ').addEventListener('input', () => { clearTimeout(gSearchTimer); gSearchTi
 for (const id of ['#gCat', '#gSort']) $(id).addEventListener('change', () => gSearch());
 $('#gMore').addEventListener('click', () => gSearch(true));
 let gNext = 0;
+let gSearchRun = 0;
 async function gSearch(more) {
+  const id = currentGame, run = ++gSearchRun; // a slow answer must not replace a newer one or another game's
+  if (id === 'beammp') setState($('#gSearchState'), 'beamng.com wird gelesen …');
   try {
     const f = `&category=${encodeURIComponent($('#gCat').value)}&sort=${encodeURIComponent($('#gSort').value)}`;
     const r = await api(`/api/g/${currentGame}/search?q=${encodeURIComponent($('#gQ').value)}&offset=${more ? gNext : 0}${f}`);
+    if (id !== currentGame || run !== gSearchRun) return;
+    if (id === 'beammp') setState($('#gSearchState'), $('#gQ').value && r.next < r.total ? 'Durchsucht ist erst ein Teil der Liste. „Mehr laden“ sucht weiter.' : '');
     gNext = r.next ?? 0;
     $('#gMore').hidden = !(r.next && r.next < r.total);
     const html = r.hits.map(h => `<div class="card">${h.icon ? `<img src="${esc(h.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="aspect-ratio:1">` : '<div class="noimg" style="aspect-ratio:1"></div>'}
       <b>${esc(h.name)}</b><span>${esc(h.description || '')}</span>
       ${h.installed ? '<span class="muted">Installiert</span>' : `<button class="btn small" data-ginst="${esc(h.id)}" data-title="${esc(h.name)}">Installieren</button>`}</div>`).join('');
     if (more) $('#gGrid').insertAdjacentHTML('beforeend', html); else $('#gGrid').innerHTML = html || '<p class="muted">Nichts gefunden.</p>';
-  } catch (e) { $('#gGrid').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  } catch (e) {
+    if (id !== currentGame || run !== gSearchRun) return;
+    if (id === 'beammp') setState($('#gSearchState'), '');
+    $('#gGrid').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+  }
 }
 $('#gGrid').addEventListener('click', async e => {
   const b = e.target.closest('[data-ginst]');
@@ -1479,6 +1494,7 @@ $('#impResult').addEventListener('click', async e => {
 
 // ---------- Minecraft: Mods-Panel und Versionswahl ----------
 const MM_CATS = { adventure: 'Abenteuer', decoration: 'Dekoration', economy: 'Wirtschaft', equipment: 'Ausrüstung', food: 'Essen', 'game-mechanics': 'Spielmechanik', library: 'Bibliothek', magic: 'Magie', management: 'Verwaltung', minigame: 'Minispiel', mobs: 'Mobs', optimization: 'Leistung', social: 'Sozial', storage: 'Lagerung', technology: 'Technik', transportation: 'Transport', utility: 'Werkzeuge', worldgen: 'Weltgenerierung' };
+const BM_CATS = { land: 'Autos', maps: 'Karten', parts: 'Teile und Umbauten', skins: 'Lackierungen', boats: 'Boote', sounds: 'Sounds' }; // keys: server/beamng.js
 const MM_CHIP = { current: ['Aktuell', 'ok'], update: ['Update verfügbar', 'up'], uploaded: ['Hochgeladen (nicht verwaltet)', ''], disabled: ['Deaktiviert', ''] };
 let mmData = null, mmBusy = false;
 
@@ -1487,8 +1503,14 @@ function mcModsShow(d, mode) {
   const mc = d.id === 'minecraft';
   $('#mcMods').hidden = !mc;
   $('#gInstalledTitle').hidden = $('#gContent').hidden = mc;
-  $('#gCat').hidden = $('#gSort').hidden = !mc;
-  if (mc && !$('#gCat').childElementCount) $('#gCat').innerHTML = '<option value="">Alle Kategorien</option>' + Object.entries(MM_CATS).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
+  $('#gCat').hidden = $('#gSort').hidden = !d.can.search;
+  $('#gFindTitle').hidden = d.id !== 'beammp'; // Minecraft has its own heading
+  if (d.can.search && $('#gSearch').dataset.for !== d.id) { // the search block is shared: start afresh for another game
+    $('#gSearch').dataset.for = d.id;
+    $('#gQ').value = ''; $('#gGrid').innerHTML = ''; $('#gMore').hidden = true; $('#gSort').value = 'relevance'; setState($('#gSearchState'), '');
+    $('#gQ').placeholder = mc ? 'Mods suchen …' : 'Name oder Link von beamng.com …';
+    $('#gCat').innerHTML = (mc ? '<option value="">Alle Kategorien</option>' : '') + Object.entries(mc ? MM_CATS : BM_CATS).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
+  }
   if (mc) loadMcMods(!!d.checks.installed && (mode === 'fresh' || mode === 'content'));
 }
 async function loadMcMods(check, force) {
@@ -1667,6 +1689,14 @@ document.addEventListener('change', async e => {
   try { await post('/api/playit/region', { region: e.target.value }); } catch (err) { alert(err.message); }
   if ($('#ptRegion')) loadTunnels(); else renderReach(true);
 });
+// BeamMP's Direct Connect has two fields, so the address is shown and copied in two parts.
+function directHTML(address) {
+  const [, ip, port] = String(address).match(/^(.*?)(?::(\d+))?$/);
+  const row = (name, v) => `<li><span class="direct-name">${name}</span><span class="addr">${esc(v)}</span><button class="btn small" type="button" data-copy-text="${esc(v)}" aria-label="${name} kopieren">Kopieren</button></li>`;
+  return `<div class="direct"><h2>Das gibst du bei „Direct Connect“ ein</h2>
+    <ul class="addr-list">${row('IP', ip)}${row('Port', port || '30814')}</ul>
+    <p class="muted">In BeamMP links auf „Direct Connect“ klicken und beides einzeln eintragen. Mods lädt BeamMP beim Beitreten selbst.</p></div>`;
+}
 function playitBlock(p, id, info) {
   const c = p.claim;
   const addrs = Object.values(info?.on ? info.ports || {} : {}).map(x => x.address);
@@ -1706,7 +1736,7 @@ function playitBlock(p, id, info) {
     ${!p.revoked && !p.agent?.running && !p.agentStarting ? '<div class="row"><button class="btn" data-agent>playit-Agent starten</button></div>' : ''}
     ${mine ? `<p class="err">${esc(mine)}</p>` : ''}
     ${c?.state === 'fertig' && c.game === id && c.result?.restart ? '<p>Der Port hat sich geändert. Starte den Server neu.</p>' : ''}
-    ${addrs.length ? `<ul class="addr-list">${addrs.map(a => `<li><span class="addr">${esc(a)}</span><button class="btn small" data-copy-text="${esc(a)}">Kopieren</button></li>`).join('')}</ul>` : ''}
+    ${addrs.length && id !== 'beammp' ? `<ul class="addr-list">${addrs.map(a => `<li><span class="addr">${esc(a)}</span><button class="btn small" data-copy-text="${esc(a)}">Kopieren</button></li>`).join('')}</ul>` : ''}
     ${regionHTML(p)}
     <div class="row"><button class="btn${addrs.length ? '' : ' primary'}" data-mode="playit" data-id="${id}">${addrs.length ? 'Tunnel prüfen' : 'Tunnel anlegen'}</button></div>`;
 }
@@ -1718,7 +1748,7 @@ function wayBlock(p, id) {
     : p.chosen?.[id] ? '' : 'Das hat das Panel selbst ausgewählt. Klick auf einen Knopf, dann bleibt es dabei.';
   return `<div class="chips" role="group" aria-label="Verbindungsweg">${chip('playit', 'Über playit.gg')}${chip('router', 'Über den Router')}</div>
     ${note ? `<p class="muted">${note}</p>` : ''}
-    ${via === 'router' && !claiming ? `<p class="muted">Der Server ist über den Router erreichbar, wenn der Port dort freigegeben ist.</p>
+    ${via === 'router' && !claiming ? `<p class="muted">Der Server ist über den Router erreichbar, wenn der Port dort freigegeben ist.${id === 'beammp' ? ' IP und Port für „Direct Connect“ zeigt „Verbindung prüfen“.' : ''}</p>
       <div class="row"><button class="btn" data-mode="router" data-id="${id}">Port im Router freigeben</button></div>` : playitBlock(p, id, p.games?.[id])}`;
 }
 // fresh: true = ask the server, an object = state pushed over SSE, nothing = reuse state younger than 10 s
@@ -1746,7 +1776,8 @@ async function renderReach(fresh) {
     }
     const st = el.querySelector('[data-reach-state]');
     if (st.textContent.startsWith('Panel gerade nicht erreichbar')) setState(st, '');
-    setHTML(el.querySelector('.reach-body'), `<h2>Erreichbarkeit</h2>
+    const direct = id === 'beammp' && p.games?.beammp?.on && Object.values(p.games.beammp.ports || {})[0]?.address;
+    setHTML(el.querySelector('.reach-body'), `${direct ? directHTML(direct) : ''}<h2>Erreichbarkeit</h2>
       <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${premium ? ` ${esc(gData.name)} braucht bei playit.gg TCP, und das gibt es nur mit Premium.` : ''}</p>
       ${wayBlock(p, id)}
       <div class="reach-more">
@@ -1930,7 +1961,7 @@ async function runCheck(id, el) {
   el.innerHTML = '<p class="muted">Wird geprüft …</p>';
   try {
     const r = await api(`/api/g/${id}/check`);
-    el.innerHTML = `<ul class="checks">${r.checks.map(c => `<li class="${c.ok ? 'ok' : ''}">${esc(c.name)}${!c.ok && c.note ? ` <span class="muted">– ${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>
+    el.innerHTML = `${id === 'beammp' && r.address && playitState?.via?.beammp === 'router' ? directHTML(r.address) : ''}<ul class="checks">${r.checks.map(c => `<li class="${c.ok ? 'ok' : ''}">${esc(c.name)}${!c.ok && c.note ? ` <span class="muted">– ${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>
       ${r.join ? `<p><a class="btn primary" href="${esc(safeUrl(r.join))}" target="_blank" rel="noopener">Im Content Manager beitreten</a></p>` : ''}
       ${r.joinFile ? `<p><a class="btn primary" href="/api/g/${esc(id)}/join-file" download>Beitreten.bat für Freunde herunterladen</a> <span class="muted">Doppelklick startet MX Bikes über Steam und verbindet mit dem Server. MX Bikes vorher beenden.</span></p>` : ''}
       ${/^steam:\/\/run\/655500\/\//.test(r.joinUrl || '') ? `<p class="muted">Blockiert der Browser die .bat-Datei (oft bei einer Seite ohne https)? Dann den Link kopieren und in die Adresszeile eines Browsers einfügen. Steam öffnet sich und startet das Spiel.</p>

@@ -503,7 +503,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       address ? `Adresse: ${address}` : 'Adresse: (noch keine öffentliche Adresse)',
       password ? `Passwort: ${password}` : '',
       join ? `Beitreten mit Content Manager: ${join}` : '',
-      hint,
+      id === 'beammp' ? g.connectHint(address || null) : hint, // the router's address is known only by now
       needs,
     ].filter(Boolean).join('\n');
     const bad = checks.find(c => !c.ok);

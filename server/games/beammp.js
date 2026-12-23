@@ -10,6 +10,7 @@ const store = require('../store');
 const { TAR, move } = require('../files');
 const { idleFetch, germanError } = require('../net');
 const { limit } = require('../safeget');
+const beamng = require('../beamng');
 const { createProc } = require('../proc');
 const resources = require('../resources');
 
@@ -33,7 +34,7 @@ function writeJson(file, data) {
   fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 }); // settings.json holds the AuthKey
   fs.renameSync(file + '.tmp', file);
 }
-const stateFile = () => path.join(base(), 'beammp.json'); // { version, playit, maps: { 'mod.zip': ['level'] } }
+const stateFile = () => path.join(base(), 'beammp.json'); // { version, playit, maps: { 'mod.zip': ['level'] }, repo: { 'mod.zip': id on beamng.com } }
 const state = () => readJson(stateFile());
 const saveState = patch => writeJson(stateFile(), { ...state(), ...patch });
 
@@ -289,19 +290,46 @@ function list() {
 }
 const needStopped = () => { if (proc.status().running) throw new Error('Stopp erst den Server, dann änderst du die Mods.'); };
 
+const fileName = orig => path.basename(orig).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '');
+
 // The ZIP stays packed: BeamMP hands it to the players as it is. It is only listed, to find the maps in it.
 async function upload(filePath, origName = '') {
   needStopped();
   if (!/\.zip$/i.test(origName)) throw new Error('Bitte die Mod als .zip hochladen, so wie sie von beamng.com kommt.');
-  const name = path.basename(origName).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '');
+  const name = fileName(origName);
   if (!/^.+\.zip$/i.test(name)) throw new Error('Ungültiger Dateiname');
   const names = await new Promise((resolve, reject) => execFile(...resources.lowPriority(TAR, ['-tf', filePath]), { maxBuffer: 1 << 28 },
     (err, out) => (err ? reject(new Error('Die Datei ist keine lesbare ZIP. Lade sie noch mal herunter.')) : resolve(String(out).split(/\r?\n/)))));
   const levels = [...new Set(names.map(n => n.match(/^(?:\.\/)?levels\/([\w.-]+)\/info\.json$/i)?.[1]).filter(Boolean))];
   needStopped(); // it may have been started while the ZIP was read
   move(filePath, path.join(modDir(), name));
-  saveState({ maps: { ...state().maps, [name]: levels } });
+  const { [name]: _, ...repo } = state().repo || {}; // install() puts it back
+  saveState({ maps: { ...state().maps, [name]: levels }, repo });
   return levels.length ? levels.map(l => `Karte: ${l} (auswählen unter „Einstellungen“)`) : [`Mod: ${name}`];
+}
+
+async function search(query, offset, opts) {
+  const have = new Set(mods().map(f => state().repo?.[f]).filter(Boolean));
+  const r = await beamng.search(query, offset, opts);
+  return { ...r, hits: r.hits.map(({ file, ...h }) => ({ ...h, installed: have.has(h.id) })) };
+}
+
+async function installMod(id, onProgress = () => {}) {
+  needStopped();
+  const dl = await beamng.open(id);
+  fs.mkdirSync(store.paths.tmp, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(store.paths.tmp, 'dl-')); // left-overs of a crash are removed at the next start
+  try {
+    const file = path.join(tmp, 'mod.zip');
+    let done = 0;
+    dl.res.on('data', c => { done += c.length; onProgress(dl.size ? done / dl.size : 0, done); });
+    await pipeline(dl.res, limit(12e9), fs.createWriteStream(file)); // same limit as an upload
+    if (dl.size && done !== dl.size) throw new Error('Die Verbindung ist beim Download abgebrochen. Bitte noch mal versuchen.');
+    const placed = await upload(file, dl.name);
+    saveState({ repo: { ...state().repo, [fileName(dl.name)]: id } });
+    return placed;
+  } catch (e) { throw germanError(e); }
+  finally { dl.res.destroy(); fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 function remove(id) {
@@ -309,7 +337,8 @@ function remove(id) {
   needStopped();
   fs.rmSync(path.join(modDir(), id));
   const { [id]: gone = [], ...maps } = state().maps || {};
-  saveState({ maps });
+  const { [id]: _, ...repo } = state().repo || {};
+  saveState({ maps, repo });
   if (gone.some(l => levelPath(l) === settings().map)) writeJson(settingsFile(), { ...settings(), map: DEFAULTS.map }); // the server would run a map nobody has
 }
 
@@ -351,6 +380,6 @@ module.exports = {
   usePlayit: on => saveState({ playit: !!on }),
   connectHint,
   routerPorts,
-  content: { list, remove, upload },
+  content: { list, search, install: installMod, remove, upload },
   _test: { urls, dir, writeConfig, info, playerList },
 };

@@ -380,6 +380,18 @@ function ensureTunnels(game, specs) {
 }
 
 const nameOf = (game, s) => s.name || tunnelName(game, s.key);
+// A tunnel without a local port makes the agent use the public port, where the game does not listen: the player is
+// let in and dropped at once. Correct it in place, so the address stays.
+const localPortOf = t => Number(t.agent_config.fields?.find(f => f.name === 'local_port')?.value) || null;
+async function fixLocalPorts(game, specs, run) {
+  const off = now => specs.filter(s => s.localPort).map(s => [s, now.tunnels.find(t => t.name === nameOf(game, s))])
+    .filter(([s, t]) => t?.agent_config && localPortOf(t) !== s.localPort);
+  const wrong = off(run);
+  if (!wrong.length) return;
+  for (const [s, t] of wrong) await api('/tunnels/update', { tunnel_id: t.id, local_ip: '127.0.0.1', local_port: s.localPort, agent_id: run.agent_id, enabled: true });
+  const left = off(await api('/v1/agents/rundata'));
+  if (left.length) throw new Error(`Der Tunnel bei playit.gg leitet nicht auf den Port des Servers. Trag auf playit.gg beim Tunnel „${left[0][1].name}“ als lokalen Port ${left[0][0].localPort} ein.`);
+}
 async function makeTunnel(run, name, s, wait) {
   let region = run.account_features?.regional_tunnels ? state().region : '';
   if (!Object.hasOwn(REGIONS, region)) region = '';
@@ -453,6 +465,7 @@ async function createTunnels(game, specs) {
     await sleep(pollMs());
   }
   if (!specs.every(s => out[s.key])) throw new Error('playit.gg hat noch keine Adresse vergeben. Versuch es gleich noch mal.');
+  await fixLocalPorts(game, specs, run);
   if (game === 'custom') return out; // custom tunnels are kept in state.custom by customAdd
   const st = state();
   st.games[game] = { ...st.games[game], on: true, ports: out };

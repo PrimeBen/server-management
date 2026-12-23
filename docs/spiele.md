@@ -37,11 +37,13 @@ So richtest du ihn ein:
 3. Unter „Übersicht“ auf „Alles einrichten und starten“ klicken. Die Liste dort zeigt, was noch fehlt.
 4. Karte und Spielerzahl stehen danach unter „Einstellungen“ und gelten ab dem nächsten Start.
 
-Freunde starten BeamMP, klicken auf „Direct Connect“ und geben IP und Port ein, die auf der Übersicht stehen. Ein Passwort zum Beitreten hat BeamMP nicht. Gäste ohne BeamMP-Konto lassen sich in den Einstellungen aussperren.
+Freunde starten BeamMP, klicken auf „Direct Connect“ und geben IP und Port ein. Beides steht einzeln zum Kopieren auf der Übersicht im Kasten „Das gibst du bei ‚Direct Connect‘ ein“. Läuft der Server über den Router, zeigt „Verbindung prüfen“ den Kasten. Ein Passwort zum Beitreten hat BeamMP nicht. Gäste ohne BeamMP-Konto lassen sich in den Einstellungen aussperren.
 
 Auf der Übersicht kickst du Spieler per Knopf. Eine Nachricht an alle schickst du in der Konsole mit `say Hallo zusammen`. Gibt es eine neue BeamMP-Version, steht das auf der Übersicht.
 
-Mods und Karten lädst du unter „Mods“ als `.zip` hoch, ohne sie zu entpacken, bei gestopptem Server. Die Spieler laden sie beim Beitreten vom Server. Eine eigene Karte steht danach unter „Einstellungen“ in der Auswahl. Server-Plugins (Lua) lädt das Panel nicht hoch, sie gehören von Hand nach `data/games/beammp/server/Resources/Server`.
+Unter „Mods“ → „Mods finden“ holst du Mods und Karten von beamng.com mit einem Klick, bei gestopptem Server. Du kannst nach Art und Beliebtheit stöbern oder einen Namen suchen. Die Suchseite von beamng.com lässt nur Browser rein, deshalb liest das Panel die Listen durch, immer fünf Seiten auf einmal; „Mehr laden“ sucht weiter. Findest du eine Mod so nicht, such sie auf beamng.com und füge ihren Link ins Suchfeld ein. Mods, die nur auf fremden Seiten liegen, lädst du von Hand herunter.
+
+Eigene Mods lädst du als `.zip` hoch, ohne sie zu entpacken, ebenfalls bei gestopptem Server. Die Spieler laden sie beim Beitreten vom Server. Eine eigene Karte steht danach unter „Einstellungen“ in der Auswahl. Server-Plugins (Lua) lädt das Panel nicht hoch, sie gehören von Hand nach `data/games/beammp/server/Resources/Server`.
 
 BeamMP nutzt UDP und TCP auf 30814. Hinter playit.gg ist das ein Tunnel für beides, das braucht Premium. Der Port, den playit vergibt, darf anders sein, der Server bleibt auf 30814. Der playit-Agent schließt TCP-Verbindungen nach 60 Sekunden Stille. Beim Fahren passiert das nicht, BeamMP schickt jede Sekunde etwas. Während die Karte lädt, ist die Verbindung aber still: Wer dafür länger als 60 Sekunden braucht, kann rausfliegen. Dann hilft eine kleinere Karte. In der öffentlichen Serverliste steht der Server hinter playit nicht, weil sie eine unerreichbare Adresse zeigen würde.
 

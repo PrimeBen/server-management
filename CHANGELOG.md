@@ -2,6 +2,12 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.6.0 (23.12.2026)
+
+- playit.gg: Leitet ein Tunnel nicht auf den Port des Servers, korrigiert „Tunnel prüfen“ das jetzt. Die Adresse bleibt gleich.
+- BeamMP: Unter „Mods finden“ holst du Autos, Karten und andere Mods von beamng.com mit einem Klick, wie bei Minecraft.
+- BeamMP: Die Übersicht zeigt IP und Port für „Direct Connect“ einzeln, jeweils mit Knopf zum Kopieren.
+
 ## 2.5.1 (22.12.2026)
 
 - Discord-Bot: `/beammp kick <spieler>` und `/beammp nachricht <text>`.

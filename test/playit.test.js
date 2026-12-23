@@ -58,6 +58,12 @@ function fakeApi(opts = {}) {
         pending.push({ id: 'tunnel-' + calls.length, name: b.name });
         return ok({ id: 'tunnel-' + calls.length });
       }
+      if (req.url === '/tunnels/update') {
+        const t = tunnels.find(x => x.id === b.tunnel_id);
+        if (!t) return fail('TunnelNotFound');
+        if (!opts.updateIgnored) t.agent_config = { fields: [{ name: 'local_port', value: String(b.local_port) }] };
+        return ok(null);
+      }
       if (req.url === '/tunnels/delete') {
         if (opts.deleteFails) return fail('Internal');
         const i = tunnels.findIndex(t => t.id === b.tunnel_id);
@@ -386,6 +392,28 @@ test('playit: raw ports refused with TunnelTypeRequiresDescription are created a
     assert.deepEqual(v1.body.origin, { type: 'agent', data: { agent_id: 'agent-1', local_ip: '127.0.0.1', local_port: null } });
     await playit.ensureTunnels('minecraft', [{ key: 'game', portType: 'tcp', tunnelType: 'minecraft-java', localPort: 25565 }]);
     assert.equal(f.calls.filter(c => c.path === '/v1/tunnels/create').length, 1, 'Minecraft never takes the v1 call');
+  } finally { f.server.close(); }
+});
+
+test('playit: a tunnel that does not forward to the game port is corrected and keeps its address', async () => {
+  fs.mkdirSync(path.join(process.env.MXB_DATA, 'playit'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.MXB_DATA, 'playit', 'playit.toml'), 'secret_key = "abc123"\n');
+  const spec = [{ key: 'game', portType: 'udp', tunnelType: null, localPort: 30814 }];
+  for (const fields of [[], [{ name: 'local_port', value: '54321' }]]) { // no local port: the agent would use the public one
+    const f = await fakeApi();
+    try {
+      f.tunnels.push({ id: 'old', name: 'panel-beammp-game', display_address: 'ab-cd.gl.at.ply.gg:54321', agent_config: { fields } });
+      const out = await playit.ensureTunnels('beammp', spec);
+      assert.equal(out.game.address, 'ab-cd.gl.at.ply.gg:54321');
+      assert.deepEqual(f.calls.filter(c => c.path === '/tunnels/update').map(c => c.body), [{ tunnel_id: 'old', local_ip: '127.0.0.1', local_port: 30814, agent_id: 'agent-1', enabled: true }]);
+      await playit.ensureTunnels('beammp', spec);
+      assert.equal(f.calls.filter(c => c.path === '/tunnels/update').length, 1, 'a correct tunnel is left alone');
+    } finally { f.server.close(); }
+  }
+  const f = await fakeApi({ updateIgnored: true });
+  try {
+    f.tunnels.push({ id: 'old', name: 'panel-beammp-game', display_address: 'ab-cd.gl.at.ply.gg:54321', agent_config: { fields: [] } });
+    await assert.rejects(playit.ensureTunnels('beammp', spec), /30814/);
   } finally { f.server.close(); }
 });
 
