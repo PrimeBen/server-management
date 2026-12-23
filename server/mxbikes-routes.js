@@ -377,10 +377,12 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         if (p - last >= 0.02 || p === 1 || bytes - lastBytes >= 2 ** 21) { last = p; lastBytes = bytes; report({ progress: p, bytes }); }
       });
       report({ state: 'entpackt', progress: 1 });
+      const before = new Set(kind === 'bike' ? files.listInstalled(modsDir()).bikes.map(m => m.file) : []);
       const placed = (await files.installFile(file, kind, mxb.trackCategory(types), modsDir(), store.paths.tmp)).map(p => path.basename(p));
       const src = readSources();
       replaceOldVersions(src, postUrl, link.url, offered, placed, kind);
-      for (const f of placed) src[f] = { title: String(title || ''), link: postUrl, url: link.url, image: String(image || ''), installedAt: new Date().toISOString() };
+      // a paint pack merged into a bike folder does not own it: a later update of the pack must not delete the bike
+      for (const f of placed) if (/\.pkz$/i.test(f) || !before.has(f) || src[f]?.link === postUrl) src[f] = { title: String(title || ''), link: postUrl, url: link.url, image: String(image || ''), installedAt: new Date().toISOString() };
       store.writeJson(sourcesFile, src);
       return placed;
     } finally {

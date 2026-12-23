@@ -199,3 +199,17 @@ test('game swap: mods, config and results move over; a cut-off swap is finished 
   assert.equal(recoverGameSwap(base, keep), '', 'nothing to do');
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('packs: a page that renews both links does not delete the mod that was not updated', () => {
+  const { superseded } = require('../server/modsources');
+  const src = { 'KTM_v1.pkz': { link: 'p', url: 'k1' }, 'Honda.pkz': { link: 'p', url: 'h1' } };
+  assert.deepEqual(superseded(src, { postUrl: 'p', url: 'k2', offered: ['k2', 'h2'], placed: ['KTM_v2.pkz'] }), ['KTM_v1.pkz']);
+});
+
+test('packs: numbers in names are not versions, and reinstalling a current mod deletes nothing', () => {
+  const { superseded } = require('../server/modsources');
+  const two = { 'KTM_250.pkz': { link: 'p', url: 'a1' }, 'KTM_450.pkz': { link: 'p', url: 'b1' } };
+  assert.deepEqual(superseded(two, { postUrl: 'p', url: 'a2', offered: ['a2', 'b2'], placed: ['KTM_250_v2.pkz'] }), ['KTM_250.pkz']);
+  const cur = { 'KTM_v2.pkz': { link: 'p', url: 'k2' }, 'Honda.pkz': { link: 'p', url: 'h1' } };
+  assert.deepEqual(superseded(cur, { postUrl: 'p', url: 'k2', offered: ['k2', 'h2'], placed: ['KTM_v2.pkz'] }), []);
+});

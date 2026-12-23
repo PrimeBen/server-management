@@ -81,8 +81,14 @@ function extractError(text) {
   return new Error('Entpacken fehlgeschlagen. Die Datei ist vermutlich beschädigt, lade sie noch mal herunter.');
 }
 
-function move(src, dest) {
+// merge: add a folder to the one already there (a paint pack must not delete the bike it is for)
+function move(src, dest, merge) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (merge && fs.statSync(src).isDirectory() && fs.existsSync(dest) && fs.statSync(dest).isDirectory()) {
+    fs.cpSync(src, dest, { recursive: true, force: true });
+    fs.rmSync(src, { recursive: true, force: true });
+    return dest;
+  }
   fs.rmSync(dest, { recursive: true, force: true });
   try { fs.renameSync(src, dest); }
   catch (e) {
@@ -116,9 +122,9 @@ function placeTree(root, kind, category, modsDir) {
       const lower = e.name.toLowerCase();
       if (e.isDirectory()) {
         if (lower === 'tyres') {
-          for (const t of entries(full)) placed.push(move(path.join(full, t.name), path.join(modsDir, 'tyres', t.name)));
+          for (const t of entries(full)) placed.push(move(path.join(full, t.name), path.join(modsDir, 'tyres', t.name), true));
         } else if (lower === 'bikes') {
-          for (const b of entries(full)) placed.push(move(path.join(full, b.name), path.join(modsDir, 'bikes', b.name)));
+          for (const b of entries(full)) placed.push(move(path.join(full, b.name), path.join(modsDir, 'bikes', b.name), true));
         } else if (lower === 'tracks') {
           for (const c of entries(full)) {
             const sub = path.join(full, c.name);
@@ -140,7 +146,7 @@ function placeTree(root, kind, category, modsDir) {
 
   // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s).
   if (!placed.length) {
-    for (const e of entries(root)) placed.push(move(path.join(root, e.name), path.join(target, e.name)));
+    for (const e of entries(root)) placed.push(move(path.join(root, e.name), path.join(target, e.name), kind === 'bike'));
   }
   return placed;
 }

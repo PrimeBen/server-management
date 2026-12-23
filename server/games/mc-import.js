@@ -57,10 +57,13 @@ function compare(a, b) {
 function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
   const staging = () => path.join(serverDir(), '.import');
   const rm = f => fs.rmSync(f, { recursive: true, force: true });
-  let pending = null;
+  let pending = null, applying = false;
   rm(staging()); // left over from a crash
 
-  function discard() { pending = null; rm(staging()); return {}; }
+  const clear = () => { pending = null; rm(staging()); };
+  // while apply() moves the files out of the staging folder, nothing else may empty it
+  const idle = () => { if (applying) throw new Error('Der Import läuft gerade. Warte, bis er fertig ist.'); };
+  function discard() { idle(); clear(); return {}; }
 
   async function analyze(file, name) {
     if (!/\.zip$/i.test(name)) throw new Error('Bitte die Exaroton-Dateien als .zip hochladen');
@@ -80,16 +83,18 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
       if (config) info.configs = { count: countFiles(config) };
       pending = { world, config, server };
       return info;
-    } catch (e) { discard(); throw e; }
+    } catch (e) { clear(); throw e; }
   }
 
   async function apply({ world, configs, server }) {
+    idle();
     if (!pending) throw new Error('Es liegt nichts zum Importieren bereit. Lade die ZIP zuerst hoch.');
     if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
     const doWorld = !!(world && pending.world), doConfigs = !!(configs && pending.config);
     const doServer = server ? pending.server : [];
     if (!doWorld && !doConfigs && !doServer.length) throw new Error('Nichts ausgewählt');
     const p = pending;
+    applying = true;
     const done = await lock(async backup => {
       const out = { world: false, configs: 0, server: [], backup: '' };
       // the panel's port and world folder are read before anything changes
@@ -113,8 +118,8 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
         }
       }
       return out;
-    });
-    discard();
+    }).finally(() => { applying = false; });
+    clear();
     return done;
   }
 

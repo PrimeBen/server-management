@@ -741,3 +741,51 @@ test('laps: AssettoServer console line becomes a lap; best time ignores laps wit
   ac.laps.clear();
   assert.deepEqual(ac.laps.list(), { best: [], last: [] });
 });
+
+test('mod upload: an extra folder around a track is not the track', async () => {
+  const placed = await ac.content.upload(makeZip({
+    'wrap_v1/huelle/data/surfaces.ini': '[SURFACE_0]',
+    'wrap_v1/huelle/ui/ui_track.json': '{"name": "Huelle"}',
+  }), 'wrapped.zip');
+  assert.deepEqual(placed, ['Strecke: huelle']);
+  const two = await ac.content.upload(makeZip({ 'pack/eins/data/surfaces.ini': 'x', 'pack/zwei/data/surfaces.ini': 'x' }), 'two.zip');
+  assert.deepEqual(two.sort(), ['Strecke: eins', 'Strecke: zwei']);
+});
+
+test('ping: one whois per connected car by its position, only the ping comes out', async () => {
+  const srv = http.createServer((req, res) => res.end(JSON.stringify({ Cars: [{ IsConnected: false }, { IsConnected: true, DriverName: 'Ben' }, { IsConnected: true, DriverName: 'Anna' }] })));
+  const port = await listen(srv), asked = [];
+  try {
+    const out = await ac._test.pingsOf(port, async cmd => { asked.push(cmd); if (cmd === 'whois 2') throw new Error('weg'); return 'IP: 1.2.3.4\r\nProfile: x\nPing: 41ms\r\nPosition: 0'; });
+    assert.deepEqual(asked, ['whois 1', 'whois 2']);
+    assert.deepEqual(out, [{ name: 'Ben', ms: 41 }, { name: 'Anna', ms: null }]);
+  } finally { srv.close(); }
+});
+
+test('lineup: saving keeps keys set by hand in entry_list.ini', () => {
+  const l = ac.lineup(), file = path.join(ac._test.dir(), 'cfg', 'entry_list.ini');
+  const car = l.cars[0].id, t = l.tracks.find(x => x.hasDefault || x.layouts.length);
+  const set = () => ac.setLineup({ track: t.id, layout: t.hasDefault ? '' : t.layouts[0].id, cars: { [car]: 1 } });
+  set();
+  fs.writeFileSync(file, fs.readFileSync(file, 'latin1').replace('MODEL=', 'AI=fixed\r\nMODEL='), 'latin1');
+  set();
+  assert.match(fs.readFileSync(file, 'latin1'), /^AI=fixed\r?$/m);
+});
+
+test('backup restore with playit on: the tunnel ports stay, playit off brings the own ones back', async () => {
+  const text = () => fs.readFileSync(cfgFile(), 'latin1');
+  ac.usePlayit(false);
+  fs.writeFileSync(cfgFile(), SERVER_CFG, 'latin1');
+  const own = await ac.backups.create('manuell');
+  ac.usePlayit(true); ac.applyPublicPorts({ game: 40000, http: 40001 });
+  const tunneled = await ac.backups.create('manuell');
+  for (const name of [own, tunneled]) {
+    await ac.backups.restore(name);
+    assert.match(text(), /TCP_PORT=40000/);
+    assert.match(text(), /HTTP_PORT=40001/);
+    assert.match(text(), /REGISTER_TO_LOBBY=0/);
+  }
+  ac.usePlayit(false);
+  assert.match(text(), /TCP_PORT=9600/);
+  assert.match(text(), /REGISTER_TO_LOBBY=1/);
+});

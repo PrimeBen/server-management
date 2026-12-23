@@ -175,7 +175,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     try { return await f.analyze(file, String(req.query.name || '')); }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
   }));
-  app.post('/api/g/:id/import/apply', wrap(req => feature(req.params.id, 'importer').apply({ world: req.body?.world === true, configs: req.body?.configs === true })));
+  app.post('/api/g/:id/import/apply', wrap(req => feature(req.params.id, 'importer').apply({ world: req.body?.world === true, configs: req.body?.configs === true, server: req.body?.server === true })));
   app.delete('/api/g/:id/import', wrap(req => feature(req.params.id, 'importer').discard()));
   app.get('/api/g/:id/files', wrap(req => feature(req.params.id, 'files').list(String(req.query.path || ''))));
   app.get('/api/g/:id/files/download', (req, res) => {
@@ -515,7 +515,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   // MX Bikes: Beitreten.bat with the playit address as IP (the in-game server list cannot reach a server behind a tunnel)
   app.get('/api/g/:id/join-file', async (req, res) => {
     try {
-      const g = get(req.params.id);
+      const g = server(req.params.id); // not get(): MX Bikes is the one game with a join file
       if (!g.joinFile) throw new Error('Gibt es für dieses Spiel nicht');
       const info = playit.gameInfo(g.id);
       const text = await g.joinFile(info.on ? Object.values(info.ports || {})[0]?.address : '');

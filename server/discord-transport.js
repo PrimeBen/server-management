@@ -10,7 +10,7 @@ const normalize = i => ({
   type: i.isButton?.() ? 'button' : 'command',
   user: { id: i.user?.id },
   roles: Array.isArray(i.member?.roles) ? i.member.roles : [...(i.member?.roles?.cache?.keys?.() || [])],
-  name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', text: i.options?.getString?.('text') || '', aktion: i.options?.getString?.('aktion') || '', name: i.options?.getString?.('name') || '' },
+  name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', spieler: i.options?.getString?.('spieler') || '', text: i.options?.getString?.('text') || '', aktion: i.options?.getString?.('aktion') || '', name: i.options?.getString?.('name') || '' },
   customId: i.customId, channel: i.channelId,
 });
 
@@ -56,4 +56,4 @@ async function connect({ token, onInteraction, commands }) {
   return { send, edit, remove, destroy: async () => { await client.destroy(); } };
 }
 
-module.exports = { connect, installed, MISSING };
+module.exports = { connect, installed, normalize, MISSING };

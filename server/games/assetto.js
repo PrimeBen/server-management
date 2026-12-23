@@ -407,18 +407,31 @@ async function command(text) {
 }
 
 // AssettoServer HttpController: /JSON{guid}, first char dropped; Cars[] with DriverName, Model, IsConnected.
-async function fetchPlayers(port) {
+async function fetchPlayers(port, withSlot) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/JSON|0`, { signal: AbortSignal.timeout(2000) });
     if (!res.ok) return [];
     const data = await res.json();
     const cars = data?.Cars || data?.cars || [];
     return Array.isArray(cars)
-      ? cars.filter(c => c && (c.IsConnected ?? c.isConnected) && (c.DriverName ?? c.driverName))
-        .map(c => ({ name: c.DriverName ?? c.driverName, car: c.Model ?? c.model ?? '' }))
+      ? cars.map((c, slot) => ({ c, slot })) // the position in the list is the session id that console commands take
+        .filter(({ c }) => c && (c.IsConnected ?? c.isConnected) && (c.DriverName ?? c.driverName))
+        .map(({ c, slot }) => ({ name: c.DriverName ?? c.driverName, car: c.Model ?? c.model ?? '', ...(withSlot ? { slot } : {}) }))
       : [];
   } catch { return []; }
 }
+
+// "whois <id>" answers with the ping, and with the IP, which goes no further (so not command(): that logs the reply).
+async function pingsOf(httpPort, ask) {
+  const out = [];
+  for (const p of await fetchPlayers(httpPort, true)) {
+    const ms = String(await ask(`whois ${p.slot}`).catch(() => '')).match(/^Ping: (\d+)ms/m)?.[1];
+    out.push({ name: p.name, ms: ms ? Number(ms) : null });
+  }
+  return out;
+}
+const pings = () => !proc.status().running ? Promise.resolve([])
+  : pingsOf(ports().http, cmd => rcon(state().rconPort || rconPort(), cfgGet(parsedCfg() || [], 'SERVER', 'ADMIN_PASSWORD') || '', cmd));
 
 async function players() {
   if (!proc.status().running) return [];
@@ -711,7 +724,8 @@ const hasSurfaces = d => has(d, 'data', 'surfaces.ini');
 const isCar = d => has(d, 'data.acd') || has(d, 'data', 'car.ini');
 const isTrack = d => has(d, 'ui', 'ui_track.json') || hasSurfaces(d)
   || fs.readdirSync(d).some(f => /^models(_.*)?\.ini$/i.test(f))
-  || (!/^(tracks|content)$/i.test(path.basename(d)) && subdirs(d).some(n => hasSurfaces(path.join(d, n))));
+  // layouts only with the track's ui folder or inside "tracks"; else d is just a folder around one or more tracks
+  || ((has(d, 'ui') || /^tracks$/i.test(path.basename(path.dirname(d)))) && subdirs(d).some(n => hasSurfaces(path.join(d, n))));
 
 function installMods(root) {
   const found = [];
@@ -818,7 +832,7 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
   try {
     for (const s of ini.parse(fs.readFileSync(cfgPath('entry_list.ini'), 'latin1'))) {
       const m = ini.get([s], s.name, 'MODEL');
-      if (/^CAR_\d+$/i.test(s.name) && m) (old[m.toLowerCase()] ??= []).push(k => ini.get([s], s.name, k));
+      if (/^CAR_\d+$/i.test(s.name) && m) (old[m.toLowerCase()] ??= []).push(s);
     }
   } catch {} // no list yet
   const entries = [];
@@ -827,11 +841,12 @@ function setLineup({ track, layout = '', cars = {} } = {}) {
     const skins = skinsOf(id);
     for (let k = 0; k < n; k++) {
       const was = old[id.toLowerCase()]?.[k];
-      const keep = (key, d) => { const v = was?.(key); return v == null ? d : v; };
+      const keep = (key, d) => { const v = was && ini.get([was], was.name, key); return v == null ? d : v; };
+      const byHand = (was?.entries || []).filter(([k, v]) => v !== null && !/^(MODEL|SKIN|SPECTATOR_MODE|DRIVERNAME|TEAM|GUID|BALLAST|RESTRICTOR)$/i.test(k)); // e.g. AI=fixed
       const skin = keep('SKIN', '');
       entries.push(`[CAR_${car++}]`, `MODEL=${id}`, `SKIN=${skin && skins.includes(skin) ? skin : skins.length ? skins[k % skins.length] : ''}`,
         `SPECTATOR_MODE=${keep('SPECTATOR_MODE', '0')}`, `DRIVERNAME=${keep('DRIVERNAME', '')}`, `TEAM=${keep('TEAM', '')}`,
-        `GUID=${keep('GUID', '')}`, `BALLAST=${keep('BALLAST', '0')}`, `RESTRICTOR=${keep('RESTRICTOR', '0')}`, '');
+        `GUID=${keep('GUID', '')}`, `BALLAST=${keep('BALLAST', '0')}`, `RESTRICTOR=${keep('RESTRICTOR', '0')}`, ...byHand.map(([k, v]) => `${k}=${v}`), '');
     }
   }
   fs.mkdirSync(cfgPath(''), { recursive: true });
@@ -897,6 +912,12 @@ const backups = require('../backups').createBackups({
     return out;
   },
   resolve: n => /^cfg\/[^/]+$/.test(n) && CFG_RE.test(n.slice(4)) ? cfgPath(n.slice(4)) : null,
+  // an old backup holds old ports: playit's come back. A backup made with playit on has lobby 0, which is not the value to return to.
+  restored: () => {
+    const { lobbyBefore } = state(), off = String(cfgGet(parsedCfg() || [], 'SERVER', 'REGISTER_TO_LOBBY')) === '0';
+    reapplyPanel();
+    if (off && lobbyBefore != null) saveState({ lobbyBefore });
+  },
 });
 
 module.exports = {
@@ -912,6 +933,7 @@ module.exports = {
   stop,
   command,
   players,
+  pings,
   settingsFields,
   saveSettings,
   tunnels,
@@ -924,5 +946,5 @@ module.exports = {
   setLineup,
   autoLineup,
   content: { list, remove, upload },
-  _test: { parseLap, busyPorts, urls, limits, rcon, keepTcpBusy, fetchPlayers, dir, uiName, refreshReleases, versionOptions },
+  _test: { parseLap, busyPorts, urls, limits, rcon, keepTcpBusy, fetchPlayers, pingsOf, dir, uiName, refreshReleases, versionOptions },
 };

@@ -76,7 +76,9 @@ async function open(id) {
   if (!file) throw new Error('Diese Mod liegt nicht direkt auf beamng.com. Lade sie auf ihrer Seite herunter und dann hier hoch.');
   let r;
   try { r = await safeGet(site.url + file, { allowPrivate: site.test, error: hangError }); } catch (e) { throw germanError(e); }
-  const name = String(r.headers['content-disposition'] || '').match(/filename="?([^";]+)/i)?.[1] || '';
+  // beamng.com redirects to its file storage, which sends no file name: then it is the last part of the address
+  let name = String(r.headers['content-disposition'] || '').match(/filename="?([^";]+)/i)?.[1] || '';
+  if (!name) try { name = decodeURIComponent(new URL(r.url).pathname.split('/').pop()); } catch {} // not decodable: refused below
   if (r.status !== 200 || !/\.zip$/i.test(name)) { r.res.destroy(); throw new Error('beamng.com hat keine ZIP geliefert. Lade die Mod dort herunter und hier hoch.'); }
   return { name, size: Number(r.headers['content-length']) || 0, res: r.res };
 }

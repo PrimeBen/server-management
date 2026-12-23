@@ -119,3 +119,14 @@ test('import: unknown server version gives no note', async () => {
   // server version unknown in the test: no comparison, no note
   assert.strictEqual(info.note, '');
 });
+
+test('import: while it runs, a second ZIP or a cancel cannot take the files away', async () => {
+  const src = tmp('mxbp-mci-src4-');
+  put(src, 'world/level.dat', levelDat('1.21.4')); put(src, 'world/region/r.0.0.mca', 'chunk');
+  await imp.analyze(zip(src), 'a.zip');
+  const running = imp.apply({ world: true });
+  assert.throws(() => imp.discard(), /läuft gerade/);
+  await assert.rejects(imp.analyze(zip(src), 'b.zip'), /läuft gerade/);
+  assert.strictEqual((await running).world, true);
+  assert.ok(fs.existsSync(path.join(server, 'world', 'region', 'r.0.0.mca')));
+});

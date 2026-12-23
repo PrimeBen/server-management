@@ -189,3 +189,15 @@ test('update: a failed npm install after the merge goes back to the old state, s
   const again = createUpdater({ dir: r.panel, platform: 'linux', isSystemd: true, npm: async () => {} });
   assert.equal((await again.run()).updated, true, 'the next try sees the new commit again');
 });
+
+test('update: the panel restarts even if the browser left before the update was done', async () => {
+  const { routes } = require('../server/update');
+  const handlers = {}, codes = [];
+  const app = { get() {}, post: (p, h) => { handlers[p] = h; } };
+  routes(app, fn => fn, { run: async () => ({ restarting: true }) }, code => codes.push(code));
+  const res = new (require('events'))();
+  res.destroyed = true; // 'close' has fired already and will not come again
+  await handlers['/api/update/run']({}, res);
+  await new Promise(ok => setTimeout(ok, 300));
+  assert.deepEqual(codes, [1]);
+});

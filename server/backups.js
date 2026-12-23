@@ -120,6 +120,7 @@ function createBackups(game) {
           try { for (const [n, p] of plan) fs.copyFileSync(path.join(tmp, n), p + '.tmp'); } // all copied first: a full disk stops here, nothing replaced yet
           catch (e) { for (const [, p] of plan) fs.rmSync(p + '.tmp', { force: true }); throw e; }
           for (const [, p] of plan) fs.renameSync(p + '.tmp', p);
+          game.restored?.();
           return safety;
         } catch (e) { throw new Error(`Wiederherstellen fehlgeschlagen: ${e.message}${made ? `. Der Stand davor ist als ${made} gesichert.` : ''}`); }
         finally { fs.rmSync(tmp, { recursive: true, force: true }); }

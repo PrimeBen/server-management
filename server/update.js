@@ -125,7 +125,11 @@ function routes(app, wrap, updater, shutdown) {
   app.get('/api/update/check', wrap(() => updater.check()));
   app.post('/api/update/run', wrap(async (req, res) => {
     const r = await updater.run();
-    if (r.restarting) res.on('close', () => setTimeout(() => shutdown(1), 200)); // 'close' also fires when the browser left meanwhile: the new code is on disk and must run
+    if (r.restarting) {
+      const restart = () => setTimeout(() => shutdown(1), 200);
+      if (res.destroyed) restart(); // the browser left during the update: 'close' is over, but the new code must run
+      else res.on('close', restart);
+    }
     return r;
   }));
 }

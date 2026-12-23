@@ -82,7 +82,9 @@ test('mods from beamng.com: browse, search, link, install, and clear words when 
     if (page) return res.end(`<div data-last="9"></div>${item(`karte-${page}.${page}`, `Karte &amp; ${page} <b>x</b>`)}`);
     if (req.url === '/resources/karte-7.7/') return res.end('<h1><span class="prefix">Beta</span> Karte 7 <span>1.0</span></h1><a href="resources/karte-7.7/download?version=70" class="inner">Download <small>3 MB .zip</small></a>');
     if (req.url === '/resources/fremd.8/') return res.end('<h1>Fremd</h1><a href="https://anderswo.example/x.zip">Go to download</a>');
+    if (req.url === '/files/repo%20map.zip?sig=1') return res.end(zip); // as the file storage does: no file name in the headers
     if (req.url === '/resources/karte-7.7/download?version=70') {
+      if (mode === 'moved') { res.writeHead(303, { Location: '/files/repo%20map.zip?sig=1' }); return res.end(); }
       res.setHeader('Content-Disposition', 'attachment; filename="../repo map.zip"');
       if (mode === 'short') { res.setHeader('Content-Length', zip.length + 10); res.write(zip); return setTimeout(() => res.destroy(), 20); }
       res.setHeader('Content-Length', zip.length);
@@ -116,6 +118,11 @@ test('mods from beamng.com: browse, search, link, install, and clear words when 
     c.remove('repo_map.zip');
     assert.equal((await c.search('karte 7', 5, opts)).hits[0].installed, false);
     assert.deepEqual(fs.readdirSync(require('../server/store').paths.tmp).filter(f => f.startsWith('dl-')), []);
+
+    mode = 'moved';
+    assert.match((await c.install('karte-7.7'))[0], /Karte: repo_map/);
+    c.remove('repo_map.zip');
+    mode = '';
 
     await assert.rejects(c.install('fremd.8'), /nicht direkt auf beamng/);
     await assert.rejects(c.install('../../x'), /kein Link/);

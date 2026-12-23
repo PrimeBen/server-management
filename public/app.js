@@ -735,6 +735,7 @@ const openPacks = new Set(); // pack keys the user opened: stay open when the li
 
 // keep: a refresh in the background (a finished install) must not throw away what is ticked or typed and not saved yet.
 let rotDirty = false;
+let listsLoaded = false; // saving an empty page would wipe rotation and allowed bikes on the server
 async function loadInstalled(keep = false) {
   for (const el of [$('#trackList'), $('#bikeList')]) if (!el.childElementCount) el.innerHTML = LOADING;
   const prev = installed.category ?? '';
@@ -742,6 +743,7 @@ async function loadInstalled(keep = false) {
   const bikesDirty = keep && installed.bikes.length && [...document.querySelectorAll('[data-bike]')].some(c => c.checked !== installed.allowedBikes.includes(c.dataset.bike));
   try { installed = await api('/api/installed'); }
   catch (e) { return setState($('#rotState'), e.message, 'bad'); }
+  listsLoaded = true;
   if (!(keep && rotDirty)) { rotation = [...installed.rotation]; rotDirty = false; } // tracks that aren't installed stay and show as "nicht installiert"
   if (!(keep && $('#category').value !== prev)) $('#category').value = installed.category;
   if (bikesDirty) installed.allowedBikes = [...ticked];
@@ -910,11 +912,14 @@ async function onListClick(e) {
 $('#trackList').addEventListener('click', onListClick);
 $('#bikeList').addEventListener('click', onListClick);
 
+const notLoaded = el => setState(el, 'Die Liste ist nicht geladen, gespeichert wurde nichts. Lade die Seite neu.', 'bad');
 $('#btnRotation').addEventListener('click', async () => {
+  if (!listsLoaded) return notLoaded($('#rotState'));
   try { await post('/api/rotation', { tracks: rotation }); rotDirty = false; setState($('#rotState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
   catch (e) { setState($('#rotState'), e.message, 'bad'); }
 });
 $('#btnBikes').addEventListener('click', async () => {
+  if (!listsLoaded) return notLoaded($('#bikeState'));
   const bikes = [...document.querySelectorAll('[data-bike]:checked')].map(c => c.dataset.bike);
   try { await post('/api/bikes/allowed', { bikes, category: $('#category').value.trim() }); setState($('#bikeState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
   catch (e) { setState($('#bikeState'), e.message, 'bad'); }
@@ -2086,13 +2091,13 @@ async function loadBot() {
   const f = $('#botForm');
   $('#botSection').hidden = false;
   f.enabled.checked = r.enabled; f.statusPublic.checked = r.statusPublic;
-  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || ''; f.commandChannels.value = (r.commandChannels || []).join(', '); f.freeGamesChannel.value = r.freeGamesChannel || ''; f.resultsChannel.value = r.resultsChannel || ''; f.backupChannel.value = r.backupChannel || '';
+  f.allowedUsers.value = r.allowedUsers.join(', '); f.allowedRoles.value = r.allowedRoles.join(', '); f.statusChannel.value = r.statusChannel || ''; f.commandChannels.value = (r.commandChannels || []).join(', '); f.freeGamesChannel.value = r.freeGamesChannel || ''; f.resultsChannel.value = r.resultsChannel || ''; f.backupChannel.value = r.backupChannel || ''; f.joinChannel.value = r.joinChannel || '';
   $('#botHint').textContent = r.tokenSet ? `Token gespeichert (${r.tokenHint}). Leer lassen behält ihn.` : 'Noch kein Token gespeichert.';
   if (!r.installed) setState($('#botState'), 'Das Paket discord.js ist nicht installiert (siehe docs/discord-bot.md).', 'bad');
   else setState($('#botState'), BOT_STATE[r.state] + (r.error ? `: ${r.error}` : ''), r.state === 'fehler' ? 'bad' : r.state === 'bereit' ? 'ok' : '');
 }
 function botBody() {
-  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value, commandChannels: f.commandChannels.value, freeGamesChannel: f.freeGamesChannel.value, resultsChannel: f.resultsChannel.value, backupChannel: f.backupChannel.value };
+  const f = $('#botForm'), body = { enabled: f.enabled.checked, statusPublic: f.statusPublic.checked, allowedUsers: f.allowedUsers.value, allowedRoles: f.allowedRoles.value, statusChannel: f.statusChannel.value, commandChannels: f.commandChannels.value, freeGamesChannel: f.freeGamesChannel.value, resultsChannel: f.resultsChannel.value, backupChannel: f.backupChannel.value, joinChannel: f.joinChannel.value };
   if (f.token.value.trim()) body.token = f.token.value.trim();
   return body;
 }

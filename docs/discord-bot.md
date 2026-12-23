@@ -20,6 +20,7 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto`, `/minecraft` und `
 | `/mxbikes nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
 | `/beammp kick <spieler>` | nur Erlaubte | wirft den Spieler mit genau diesem Namen raus |
 | `/beammp nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen |
+| `/ping` | wie Status | Ping jedes Fahrers auf dem Assetto-Server (bei BeamMP gibt es den Wert nicht, bei MX Bikes wurde keiner gefunden, Minecraft bräuchte eine Zusatz-Mod) |
 | `/<spiel> adresse` | wie Status | Adresse zum Beitreten, nie das Passwort |
 | `/minecraft backup` | nur Erlaubte | legt ein Backup der Welt an |
 | `/minecraft whitelist <aktion> <name>` | nur Erlaubte | Spieler hinzufügen oder entfernen |
@@ -50,6 +51,10 @@ Unter Einstellungen → Discord-Bot → **Befehlskanäle** trägst du die Kanal-
 Unter Einstellungen → Discord-Bot gibt es **Kanal-ID für Rennergebnisse** und **Kanal-ID für Backup-Meldungen**. Bleibt der Backup-Kanal leer, gehen die Backups in den Ergebnis-Kanal. Im Backup-Kanal meldet der Bot jedes Backup (Minecraft, MX Bikes, Assetto) mit Ergebnis oder Fehler, Wiederherstellen und Löschen sowie Warnungen (Platte unter 2 GB frei, Konfiguration geändert, aber seit über 48 Stunden kein Backup). Ein gleicher Fehler beim automatischen Backup kommt nur einmal pro Tag, eine Warnung nur einmal, bis sie vorbei ist.
 
 Bei MX Bikes, Assetto und BeamMP hängt die Konfiguration als Textdatei an, Passwörter und Schlüssel sind durch `***` ersetzt (das Backup selbst bleibt vollständig). **Der Anhang enthält trotzdem Namen und GUIDs aus der Startliste und Servereinstellungen: nimm als Backup-Kanal einen, den nur du und deine Admins sehen.** Bei Minecraft gibt es nur die Meldung. In den Ergebnis-Kanal kommt das Ergebnis jeder MX-Bikes-Session aus dem Live-Timing: Reihenfolge nach Runden und Zeit der letzten Runde, im Training nach bester Runde, nicht die Wertung des Spiels. Assetto Corsa meldet keine Ergebnisse, weil die Konsole kein Session-Ende ausgibt. Der Bot braucht in beiden Kanälen **Nachrichten senden** und **Links einbetten**, im Backup-Kanal auch **Dateien anhängen**. Sind beide Felder leer, ist alles aus. Nicht gegen echtes Discord getestet.
+
+## Beitritts-Kanal
+
+Unter Einstellungen → Discord-Bot → **Beitritts-Kanal** trägst du eine Kanal-ID ein. Sobald ein Server startet, schreibt der Bot dort, wie man draufkommt: die Adresse, bei Assetto Corsa und MX Bikes zusätzlich den Beitritts-Link. Pro Spiel gibt es eine Nachricht. Startet der Server neu, wird nur diese ersetzt; wird er gestoppt, steht dort „gerade aus“. Passwörter stehen nie darin. Ohne playit.gg kennt das Panel die Adresse nur, wenn der Port per UPnP im Router freigegeben ist. Der Bot braucht in dem Kanal **Kanal ansehen**, **Nachrichten senden** und **Nachrichtenverlauf lesen** (sonst bleiben alte Nachrichten stehen). Am besten ein Kanal, in dem nur der Bot schreibt.
 
 ## Statusmeldungen in einen Kanal
 

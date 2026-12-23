@@ -31,7 +31,7 @@ function make(cfg = {}, over = {}) {
 
 test('Befehle: jedes Spiel hat einen eigenen Befehl mit eigenen Unterbefehlen', () => {
   const cmds = make().b.commands();
-  assert.deepStrictEqual(cmds.map(c => c.name), ['backup', 'server', 'panel', 'gratis', 'mxbikes', 'minecraft', 'assetto']);
+  assert.deepStrictEqual(cmds.map(c => c.name), ['backup', 'server', 'panel', 'gratis', 'ping', 'mxbikes', 'minecraft', 'assetto']);
   const subs = n => cmds.find(c => c.name === n).options.map(o => o.name);
   assert.deepStrictEqual(subs('minecraft'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'backup', 'whitelist']);
   assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'session', 'kick', 'nachricht']);
@@ -353,4 +353,35 @@ test('BeamMP: kick und nachricht, nur Erlaubte, nur bei laufendem Server', async
   assert.match((await run('nachricht', { text: 'Hallo\nexit' })).content, /gesendet/);
   assert.match((await run('nachricht', { text: ' ' })).content, /nicht verstanden/);
   assert.deepStrictEqual(sent, [['kick', 'Anna B'], ['say', 'Hallo exit']]);
+});
+
+test('/ping: the drivers with their ping, only for who may see the status', async () => {
+  const m = make({}, { pings: async () => [{ name: 'Anna', ms: 34 }, { name: 'Ben', ms: null }] });
+  const ping = () => m.b.handle({ type: 'command', user: { id: U }, roles: [], name: 'ping', sub: '', options: {} });
+  assert.match((await ping()).content, /gestoppt/);
+  m.running.add('assetto'); m.tick(6000);
+  assert.strictEqual((await ping()).content, 'Ping Assetto Corsa:\nAnna: 34 ms\nBen: unbekannt');
+  assert.strictEqual((await make({ statusPublic: false }).b.handle({ type: 'command', user: { id: U }, roles: [], name: 'ping', sub: '', options: {} })).ephemeral, true);
+});
+
+test('Beitritts-Kanal: one message per game, a new start replaces only that one, a stop says aus', async () => {
+  const sent = [], edited = [], removed = [], up = new Set();
+  let n = 0, st = {};
+  const started = { mxbikes: 1, minecraft: 1 };
+  const conn = { send: async (ch, p) => { sent.push(p.content); return `m${++n}`; }, edit: async (ch, m, p) => edited.push([m, p.content]), remove: async (ch, m) => removed.push(m) };
+  const j = bot.createJoinPosts({ svc: { live: () => conn }, getConfig: () => ({ joinChannel: U }), games: GAMES, status: id => ({ running: up.has(id), since: started[id] }),
+    address: async id => `${id}: host:1`, getState: () => st, setState: p => { st = { ...st, ...p }; } });
+  up.add('mxbikes'); await j.sync('mxbikes'); await j.sync('mxbikes'); // a second status event posts nothing
+  up.add('minecraft'); await j.sync('minecraft');
+  up.delete('mxbikes'); await j.sync('mxbikes');
+  started.mxbikes = 2; up.add('mxbikes'); await j.sync('mxbikes');
+  assert.deepStrictEqual(sent, ['mxbikes: host:1', 'minecraft: host:1', 'mxbikes: host:1']);
+  assert.deepStrictEqual(edited, [['m1', 'MX Bikes ist gerade aus.']]);
+  assert.deepStrictEqual(removed, ['m1']);
+  await j.goodbye();
+  assert.deepStrictEqual(edited.slice(1).map(e => e[0]), ['m3', 'm2']);
+  await j.sync('mxbikes'); // panel shutdown: the game still counts as running, but nothing new is posted
+  assert.strictEqual(sent.length, 3);
+  started.minecraft = 9; await j.sync('minecraft'); // restarted without the stop having been seen
+  assert.strictEqual(sent.length, 4);
 });

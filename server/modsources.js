@@ -24,10 +24,19 @@ function groupPacks(items, sources) {
 // Files of an earlier install from the same page that the new download replaces: the same link (url),
 // or a link the page no longer offers (new version, new url). Other downloads still on the page stay.
 // Old entries without url are only replaced when the page has a single download.
+// A gone link is only the old version when it is the one link that changed, or when the names match apart from
+// a version ending (_v2, v1.3). In doubt the old file stays: an extra file is harmless, a deleted mod is not.
+const stem = f => f.toLowerCase().replace(/\.pkz$/, '').replace(/[ _.-]*v\d+([._]\d+)*$/, '');
 function superseded(sources, { postUrl, url, offered, placed }) {
-  return Object.entries(sources)
-    .filter(([file, s]) => s.link === postUrl && !placed.includes(file))
-    .filter(([, s]) => (s.url ? s.url === url || !offered.includes(s.url) : offered.length === 1))
+  const page = Object.entries(sources).filter(([, s]) => s.link === postUrl);
+  const gone = new Set(page.map(([, s]) => s.url).filter(u => u && !offered.includes(u)));
+  const known = new Set(page.map(([, s]) => s.url));
+  const fresh = offered.filter(u => !known.has(u));
+  const swapped = gone.size === 1 && fresh.length === 1 && fresh[0] === url;
+  const same = file => placed.some(p => stem(p) === stem(file));
+  return page
+    .filter(([file]) => !placed.includes(file))
+    .filter(([file, s]) => (s.url ? s.url === url || (!offered.includes(s.url) && (swapped || same(file))) : offered.length === 1))
     .map(([file]) => file);
 }
 
