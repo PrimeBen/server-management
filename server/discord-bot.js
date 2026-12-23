@@ -448,6 +448,8 @@ function joinCard(id, name, { address = '', link = '' } = {}, since = 0) {
     if (id === 'assetto') how.push(link ? `**[▶ Mit Content Manager beitreten](${link})**` : 'In Content Manager unter **Online → Server hinzufügen** eintragen.');
     if (id === 'mxbikes') {
       const direct = String(link).match(/-directconnect%20([\d.]+:\d+)/)?.[1];
+      // Discord does not make steam:// clickable: to copy into the browser or Windows+R
+      if (direct) fields.push(field('Beitritts-Link: kopieren, im Browser einfügen, Enter (MX Bikes vorher schließen)', box(link)));
       if (direct) fields.push(field('Steam → MX Bikes → Eigenschaften → Startoptionen', box(`-directconnect ${direct}`)));
       else how.push('Den Startbefehl für Steam kann das Panel gerade nicht erstellen. Es gibt ihn nur ohne Beitrittspasswort.');
     }

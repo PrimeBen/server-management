@@ -389,7 +389,7 @@ test('Beitritts-Kanal: one message per game, a new start replaces only that one,
 test('Beitritts-Kanal: the card says what to type where', () => {
   const values = c => c.fields.map(f => f.value.replace(/`|\n/g, ''));
   assert.deepStrictEqual(values(bot.joinCard('beammp', 'BeamMP', { address: 'a.ply.gg:123' })), ['a.ply.gg', '123']);
-  assert.deepStrictEqual(values(bot.joinCard('mxbikes', 'MX Bikes', { address: 'a.ply.gg:5', link: 'steam://run/655500//-directconnect%201.2.3.4:5/' })), ['a.ply.gg:5', '-directconnect 1.2.3.4:5']);
+  assert.deepStrictEqual(values(bot.joinCard('mxbikes', 'MX Bikes', { address: 'a.ply.gg:5', link: 'steam://run/655500//-directconnect%201.2.3.4:5/' })), ['a.ply.gg:5', 'steam://run/655500//-directconnect%201.2.3.4:5/', '-directconnect 1.2.3.4:5']);
   assert.match(bot.joinCard('assetto', 'Assetto Corsa', { address: 'h:1', link: 'https://x/y' }).description, /\(https:\/\/x\/y\)/);
   assert.match(bot.joinCard('minecraft', 'Minecraft', {}).description, /kennt das Panel nicht/);
 });

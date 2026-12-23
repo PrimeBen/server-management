@@ -1413,25 +1413,50 @@ function renderContent(d, mode) {
 let gSearchTimer;
 $('#gQ').addEventListener('input', () => { clearTimeout(gSearchTimer); gSearchTimer = setTimeout(gSearch, 300); });
 for (const id of ['#gCat', '#gSort']) $(id).addEventListener('change', () => gSearch());
-$('#gMore').addEventListener('click', () => gSearch(true));
-let gNext = 0;
-let gSearchRun = 0;
+// A text search on beamng.com reads a few list pages per request: it goes on by itself until 20 hits or the end of the list.
+let gNext = 0, gSearchRun = 0, gAuto = false;
+$('#gMore').addEventListener('click', () => {
+  if (!gAuto) return gSearch(true);
+  gAuto = false; gSearchRun++; // stop: what is shown stays, "Mehr laden" goes on from there
+  $('#gMore').textContent = 'Mehr laden';
+  setState($('#gSearchState'), 'Suche angehalten');
+  if (!$('#gGrid [data-ginst], #gGrid .card')) $('#gGrid').innerHTML = '<p class="muted">Bisher nichts gefunden.</p>';
+});
 async function gSearch(more) {
   const id = currentGame, run = ++gSearchRun; // a slow answer must not replace a newer one or another game's
+  const stale = () => id !== currentGame || run !== gSearchRun;
+  const q = $('#gQ').value;
+  const f = `&category=${encodeURIComponent($('#gCat').value)}&sort=${encodeURIComponent($('#gSort').value)}`;
+  gAuto = false;
+  $('#gMore').textContent = 'Mehr laden';
   if (id === 'beammp') setState($('#gSearchState'), 'beamng.com wird gelesen …');
+  let offset = more === true ? gNext : 0, found = 0, shown = more === true;
   try {
-    const f = `&category=${encodeURIComponent($('#gCat').value)}&sort=${encodeURIComponent($('#gSort').value)}`;
-    const r = await api(`/api/g/${currentGame}/search?q=${encodeURIComponent($('#gQ').value)}&offset=${more ? gNext : 0}${f}`);
-    if (id !== currentGame || run !== gSearchRun) return;
-    if (id === 'beammp') setState($('#gSearchState'), $('#gQ').value && r.next < r.total ? 'Durchsucht ist erst ein Teil der Liste. „Mehr laden“ sucht weiter.' : '');
-    gNext = r.next ?? 0;
-    $('#gMore').hidden = !(r.next && r.next < r.total);
-    const html = r.hits.map(h => `<div class="card">${h.icon ? `<img src="${esc(h.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="aspect-ratio:1">` : '<div class="noimg" style="aspect-ratio:1"></div>'}
+    for (;;) {
+      const r = await api(`/api/g/${id}/search?q=${encodeURIComponent(q)}&offset=${offset}${f}`);
+      if (stale()) return;
+      gNext = offset = r.next ?? 0;
+      found += r.hits.length;
+      const rest = !!r.next && r.next < r.total;
+      gAuto = id === 'beammp' && !!q.trim() && rest && found < 20;
+      const html = r.hits.map(h => `<div class="card">${h.icon ? `<img src="${esc(h.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="aspect-ratio:1">` : '<div class="noimg" style="aspect-ratio:1"></div>'}
       <b>${esc(h.name)}</b><span>${esc(h.description || '')}</span>
       ${h.installed ? '<span class="muted">Installiert</span>' : `<button class="btn small" data-ginst="${esc(h.id)}" data-title="${esc(h.name)}">Installieren</button>`}</div>`).join('');
-    if (more) $('#gGrid').insertAdjacentHTML('beforeend', html); else $('#gGrid').innerHTML = html || '<p class="muted">Nichts gefunden.</p>';
+      if (shown) $('#gGrid').insertAdjacentHTML('beforeend', html);
+      else if (html) { $('#gGrid').innerHTML = html; shown = true; }
+      else $('#gGrid').innerHTML = `<p class="muted">${gAuto ? 'Suche läuft …' : 'Nichts gefunden.'}</p>`;
+      $('#gMore').hidden = !rest;
+      $('#gMore').textContent = gAuto ? 'Suche abbrechen' : 'Mehr laden';
+      if (id === 'beammp') setState($('#gSearchState'), gAuto ? `Suche läuft … Seite ${r.next} von ${r.total}` : '');
+      if (!gAuto) return;
+      await new Promise(done => setTimeout(done, 1000)); // go easy on beamng.com
+      if (stale()) return;
+    }
   } catch (e) {
-    if (id !== currentGame || run !== gSearchRun) return;
+    if (stale()) return;
+    gAuto = false;
+    $('#gMore').textContent = 'Mehr laden';
+    if (shown) return setState($('#gSearchState'), e.message, 'bad'); // keep what was found
     if (id === 'beammp') setState($('#gSearchState'), '');
     $('#gGrid').innerHTML = `<p class="err">${esc(e.message)}</p>`;
   }
