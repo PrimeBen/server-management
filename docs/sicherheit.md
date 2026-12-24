@@ -73,6 +73,7 @@ Zahnrad → „Logs herunterladen (.txt)“ braucht die Anmeldung. Die Datei ent
 ## Restrisiken
 
 - **Das Panel spricht http.** Passwort und Cookie gehen im Heimnetz unverschlüsselt über das Kabel oder WLAN. Wer mitliest (oder bei offenem Port aus dem Internet) bekommt das Passwort. Für den Zugriff von außen: Tailscale oder ein Reverse-Proxy mit HTTPS (dann `MXB_TRUST_PROXY=1` und `MXB_ALLOWED_HOSTS=<name>`).
+- **ZeroTier:** Alle freigeschalteten Geräte im Netz erreichen den ganzen Server-Rechner, auch das Panel (http) und SSH. Nur Leute freischalten, denen du vertraust. Der angezeigte Befehl führt das Installationsskript von zerotier.com mit `sudo` aus, ohne Prüfsumme.
 - **Ein gemeinsames Passwort**, keine Zwei-Faktor-Anmeldung, keine Benutzerrechte, keine Protokollierung, wer was getan hat.
 - Wer das Passwort hat, kann über Mods, hochgeladene Archive und die Spielkonsolen Programme auf dem Server laufen lassen (Java-Mods, Wine). Das ist der Zweck des Panels.
 - `Sec-Fetch-Site` und `Origin` schützen moderne Browser; sehr alte Browser ohne diese Köpfe sind nur durch `SameSite=Strict` und den JSON-Zwang geschützt.

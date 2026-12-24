@@ -257,7 +257,18 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     switching.add(g.id);
     try { return await switchTo(g, mode); } finally { switching.delete(g.id); }
   }
+  const zerotier = require('./zerotier');
+  const zeroTierAddress = g => g.id === 'mxbikes' ? zerotier.address() : '';
   async function switchTo(g, mode) {
+    if (mode === 'zerotier') {
+      if (!zerotier.ip()) throw new Error('ZeroTier ist auf dem Server noch nicht verbunden: noch nicht beigetreten oder noch nicht freigeschaltet');
+      const before = g.routerPorts();
+      playit.disableGame(g.id);
+      g.usePlayit(false);
+      forgetRouter(g.id, before);
+      const moved = JSON.stringify(before) !== JSON.stringify(g.routerPorts());
+      return { zerotier: `${zerotier.ip()}:${store.get().gamePort}`, restart: moved && g.proc.status().running };
+    }
     if (mode === 'playit') {
       const before = g.routerPorts();
       const out = await playit.ensureTunnels(g.id, g.tunnels());
@@ -292,11 +303,12 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
 
   // The user's pick on the page: remembered, so the one-button setup keeps to it. A failed switch leaves the old pick,
   // except for the router when playit is off: then the port may be forwarded by hand and the pick still counts.
+  // A ZeroTier pick stays too, since it works without the router.
   async function choose(id, mode) {
-    if (mode !== 'playit' && mode !== 'router') throw new Error('Wähle playit.gg oder den Router');
     const gid = server(id).id;
+    if (mode !== 'playit' && mode !== 'router' && !(mode === 'zerotier' && gid === 'mxbikes')) throw new Error('Wähle playit.gg oder den Router');
     const r = await reach(gid, mode).catch(e => {
-      if (mode === 'router' && !playit.gameInfo(gid).on) store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
+      if (mode === 'router' && !playit.gameInfo(gid).on && store.get().reachVia?.[gid] !== 'zerotier') store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
       throw e;
     });
     store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
@@ -311,6 +323,11 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     const g = server(id);
     if (process.platform === 'win32') return { state: 'skip', note: 'nur auf dem Linux-Server' };
     const pick = store.get().reachVia?.[g.id];
+    if (pick === 'zerotier') { // picked: neither playit.gg nor the router
+      const address = zeroTierAddress(g);
+      return address ? { state: 'ok', zerotier: address, note: `über ZeroTier: ${address}` }
+        : { state: 'fail', note: 'ZeroTier ist ausgewählt, aber auf dem Server noch nicht verbunden. Die Anleitung steht unter „Erreichbarkeit“.' };
+    }
     let viaPlayit = '';
     if (pick === 'playit' && !playit.status().linked) return { state: 'fail', note: 'playit.gg ist ausgewählt, aber noch nicht verbunden. Verbinde es unter „Erreichbarkeit“ oder klick dort auf „Über den Router“.' };
     if (pick !== 'router' && playit.status().linked) {
@@ -338,6 +355,12 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     }
   }
   app.post('/api/g/:id/reach', wrap(req => choose(req.params.id, req.body?.mode)));
+  app.post('/api/zerotier', wrap(req => {
+    const network = String(req.body?.network || '').trim().toLowerCase();
+    if (network && !zerotier.validNetwork(network)) throw new Error('Die Network ID hat 16 Zeichen aus 0-9 und a-f');
+    store.save({ zerotierNetwork: network });
+    playit.events.emit('change');
+  }));
 
   // One table of all servers, for crash restarts, autostart and the schedule.
   const servers = {};
@@ -437,9 +460,10 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
 
     const g = GAMES[id];
     const info = playit.gameInfo(id);
-    let address = info.on ? Object.values(info.ports || {})[0]?.address : '';
+    let address = info.on ? Object.values(info.ports || {})[0]?.address : zeroTierAddress(g);
+    const viaZeroTier = id === 'mxbikes' && zerotier.picked();
     let password = '', join = '', needs = '';
-    const hint = g.connectHint(address || null);
+    const hint = viaZeroTier ? 'Nur mit ZeroTier: demselben ZeroTier-Netz beitreten und freischalten lassen. Dann in Steam die Startoption -directconnect mit dieser Adresse. Das geht nur ohne Beitrittspasswort.' : g.connectHint(address || null);
     if (id === 'mxbikes') {
       // MX Bikes speaks UDP only; live timing answering shows the server is up
       const live = g.liveState();
@@ -487,6 +511,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
         const r = await fetch(`http://${http}/INFO`, { signal: AbortSignal.timeout(6000) }).then(x => x.ok ? 'ok' : `Antwort ${x.status}`).catch(e => e.name === 'TimeoutError' ? 'Keine Antwort (Zeitlimit)' : e.message);
         add('Content Manager kann die Server-Infos abrufen', r === 'ok', r === 'ok' ? '' : `${r}. Prüf, ob der HTTP-Tunnel bei playit.gg besteht (TCP braucht Premium) und der Server auf dem Tunnel-Port läuft.`);
       }
+    } else if (viaZeroTier) {
+      add('ZeroTier verbunden', !!address, address ? '' : 'Noch nicht beigetreten oder noch nicht freigeschaltet. Die Anleitung steht unter „Erreichbarkeit“.');
     } else if (process.platform !== 'win32') {
       // Without playit: ask the router (read only) whether the port is forwarded here; a private address means CGNAT.
       try {
@@ -509,8 +535,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     ].filter(Boolean).join('\n');
     const bad = checks.find(c => !c.ok);
     const verdict = bad ? `${bad.name}${bad.note ? `: ${bad.note}` : ''}` : 'Alles in Ordnung';
-    return { checks, share, address, join, verdict, joinFile: !!g.joinFile && !!address && !!playit.gameInfo(g.id).on,
-      joinUrl: g.joinUrl && address && playit.gameInfo(g.id).on ? await g.joinUrl(address).catch(() => '') : '' }; // in router mode the game list works and the file would be refused
+    return { checks, share, address, join, verdict, joinFile: !!g.joinFile && !!address && (!!playit.gameInfo(g.id).on || !!zeroTierAddress(g)),
+      joinUrl: g.joinUrl && address && (playit.gameInfo(g.id).on || zeroTierAddress(g)) ? await g.joinUrl(address).catch(() => '') : '' }; // in router mode the game list works and the file would be refused
   }));
 
   // MX Bikes: Beitreten.bat with the playit address as IP (the in-game server list cannot reach a server behind a tunnel)
@@ -519,7 +545,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       const g = server(req.params.id); // not get(): MX Bikes is the one game with a join file
       if (!g.joinFile) throw new Error('Gibt es für dieses Spiel nicht');
       const info = playit.gameInfo(g.id);
-      const text = await g.joinFile(info.on ? Object.values(info.ports || {})[0]?.address : '');
+      const text = await g.joinFile(info.on ? Object.values(info.ports || {})[0]?.address : zeroTierAddress(g));
       res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="Beitreten.bat"' }).send(text);
     } catch (e) { res.status(400).json({ error: publicMessage(e) }); }
   });

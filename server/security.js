@@ -14,7 +14,8 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 function inlineScriptHashes(html) {
   const out = [];
   for (const m of html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
-    out.push(`'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
+    // the browser hashes with LF line ends, also when the file on disk has CRLF
+    out.push(`'sha256-${crypto.createHash('sha256').update(m[1].replace(/\r\n?/g, '\n')).digest('base64')}'`);
   }
   return out;
 }

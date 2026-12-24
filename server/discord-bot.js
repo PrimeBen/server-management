@@ -432,7 +432,7 @@ function createOverview({ svc, getConfig = config, games, status, now = Date.now
 // The card in the join channel. Code blocks give a copy button in Discord; steam:// links are not clickable there,
 // so MX Bikes gets the Steam launch option instead.
 const CARD = { mxbikes: ['🏍️', 0xe8590c], minecraft: ['⛏️', 0x3ba55d], assetto: ['🏎️', 0xd63031], beammp: ['🚗', 0x3b82f6] };
-function joinCard(id, name, { address = '', link = '' } = {}, since = 0) {
+function joinCard(id, name, { address = '', link = '', note = '' } = {}, since = 0) {
   const [icon, color] = CARD[id] || ['🎮', 0x5865f2];
   const box = v => '```\n' + String(v).replace(/`/g, '') + '\n```';
   const field = (title, value, inline = false) => ({ name: title, value, inline });
@@ -454,6 +454,8 @@ function joinCard(id, name, { address = '', link = '' } = {}, since = 0) {
       else how.push('Den Startbefehl für Steam kann das Panel gerade nicht erstellen. Es gibt ihn nur ohne Beitrittspasswort.');
     }
   }
+  // a note means ZeroTier, a LAN: the game may list the server by itself
+  if (note) how.unshift(`**${note}**`, 'Oder in MX Bikes: **Race** → **Local**, falls der Server dort auftaucht (noch nicht getestet).');
   if (since) how.push(`Gestartet <t:${sec(since)}:R>`);
   return { title: `${icon}  ${name} ist online`, color, description: how.join('\n'), fields, footer: { text: '🟢 Online' } };
 }
@@ -604,15 +606,17 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     const r = await require('./upnp').checkPort(p.port, undefined, p.proto.toUpperCase()).catch(() => null);
     return r?.mapped && r.external && !r.cgnat ? `${r.external}:${p.port}` : '';
   };
+  const zerotier = require('./zerotier');
   const partsOf = async (id, viaRouter) => { // never the password
-    const g = GAMES[id], info = require('./playit').gameInfo(id), a = info.on ? (info.ports?.game || Object.values(info.ports || {})[0])?.address : viaRouter ? await routerAddress(g) : '';
+    const g = GAMES[id], info = require('./playit').gameInfo(id), zt = id === 'mxbikes' && zerotier.picked(); // then never the router's address
+    const a = info.on ? (info.ports?.game || Object.values(info.ports || {})[0])?.address : (zt ? zerotier.address() : viaRouter ? await routerAddress(g) : '');
     if (!a) return null;
     const link = id === 'assetto' ? await g.joinLink?.(a).catch(() => '') : id === 'mxbikes' ? await g.joinUrl?.(a).catch(() => '') : '';
-    return { address: cardAddress(id, g, a), link: link || '' };
+    return { address: cardAddress(id, g, a), link: link || '', note: zt && !info.on ? 'Nur mit ZeroTier' : '' };
   };
   const addressOf = async id => {
     const p = await partsOf(id);
-    return p && `${GAMES[id].name}: ${p.address}${p.link ? `\n<${p.link}>` : ''}`;
+    return p && `${GAMES[id].name}: ${p.address}${p.note ? ` (${p.note})` : ''}${p.link ? `\n<${p.link}>` : ''}`;
   };
   const panelInfo = async () => {
     const os = require('os');

@@ -199,6 +199,8 @@ Bei jedem Spiel gibt es den Block „Erreichbarkeit“. Dort wählst du „Über
 
 Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der Serverliste im Spiel, BeamMP bleibt dort privat. Verbindet euch direkt über die angezeigte Adresse.
 
+Nur bei MX Bikes gibt es dort auch „Über ZeroTier“, ein virtuelles LAN ohne Portfreigabe. Das Panel zeigt den Befehl, den man einmal mit sudo auf dem Server-Rechner ausführt, und erkennt die Adresse danach selbst. Jeder Mitfahrer braucht ZeroTier auch, playit.gg ist dann für MX Bikes aus. Die Adresse steht dann auch im Beitritts-Link, in „Beitreten.bat“ und im Discord-Bot. Wer freigeschaltet ist, erreicht den ganzen Server-Rechner. Ob das Spiel den Server unter „Race“ → „Local“ zeigt, ist noch nicht getestet.
+
 ## Noch nicht geprüft
 
 Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Server liefen bisher das Update im Panel, der Start von MX Bikes mit Session-Wechsel, Assetto Corsa mit einem Mitfahrer und der Discord-Bot mit Backup. Die Tests liefen dort einmal mit 2.4.0 (3 Fehler, in 2.4.1 korrigiert, noch nicht nachgeprüft). Noch offen:

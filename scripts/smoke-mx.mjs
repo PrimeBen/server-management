@@ -205,6 +205,14 @@ await ev(`document.querySelector('#dLinks [data-url]').click()`); await wait(400
 ok(/mega\.nz\/file\/q/.test(await ev(`window.__calls[0]||''`)), 'install click posts the chosen link');
 await ev(`document.querySelector('#detail').close();window.fetch=window.__orig`);
 
+// ---- ZeroTier: the steps open without switching; the command appears once an ID is saved ----
+await go('#setup', 1200);
+await ev(`document.querySelector('[data-reach=mxbikes] [data-ztopen]').click()`); await wait(600);
+ok((await ev(`!!document.querySelector('#ztNetwork') && document.querySelector('[data-mode=zerotier]').disabled`)), 'ZeroTier steps open, switching locked while the server is not in the network');
+await ev(`(()=>{document.querySelector('#ztNetwork').value='8056c2e21c000001';document.querySelector('[data-ztsave]').click()})()`); await wait(800);
+ok((await ev(`document.querySelector('.addr-list .cmd')?.textContent`))?.includes('zerotier-cli join 8056c2e21c000001; sudo ufw allow 9993/udp'), 'join command with the network ID and the firewall rule');
+await ev(`document.querySelector('[data-reach=mxbikes]').scrollIntoView()`); await scan(); await shot('zerotier');
+
 // ---- Auf dem Server ----
 await go('#installed', 1500); await scan(); await shot('installed-light');
 // bikes: only to update and delete; which ones are allowed is the class dropdown
@@ -218,6 +226,7 @@ ok((await ev(`document.querySelector('#trackList .plate')?.textContent`)) === '1
 for (let k = 0; k < 12; k++) await ev(`(()=>{const c=document.querySelector('#trackList input[data-track]:not(:checked)');if(c&&document.querySelectorAll('#trackList input:checked').length<10){c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}))}})()`);
 const n = await ev(`document.querySelectorAll('#trackList input:checked').length`);
 ok(n === 10, '10 tracks checked: ' + n);
+await wait(800); // the saves of those ticks are done, else their "Gespeichert" lands on the refusal
 await ev(`(()=>{const c=document.querySelector('#trackList input[data-track]:not(:checked)');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}))})()`);
 ok(/10/.test(await ev(`document.querySelector('#rotState').textContent`)), '11th refused with message');
 await wait(600); // saved by itself

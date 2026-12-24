@@ -364,6 +364,10 @@ function renderSetupJob(j) {
   }
   const r = j.result || {};
   const host = r.upnp && r.external ? r.external : 'deine öffentliche IP';
+  if (r.pick === 'zerotier') {
+    done.innerHTML = `<p>Fertig. ${r.zerotier ? `Im ZeroTier-Netz ist der Server unter <code>${esc(r.zerotier)}</code> erreichbar.` : 'ZeroTier ist auf dem Server noch nicht verbunden. Die Anleitung steht unten unter „Erreichbarkeit“.'}</p>`;
+    return;
+  }
   done.innerHTML = r.cgnat ? `
     <p>Der Server ist eingerichtet, aber von außen kommt niemand drauf. Dein Anschluss hat keine eigene öffentliche IPv4-Adresse (CGNAT oder DS-Lite, häufig bei Kabel und Glasfaser). Verbinde unten unter „Erreichbarkeit“ playit.gg. Oder frag deinen Anbieter nach einer öffentlichen IPv4-Adresse („Dual Stack“, oft kostenlos) und drück danach noch mal auf „Alles einrichten“.</p>` : `
     <p>Fertig. Im Spiel findest du den Server im Serverbrowser unter seinem Namen. Wenn das nicht klappt, startest du MX Bikes in Steam mit der Startoption <code>-directconnect</code> und dieser Adresse (nur die IP, kein Name):</p>
@@ -817,7 +821,7 @@ function withPacks(items, packs, row, kind) {
         <span class="cat">${p.files.length} ${kind === 'bike' ? 'Bike' : 'Strecke'}${p.files.length === 1 ? '' : kind === 'bike' ? 's' : 'n'}</span>
         ${upd ? `<button class="upd" data-update="${kind}" data-file="${esc(upd.file)}">Update</button>` : ''}
         ${p.link ? `<a class="cat" href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener">Für Spieler</a>` : ''}
-        <button class="btn small danger" data-delpack="${kind}" data-key="${esc(p.key)}" data-title="${esc(p.title)}" data-count="${p.files.length}">Löschen</button>
+        <button class="btn small danger solid" data-delpack="${kind}" data-key="${esc(p.key)}" data-title="${esc(p.title)}" data-count="${p.files.length}">Löschen</button>
       </summary>
       <ul class="mods sub">${members.map(x => row(x, true)).join('')}</ul>
     </details></li>`;
@@ -850,7 +854,7 @@ function renderTracks() {
       ${label ? `<span class="cat">${label}</span>` : ''}
       ${inPack || label ? '' : modExtras(t, 'track')}
       ${pos > 0 ? `<button class="btn small" data-up="${esc(t.name)}"${off} aria-label="Nach oben">Hoch</button>` : ''}
-      ${inPack || label || pos >= 0 ? '' : `<button class="link" data-del="track" data-cat="${esc(t.category)}" data-file="${esc(t.file)}">Löschen</button>`}
+      ${inPack || label || pos >= 0 ? '' : `<button class="btn small danger solid" data-del="track" data-cat="${esc(t.category)}" data-file="${esc(t.file)}">Löschen</button>`}
       ${t.missing ? '' : `<button class="btn small" data-now="${esc(t.name)}"${off}>Jetzt fahren</button>`}
     </li>`;
   };
@@ -880,7 +884,7 @@ function renderBikes() {
       ${inPack ? '' : thumb(b)}
       <span class="name" title="${esc(b.file)}">${esc(inPack ? bikeLabel(b.name) : b.title || bikeLabel(b.name))}</span>
       ${inPack ? '' : modExtras(b, 'bike')}
-      ${inPack ? '' : `<button class="link" data-del="bike" data-file="${esc(b.file)}">Löschen</button>`}
+      ${inPack ? '' : `<button class="btn small danger solid" data-del="bike" data-file="${esc(b.file)}">Löschen</button>`}
     </li>`;
   const bikes = [...installed.bikes].sort((a, b) => (a.pack || '').localeCompare(b.pack || '') || bikeLabel(a.name).localeCompare(bikeLabel(b.name)));
   $('#bikeList').innerHTML = withPacks(bikes, installed.bikePacks || [], row, 'bike') || '<li class="empty">Keine Mod-Bikes installiert.</li>';
@@ -1831,10 +1835,31 @@ function wayBlock(p, id) {
   const chip = (mode, name) => `<button class="chip" aria-pressed="${via === mode}" ${mode === 'playit' && !p.linked && !p.preview ? `data-claim="${id}"` : `data-mode="${mode}" data-id="${id}"`}>${name}</button>`;
   const note = !via ? 'Noch nichts ausgewählt. Beim Einrichten nimmt das Panel playit.gg, wenn es verbunden ist, sonst den Router.'
     : p.chosen?.[id] ? '' : 'Das hat das Panel selbst ausgewählt. Klick auf einen Knopf, dann bleibt es dabei.';
-  return `<div class="chips" role="group" aria-label="Verbindungsweg">${chip('playit', 'Über playit.gg')}${chip('router', 'Über den Router')}</div>
+  const zt = id === 'mxbikes', open = zt && !claiming && (ztOpen || via === 'zerotier'); // a running claim shows its link
+  const ztChip = zt ? `<button class="chip" aria-pressed="${via === 'zerotier'}" data-ztopen>Über ZeroTier</button>` : '';
+  return `<div class="chips" role="group" aria-label="Verbindungsweg">${chip('playit', 'Über playit.gg')}${chip('router', 'Über den Router')}${ztChip}</div>
     ${note ? `<p class="muted">${note}</p>` : ''}
-    ${via === 'router' && !claiming ? `<p class="muted">Der Server ist über den Router erreichbar, wenn der Port dort freigegeben ist.${id === 'beammp' ? ' IP und Port für „Direct Connect“ zeigt „Verbindung prüfen“.' : ''}</p>
+    ${open ? zeroTierBlock(p) : via === 'router' && !claiming ? `<p class="muted">Der Server ist über den Router erreichbar, wenn der Port dort freigegeben ist.${id === 'beammp' ? ' IP und Port für „Direct Connect“ zeigt „Verbindung prüfen“.' : ''}</p>
       <div class="row"><button class="btn" data-mode="router" data-id="${id}">Port im Router freigeben</button></div>` : playitBlock(p, id, p.games?.[id])}`;
+}
+// ZeroTier is a virtual LAN. Its steps open without switching anything; the switch comes once the server is in.
+let ztOpen = false;
+function zeroTierBlock(p) {
+  const z = p.zerotier || {}, on = p.via?.mxbikes === 'zerotier', address = z.ip ? `${z.ip}:${z.port}` : '';
+  const command = z.network ? `curl -s https://install.zerotier.com | sudo bash && sudo zerotier-cli join ${z.network}; sudo ufw allow 9993/udp; sudo ufw allow ${z.port}/udp` : '';
+  const copy = (text, cls) => `<li><span class="${cls}">${esc(text)}</span><button class="btn small" data-copy-text="${esc(text)}">Kopieren</button></li>`;
+  return `<p>ZeroTier ist ein virtuelles LAN, ohne Portfreigabe. Jeder Mitfahrer braucht es auch. Ob MX Bikes den Server unter „Race“ → „Local“ zeigt, ist nicht getestet.</p>
+    <ol>
+      <li>Auf <code>central.zerotier.com</code> ein Netz anlegen und die Network ID hier eintragen (kostenlos für private Nutzung bis 10 Geräte, der Server zählt mit):
+        <div class="row"><input id="ztNetwork" maxlength="16" spellcheck="false" aria-label="ZeroTier Network ID" value="${esc(z.network || '')}"><button class="btn" data-ztsave>Speichern</button></div></li>
+      ${command ? `<li>Diesen Befehl einmal auf dem Server-Rechner im Terminal ausführen:<ul class="addr-list">${copy(command, 'cmd')}</ul></li>
+      <li>Auf <code>central.zerotier.com</code> das neue Gerät freischalten („Authorize“ oder Haken „Auth“).</li>
+      <li>Mitfahrer installieren ZeroTier, wählen „Join New Network“ mit derselben ID, und du schaltest sie genauso frei. Wer freigeschaltet ist, erreicht den ganzen Server-Rechner: nur Leute, denen du vertraust.</li>
+      <li>Ping prüfen: Wenn alle verbunden sind, auf dem Server <code>sudo zerotier-cli peers</code> ausführen. Bei den Mitfahrern soll <code>DIRECT</code> stehen. <code>RELAY</code> heißt Umweg und höherer Ping.</li>` : ''}
+    </ol>
+    ${address ? `<p>${on ? 'Der Server ist im ZeroTier-Netz unter dieser Adresse:' : 'Der Server ist im Netz. Diese Adresse gilt erst nach „ZeroTier verwenden“ und, falls er läuft, einem Neustart:'}</p><ul class="addr-list">${copy(address, 'addr')}</ul>` : '<p class="muted">Der Server ist noch nicht im Netz (nicht beigetreten oder nicht freigeschaltet).</p><div class="row"><button class="btn" data-ztopen>Neu prüfen</button></div>'}
+    <div class="row"><button class="btn${on ? '' : ' primary'}" data-mode="zerotier" data-id="mxbikes"${address ? '' : ' disabled'}>${on ? 'ZeroTier ist ausgewählt' : 'ZeroTier verwenden'}</button></div>
+    ${on ? '' : '<p class="muted">Danach ist playit.gg für MX Bikes aus. Wer ZeroTier nicht hat, kommt dann nicht mehr drauf.</p>'}`;
 }
 // fresh: true = ask the server, an object = state pushed over SSE, nothing = reuse state younger than 10 s
 // (SSE keeps it current; loadGame and loadSetup call this on every visit).
@@ -1863,7 +1888,7 @@ async function renderReach(fresh) {
     if (st.textContent.startsWith('Panel gerade nicht erreichbar')) setState(st, '');
     const direct = id === 'beammp' && p.games?.beammp?.on && Object.values(p.games.beammp.ports || {})[0]?.address;
     setHTML(el.querySelector('.reach-body'), `${direct ? directHTML(direct) : ''}<h2>Erreichbarkeit</h2>
-      <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${premium ? ` ${esc(gData.name)} braucht bei playit.gg TCP, und das gibt es nur mit Premium.` : ''}</p>
+      <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${id === 'mxbikes' ? ' Über ZeroTier seid ihr in einem virtuellen LAN, dafür braucht jeder Mitfahrer ZeroTier.' : ''}${premium ? ` ${esc(gData.name)} braucht bei playit.gg TCP, und das gibt es nur mit Premium.` : ''}</p>
       ${wayBlock(p, id)}
       <div class="reach-more">
         <button class="link" data-check="${id}">Verbindung prüfen</button>
@@ -1899,7 +1924,7 @@ document.addEventListener('click', async e => {
       return;
     }
     if (b.dataset.copyText) { await copyText(b.dataset.copyText); b.textContent = 'Kopiert'; return; }
-    if (b.dataset.claim) { b.disabled = true; await post('/api/playit/claim', { game: b.dataset.claim }); setState(st, ''); await renderReach(true); return; }
+    if (b.dataset.claim) { ztOpen = false; b.disabled = true; await post('/api/playit/claim', { game: b.dataset.claim }); setState(st, ''); await renderReach(true); return; }
     if (b.hasAttribute('data-claim-cancel')) { await post('/api/playit/claim/cancel'); await renderReach(true); return; }
     if (b.hasAttribute('data-agent')) { setState(st, 'playit-Agent wird gestartet …'); await post('/api/playit/agent'); setState(st, ''); await renderReach(true); return; }
     if (b.hasAttribute('data-unlink') || b.dataset.relink) {
@@ -1911,11 +1936,18 @@ document.addEventListener('click', async e => {
       await renderReach(true);
       return;
     }
+    if ('ztopen' in b.dataset) { ztOpen = true; b.disabled = false; return void await renderReach(true); }
+    if ('ztsave' in b.dataset) {
+      await post('/api/zerotier', { network: $('#ztNetwork').value });
+      b.disabled = false;
+      return void await renderReach(true);
+    }
     if (b.dataset.mode) {
-      setState(st, b.dataset.mode === 'playit' ? 'Tunnel wird angelegt …' : 'Router wird gefragt …');
+      ztOpen = false;
+      setState(st, b.dataset.mode === 'playit' ? 'Tunnel wird angelegt …' : b.dataset.mode === 'router' ? 'Router wird gefragt …' : 'Wird umgestellt …');
       const r = await post(`/api/g/${b.dataset.id}/reach`, { mode: b.dataset.mode });
       // restart: the server runs on the old port (the server only says so when the port really changed)
-      const msg = r.address ? `Erreichbar unter ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
+      const msg = r.zerotier ? `Erreichbar im ZeroTier-Netz unter ${r.zerotier}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}` : r.address ? `Erreichbar unter ${r.address}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`
         : typeof r.router === 'string' ? `Router: ${r.router}` : `Port im Router freigegeben${r.router?.external ? `, Adresse: ${r.router.external}` : ''}${r.restart ? '. Der Port hat sich geändert, starte den Server neu.' : ''}`;
       if (r.router?.cgnat) setState(st, `Im Router freigegeben, aber dein Anschluss hat keine eigene öffentliche IPv4-Adresse (${r.router.external}). Von außen kommt so niemand drauf. Nimm „Über playit.gg“.`, 'bad');
       else setState(st, msg, 'ok');

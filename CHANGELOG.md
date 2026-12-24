@@ -2,6 +2,14 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.9.0 (24.12.2026)
+
+- MX Bikes: Neuer dritter Weg unter „Erreichbarkeit“: „Über ZeroTier“, ein virtuelles LAN ohne Portfreigabe. Jeder Mitfahrer braucht ZeroTier. Ob das Spiel den Server dort unter „Race“ → „Local“ zeigt, ist noch nicht getestet.
+- MX Bikes: Die „Löschen“-Knöpfe unter „Auf dem Server“ sind rot ausgefüllt, damit man sie nicht mit „Jetzt fahren“ verwechselt.
+- Minecraft: Der Whitelist-Schalter verwarf bei laufendem Server Einstellungen, die seit dem Start geändert waren.
+- Minecraft: Gleichzeitige Abfragen der Spielerliste (z. B. zwei offene Seiten) schrieben manchmal die Antwort auf `list` in die Konsole.
+- Panel: Lag `index.html` mit Windows-Zeilenenden auf der Platte, blockierte der Browser das Skript für das Design.
+
 ## 2.8.0 (24.12.2026)
 
 - MX Bikes: Die Klasse wählst du in einem Auswahlfeld, mit den Namen aus dem Spiel.

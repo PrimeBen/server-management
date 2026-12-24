@@ -79,6 +79,8 @@ label.check { display: flex; align-items: center; gap: 8px; color: var(--text); 
 .btn.primary { background: var(--text); border-color: transparent; color: var(--bg); }
 .btn.primary:hover { background: color-mix(in srgb, var(--text) 86%, var(--bg)); }
 .btn.danger { color: var(--bad); }
+.btn.danger.solid { background: var(--bad); border-color: transparent; color: var(--bg); }
+.btn.danger.solid:hover { background: color-mix(in srgb, var(--bad) 86%, var(--text)); }
 .btn.small { padding: 0 10px; min-height: 28px; font-size: 13px; border-radius: 6px; }
 .link { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; padding: 4px 0; }
 .link:hover { color: var(--text); }
@@ -101,6 +103,7 @@ details.more[open] > summary { margin-bottom: 8px; }
   font-variant-numeric: tabular-nums; height: 56px;
 }
 .plate-lg { width: 120px; height: 88px; font-size: 44px; }
+.addr-list .cmd { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
 .plate-sm { width: 28px; height: 24px; font-size: 15px; border-radius: 5px 5px 8px 8px; flex: none; }
 
 /* Login */

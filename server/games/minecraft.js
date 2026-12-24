@@ -409,8 +409,10 @@ function players() {
       if (i >= 0) listWaiters.splice(i, 1);
       resolve(list);
     };
-    const timer = setTimeout(() => done([]), 2000);
-    listWaiters.push(done);
+    // no reply: all waiters give up together, so the next call sends "list" again
+    const timer = setTimeout(() => [...listWaiters].forEach(w => w([])), 2000);
+    // one "list" for all who wait: the reply to a second one would find nobody and show in the console
+    if (listWaiters.push(done) > 1) return;
     try { proc.write('list', { quiet: true }); } catch { done([]); }
   });
 }
@@ -1063,11 +1065,26 @@ async function adminAction(act, name) {
   proc.write(`${ADMIN_CMDS[act]} ${name}`);
 }
 
-async function setWhitelist(on) {
-  const v = BOOL(on);
-  if (proc.status().running) proc.write(`whitelist ${v === 'true' ? 'on' : 'off'}`);
+// While running, "whitelist on|off" makes Minecraft write server.properties from its memory, which drops
+// what was changed on the page since the start. So the panel puts its file back after that.
+let whitelisting = Promise.resolve(); // one switch after the other
+function setWhitelist(on) {
+  const run = whitelisting.then(() => switchWhitelist(BOOL(on)));
+  whitelisting = run.catch(() => {});
+  return run;
+}
+async function switchWhitelist(v) {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
   fs.mkdirSync(serverDir(), { recursive: true });
-  fs.writeFileSync(propsFile(), patchProps(readProps(), { 'white-list': v }));
+  const want = patchProps(readProps(), { 'white-list': v });
+  fs.writeFileSync(propsFile(), want);
+  if (!proc.status().running) return;
+  proc.write(`whitelist ${v === 'true' ? 'on' : 'off'}`);
+  // shortcut: waits up to 5 s for the server's write; match its reply line if a lagging server takes longer
+  for (let i = 0; i < 50 && readProps() === want; i++) await wait(100);
+  if (readProps() === want) return; // nothing written, e.g. it was already on or off
+  await wait(300); // let it finish writing
+  fs.writeFileSync(propsFile(), want);
 }
 
 // Welt & Regeln page (own file: server/games/mc-settings.js)

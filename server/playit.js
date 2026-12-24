@@ -493,9 +493,10 @@ function disableGame(game) {
   changed();
 }
 
+const zerotier = require('./zerotier');
 const gameInfo = game => state().games[game] || { on: false };
 
-// The way in use per game, for the choice on the page: { id: 'playit' | 'router' }. store.reachVia holds what the user picked.
+// The way in use per game, for the choice on the page: { id: 'playit' | 'router' | 'zerotier' }. store.reachVia holds what the user picked.
 function ways(games) {
   const s = store.get();
   const out = {};
@@ -519,6 +520,7 @@ function status() {
     agentWaiting: agentWaiting > 0,
     preview: process.platform === 'win32',
     games, via: ways(games), chosen: store.get().reachVia || {},
+    zerotier: { ip: zerotier.ip(), port: store.get().routerPort ?? store.get().gamePort, network: store.get().zerotierNetwork || '' },
     tunnels: Object.values(games).filter(g => g.on).reduce((n, g) => n + Object.keys(g.ports || {}).length, 0),
   };
 }

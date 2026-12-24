@@ -392,6 +392,19 @@ test('minecraft: admin actions validate and write commands when running', async 
   } finally { Object.assign(mc.proc, { status, write }); }
 });
 
+test('minecraft: the whitelist switch keeps settings changed while the server runs', async () => {
+  const file = path.join(sdir(), 'server.properties');
+  fs.writeFileSync(file, 'motd=Neu\nwhite-list=false\n');
+  const { status, write } = mc.proc;
+  mc.proc.status = () => ({ running: true, since: 1 });
+  // the real server rewrites the file with the values it started with
+  mc.proc.write = () => setTimeout(() => fs.writeFileSync(file, 'motd=Alt\nwhite-list=true\n'), 200);
+  try {
+    await mc.admin.setWhitelist(true);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'motd=Neu\nwhite-list=true\n');
+  } finally { Object.assign(mc.proc, { status, write }); }
+});
+
 test('minecraft: backup while running flushes the world and turns saving back on', async () => {
   writeWorld('live');
   const { status, write } = mc.proc;
@@ -532,6 +545,7 @@ test('minecraft: player polling stays out of the console; /stop in the game is n
   try {
     assert.deepEqual(await mc.players(), [{ name: 'Steve' }]);
     assert.deepEqual(await Promise.all([mc.players(), mc.players()]), [[{ name: 'Steve' }], [{ name: 'Steve' }]]);
+    await new Promise(r => setTimeout(r, 300)); // a second reply would arrive by now
     assert.ok(!mc.proc.log.some(l => l.includes('There are')), 'list replies not in the console');
     await mc.command('list'); // typed by the user, no players() waiting: shown
     await new Promise(r => setTimeout(r, 300));
