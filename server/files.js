@@ -117,12 +117,26 @@ function watching(fn) {
   try { const value = fn(); return { value, dirs: listed }; } finally { listed = outer; }
 }
 
+const JUNK = /^\.|^(thumbs\.db|desktop\.ini)$|\.(txt|md|nfo|rtf|docx?|pdf|psd|xcf|url|html?|jpe?g|png|gif|webp|mp4|zip|rar|7z)$/i;
+// something of a mod is left in there: not only readmes, pictures, system files or a .pkz that was left out on purpose
+const hasContent = p => (fs.statSync(p).isDirectory() ? entries(p).some(e => hasContent(path.join(p, e.name))) : !JUNK.test(path.basename(p)) && !/\.pkz$/i.test(p));
+
+// a folder that only wraps or sorts other things: a .pkz, tyres/bikes/tracks or a category with folders in it
+const sorts = (dir, depth = 0) => entries(dir).some(e => {
+  if (!e.isDirectory()) return /\.pkz$/i.test(e.name);
+  const full = path.join(dir, e.name), lower = e.name.toLowerCase();
+  return ['tyres', 'bikes', 'tracks'].includes(lower) || isCategory(full, lower) || (depth < 4 && sorts(full, depth + 1));
+});
+const isCategory = (dir, lower) => TRACK_CATEGORIES.includes(lower) && entries(dir).some(t => t.isDirectory() && hasContent(path.join(dir, t.name)));
+
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
 function placeTree(root, kind, category, modsDir, name = 'Mod') {
   if (!TRACK_CATEGORIES.includes(category)) category = 'motocross'; // a bike archive with a "tracks" folder has no category
   const placed = [];
   const target = kind === 'track' ? path.join(modsDir, 'tracks', category) : path.join(modsDir, 'bikes');
   const pkzs = [];
+  // looked up before anything moves: these are not a mod folder themselves
+  const wraps = new Set(entries(root).filter(e => e.isDirectory() && (sorts(path.join(root, e.name)) || (kind === 'track' && isCategory(path.join(root, e.name), e.name.toLowerCase())))).map(e => e.name));
 
   (function walk(dir, depth) {
     for (const e of entries(dir)) {
@@ -140,7 +154,16 @@ function placeTree(root, kind, category, modsDir, name = 'Mod') {
               for (const t of entries(sub)) placed.push(move(path.join(sub, t.name), path.join(modsDir, 'tracks', c.name.toLowerCase(), t.name)));
             } else placed.push(move(sub, path.join(modsDir, 'tracks', category, c.name)));
           }
-        } else if (depth < 4) walk(full, depth + 1);
+        } else {
+          // "motocross/MyTrack/" without "tracks/" above it: its unpacked tracks go into that category
+          if (kind === 'track' && isCategory(full, lower)) {
+            for (const t of entries(full)) {
+              const sub = path.join(full, t.name);
+              if (t.isDirectory() && !entries(sub).some(f => /\.pkz$/i.test(f.name)) && hasContent(sub)) placed.push(move(sub, path.join(modsDir, 'tracks', lower, t.name)));
+            }
+          }
+          if (depth < 4) walk(full, depth + 1);
+        }
       } else if (lower.endsWith('.pkz')) pkzs.push(full);
     }
   })(root, 0);
@@ -161,16 +184,22 @@ function placeTree(root, kind, category, modsDir, name = 'Mod') {
   }
   for (const p of byName.values()) placed.push(move(p, path.join(target, path.basename(p))));
 
-  // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s).
+  // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s), also when
+  // something else in the archive was placed already (the archive is deleted afterwards).
   // Loose files (the mod was zipped without its folder): everything goes into one, named after the archive,
   // else they are invisible in the list. Readmes, pictures and system files alone don't count.
-  if (!placed.length) {
-    const all = entries(root);
-    const junk = /^\.|^(thumbs\.db|desktop\.ini)$|\.(txt|md|nfo|rtf|docx?|pdf|url|html?|jpe?g|png|gif|webp|mp4|zip|rar|7z)$/i;
-    if (all.some(e => !e.isDirectory() && !junk.test(e.name))) {
-      for (const e of all) move(path.join(root, e.name), path.join(target, name, e.name), true);
-      placed.push(path.join(target, name));
-    } else for (const e of all.filter(e => e.isDirectory())) placed.push(move(path.join(root, e.name), path.join(target, e.name), kind === 'bike'));
+  if (!placed.length && entries(root).some(e => !e.isDirectory() && !JUNK.test(e.name))) {
+    for (const e of entries(root)) move(path.join(root, e.name), path.join(target, name, e.name), true);
+    placed.push(path.join(target, name));
+  } else {
+    for (const e of entries(root)) {
+      const full = path.join(root, e.name);
+      if (e.isDirectory() && (!placed.length || (!wraps.has(e.name) && hasContent(full)))) placed.push(move(full, path.join(target, e.name), kind === 'bike'));
+    }
+  }
+  // only tyres or the like got in, and something is still lying there: better say so than "done" and delete it
+  if (!placed.some(p => p.startsWith(target + path.sep)) && entries(root).some(e => e.isDirectory() && hasContent(path.join(root, e.name)))) {
+    throw new Error('Das Panel kann einen Teil des Archivs nicht einsortieren. Entpack es selbst und lade die Strecke oder das Bike einzeln hoch.');
   }
   return placed;
 }

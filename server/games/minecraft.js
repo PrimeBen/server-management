@@ -620,7 +620,11 @@ async function installModNow(projectId, onProgress = () => {}, enableDeps = fals
   // read again right before writing, without an await in between
   const tracked = readTracked();
   const names = [];
-  for (const { v, file, buf, hash, info } of got) {
+  // every new jar is written completely before an old one is touched (a full disk must cost nothing)
+  const staged = got.map(g => path.join(modsDir(), safeFile(g.file.filename) + '.tmp'));
+  try { got.forEach((g, i) => { fs.mkdirSync(modsDir(), { recursive: true }); fs.writeFileSync(staged[i], g.buf); }); }
+  catch (e) { for (const f of staged) fs.rmSync(f, { force: true }); throw e; }
+  for (const [i, { v, file, hash, info }] of got.entries()) {
     const name = safeFile(file.filename);
     const old = tracked[v.project_id];
     let prev = old?.prev;
@@ -632,8 +636,7 @@ async function installModNow(projectId, onProgress = () => {}, enableDeps = fals
       prev = { file: old.file, version: old.version, hash: old.hash, versionId: old.versionId };
     }
     const dest = modPath(old?.disabled ? name + '.disabled' : name);
-    fs.writeFileSync(dest + '.tmp', buf);
-    fs.renameSync(dest + '.tmp', dest);
+    fs.renameSync(staged[i], dest);
     tracked[v.project_id] = {
       file: name, title: info.title, version: v.version_number || '', versionId: v.id, hash, icon: info.icon || '', description: info.description || '',
       ...(old?.disabled && { disabled: true }), ...(prev && { prev }),

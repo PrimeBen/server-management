@@ -303,12 +303,15 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
 
   // The user's pick on the page: remembered, so the one-button setup keeps to it. A failed switch leaves the old pick,
   // except for the router when playit is off: then the port may be forwarded by hand and the pick still counts.
-  // A ZeroTier pick stays too, since it works without the router.
   async function choose(id, mode) {
     const gid = server(id).id;
     if (mode !== 'playit' && mode !== 'router' && !(mode === 'zerotier' && gid === 'mxbikes')) throw new Error('Wähle playit.gg oder den Router');
+    const busy = switching.has(gid); // then this click is refused and must not count
     const r = await reach(gid, mode).catch(e => {
-      if (mode === 'router' && !playit.gameInfo(gid).on && store.get().reachVia?.[gid] !== 'zerotier') store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
+      if (mode === 'router' && !busy && !playit.gameInfo(gid).on) {
+        store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });
+        playit.events.emit('change');
+      }
       throw e;
     });
     store.save({ reachVia: { ...store.get().reachVia, [gid]: mode } });

@@ -40,4 +40,4 @@ function superseded(sources, { postUrl, url, offered, placed }) {
     .map(([file]) => file);
 }
 
-module.exports = { packKey, groupPacks, superseded };
+module.exports = { packKey, groupPacks, superseded, stem };

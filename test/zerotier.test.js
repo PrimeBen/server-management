@@ -47,7 +47,12 @@ test('zerotier: MX Bikes only, and only once the server is in the network', asyn
   assert.match(check.joinUrl, /directconnect%2010\.147\.17\.5:/);
   assert.strictEqual(s.zerotier.port, Number(check.address.split(':')[1]));
 
-  // the router refuses: ZeroTier stays picked
+  // the router refuses: the pick still counts, the port may be forwarded by hand
   assert.notStrictEqual((await send('/api/g/mxbikes/reach', { mode: 'router' })).status, 200);
+  assert.strictEqual((await state()).via.mxbikes, 'router');
+  const after = (await panel.json('GET', '/api/g/mxbikes/check', undefined, { cookie })).json();
+  assert.doesNotMatch(after.share, /ZeroTier|10\.147\.17\.5/);
+
+  assert.strictEqual((await send('/api/g/mxbikes/reach', { mode: 'zerotier' })).status, 200);
   assert.strictEqual((await state()).via.mxbikes, 'zerotier');
 });

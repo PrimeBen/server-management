@@ -329,7 +329,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     if (!rot.includes(name)) return;
     // the same track in another category is still there: it stays in the rotation
     if (!replacement && files.listInstalled(modsDir()).tracks.some(t => t.name === name)) return;
-    ini.setRotation(cfg, replacement ? rot.map(t => (t === name ? replacement : t)) : rot.filter(t => t !== name));
+    // a successor that is in the rotation already (two old tracks, one new) is not listed twice
+    ini.setRotation(cfg, replacement && !rot.includes(replacement) ? rot.map(t => (t === name ? replacement : t)) : rot.filter(t => t !== name));
     writeConfig(cfg);
   }
 
@@ -359,7 +360,11 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       delete src[file];
       if (!old) continue;
       files.removeMod(modsDir(), kind, old.category, file);
-      if (kind === 'track') dropFromRotation(old.name, placed[0]?.replace(/\.pkz$/i, ''));
+      if (kind !== 'track') continue;
+      // its successor: the new track with the same name apart from the version, or the only new one (a tyre folder is none)
+      const fresh = files.listInstalled(modsDir()).tracks.filter(t => placed.includes(t.file));
+      const next = fresh.find(t => modsources.stem(t.file) === modsources.stem(file)) || (fresh.length === 1 ? fresh[0] : null);
+      dropFromRotation(old.name, next?.name);
     }
   }
 
@@ -418,7 +423,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       onNote(`lädt „${t.title}“ …`);
       try {
         const placed = await installMod({ postUrl: t.link, link, offered: links.map(l => l.url), kind: 'track', title: t.title, image: t.image, types: t.types });
-        const pkz = placed.find(p => /\.pkz$/i.test(p)) || placed[0];
+        // a .pkz or a track folder; the tyres that came with it are no track
+        const pkz = placed.find(p => /\.pkz$/i.test(p)) || files.listInstalled(modsDir()).tracks.find(x => placed.includes(x.file))?.file;
         if (pkz) return { title: t.title, name: pkz.replace(/\.pkz$/i, '') };
       } catch (e) { errors.push(`„${t.title}“: ${e.message}`); onNote(`„${t.title}“ ging nicht, nächste Strecke …`); } // dead link: try the next track
     }

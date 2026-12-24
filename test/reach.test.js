@@ -166,6 +166,17 @@ test('reach: switching back and forth quickly ends on the last pick with an open
     assert.equal(store.get().reachVia.minecraft, 'playit');
     await wait(60);
 
+    // a refused second click must not count, even when the running switch then fails
+    const on = playit.gameInfo;
+    playit.gameInfo = () => ({ on: false });
+    playit.ensureTunnels = async () => { await wait(40); throw new Error('kein Tunnel'); };
+    const failing = pick('playit');
+    assert.match((await pick('router')).error, /gerade umgestellt/);
+    assert.match((await failing).error, /kein Tunnel/);
+    assert.equal(store.get().reachVia.minecraft, 'playit');
+    playit.gameInfo = on;
+    playit.ensureTunnels = ensureTunnels;
+
     // the router takes the first port and refuses the second: back to playit, nothing stays open or recorded
     await call('post /api/g/:id/reach', { params: { id: 'assetto' }, body: { mode: 'playit' } });
     await wait(150); // what earlier picks left to close
