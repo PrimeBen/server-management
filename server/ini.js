@@ -66,7 +66,8 @@ function getRotation(ini) {
 }
 
 // Layout and paint of a track that stays in the rotation move with it to its new slot.
-function setRotation(ini, tracks) {
+// renamed: { new name: old name } for a track that was replaced, it takes over the old one's settings.
+function setRotation(ini, tracks, renamed = {}) {
   if (tracks.length > MAX_TRACKS) throw new Error(`Maximal ${MAX_TRACKS} Strecken möglich`);
   const keep = {};
   const first = get(ini, 'event', 'track');
@@ -75,6 +76,7 @@ function setRotation(ini, tracks) {
     const t = get(ini, 'events', `track${i}`);
     if (t && !keep[t]) keep[t] = { layout: get(ini, 'events', `track${i}_layout`), paint: get(ini, 'events', `track${i}_paint`) };
   }
+  for (const [to, was] of Object.entries(renamed)) if (Object.hasOwn(keep, was) && !Object.hasOwn(keep, to)) keep[to] = keep[was];
   const old = t => (Object.hasOwn(keep, t) ? keep[t] : {});
   set(ini, 'event', 'track', tracks[0] ?? '');
   set(ini, 'event', 'track_layout', old(tracks[0]).layout ?? '');
@@ -153,6 +155,15 @@ function patch(text, section, key, value) {
 
 // The game reads the file as latin1: characters outside it become "?" (Buffer would keep only the low byte: "€" -> "¬").
 const latin1 = t => t.replace(/[^\u0000-\u00ff]/gu, '?');
-const writeFile = (p, sections) => fs.writeFileSync(p, Buffer.from(latin1(serialize(sections)), 'latin1'));
+// Temp file and rename, so a full disk or a crash mid-write can't leave half a file. The file keeps its mode.
+function replaceFile(p, data) {
+  const tmp = p + '.tmp';
+  try {
+    fs.writeFileSync(tmp, data);
+    try { fs.chmodSync(tmp, fs.statSync(p).mode & 0o777); } catch {} // no old file yet, or no chmod here
+    fs.renameSync(tmp, p);
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+}
+const writeFile = (p, sections) => replaceFile(p, Buffer.from(latin1(serialize(sections)), 'latin1'));
 
-module.exports = { patch, readFile, writeFile, parse, serialize, get, set, remove, getRotation, setRotation, defaultConfig, MAX_TRACKS };
+module.exports = { patch, readFile, writeFile, replaceFile, parse, serialize, get, set, remove, getRotation, setRotation, defaultConfig, MAX_TRACKS };

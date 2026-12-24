@@ -10,7 +10,6 @@ const store = require('../store');
 const ini = require('../ini');
 const resources = require('../resources');
 const { LiveTiming, RemoteAdmin } = require('../live');
-const upnp = require('../upnp');
 const { createProc, readLines, killOrphan } = require('../proc');
 
 // Server left running by a panel that was killed (no systemd, e.g. npm start + kill -9): it would block the port.
@@ -74,16 +73,6 @@ function configureGame() {
   if (next !== text) fs.writeFileSync(file, next, 'latin1');
 }
 
-// Forwards the game port on the router if that worked during setup. Leases can expire, so renew on every start.
-// (With playit the agent is started by the shared start in games-routes.js.)
-function renewPortForward() {
-  const s = store.get();
-  if (require('../playit').gameInfo('mxbikes').on || !s.upnp) return;
-  upnp.openPort(s.gamePort).then(
-    r => push(`[Panel] Port ${s.gamePort} im Router freigegeben (UPnP, ${r.client}).`),
-    e => push(`[Panel] Portfreigabe per UPnP fehlgeschlagen: ${e.message}`));
-}
-
 // One wineboot at a time: a second call (button and one-click setup) waits for the running one.
 let wineRun = null;
 function prepareWine() {
@@ -111,6 +100,7 @@ function runWineboot() {
   });
 }
 
+// (Router forwarding and playit agent are handled by the shared start in games-routes.js.)
 // Linux: xvfb-run ends before Wine does, stop() kills the rest after 5 s. A start before that would find the game port taken.
 let stoppedAt = 0, stops = 0;
 function start() {
@@ -129,13 +119,12 @@ function start() {
   if (!s.gameDir || !fs.existsSync(exe)) throw new Error('mxbikes.exe nicht gefunden. Erst die Spieldateien hochladen.');
   if (!fs.existsSync(store.paths.configPath())) throw new Error(`${s.configFile} fehlt. Erst die Grundeinstellungen speichern.`);
   if (!ini.get(ini.readFile(store.paths.configPath()), 'event', 'track')) throw new Error('Erst unter „Auf dem Server“ mindestens eine Strecke anhaken und speichern.');
-  if (process.platform !== 'win32') { // before anything is changed (the router lease below would stay open after a failed start)
+  if (process.platform !== 'win32') { // before anything is changed (a failed start must leave everything as it was)
     if (!wineBin()) throw new Error('Wine ist nicht installiert');
     if (!which('xvfb-run')) throw new Error('xvfb-run ist nicht installiert (Paket xvfb). Führe im Panel-Ordner „sudo bash install.sh“ aus.');
   }
   prepareConfig();
   configureGame();
-  renewPortForward();
   const args = ['-dedicated', String(s.gamePort), '-set', 'params', s.configFile];
   let cmd = [exe, args], env;
   if (process.platform !== 'win32') {
@@ -278,6 +267,7 @@ const password = () => { try { return ini.get(ini.readFile(store.paths.configPat
 const connectHint = address => {
   const m = String(address || '').match(/^(.+):(\d+)$/);
   const how = 'In Steam: MX Bikes → Eigenschaften → Startoptionen';
+  if (m && netIsIP(m[1])) return `${how}: -directconnect ${m[1]}:${m[2]}. Das geht nur ohne Beitrittspasswort.`; // router: an IP already, nothing to look up
   return m
     ? `${how}: -directconnect IP:${m[2]}. Die IP (kein Name) von ${m[1]} zeigt die Eingabeaufforderung mit: nslookup ${m[1]}. Das geht nur ohne Beitrittspasswort. Die Serverliste im Spiel zeigt hinter playit eine Adresse, die nicht erreichbar ist.`
     : `${how}: -directconnect IP:Port (die Adresse des Servers, als IP und nicht als Name). Das geht nur ohne Beitrittspasswort.`;

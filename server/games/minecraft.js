@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const store = require('../store');
 const { createProc } = require('../proc');
 const resources = require('../resources');
+const ini = require('../ini');
 const files = require('../files');
 const { execFile, spawnSync } = require('child_process');
 
@@ -186,9 +187,7 @@ let held = null;
 const diskProps = () => { try { return fs.readFileSync(propsFile(), 'utf8'); } catch { return ''; } };
 const readProps = () => held ?? diskProps();
 function writeProps(text) {
-  const tmp = `${propsFile()}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, propsFile());
+  ini.replaceFile(propsFile(), text);
   if (held !== null) held = text;
 }
 
@@ -215,7 +214,7 @@ function checks() {
     missing.push(`Java ${s.javaMajor} (openjdk-${s.javaMajor}-jre-headless)`);
   return {
     installed, version: installed ? `${s.mcVersion} (Fabric ${s.loaderVersion})` : '', missing,
-    mcVersion: s.mcVersion || '', wanted: s.wantedVersion || '', note: installed ? s.installNote || '' : '',
+    mcVersion: s.mcVersion || '', wanted: s.wantedVersion || '', note: installed ? [s.installNote, levelWarning()].filter(Boolean).join(' ') : '',
   };
 }
 
@@ -296,6 +295,7 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
 
   onStep(`Lade Fabric-Server ${mc} (Loader ${loader}) …`);
   const jar = await getBuffer(`${api.fabric}/versions/loader/${encodeURIComponent(mc)}/${loader}/${installer}/server/jar`, onProgress);
+  if (before.mcVersion !== mc && levelWarning()) proc.push(`[Panel] ${levelWarning()}`); // no backup before this update
   // the new version converts the world on its first start, and the old one can't open it afterwards
   if (before.mcVersion !== mc && worldExists()) { // also when state.json is damaged and the version unknown
     onStep(`Sichere die Welt vor dem Wechsel auf ${mc} …`);
@@ -609,50 +609,56 @@ async function installModNow(projectId, onProgress = () => {}, enableDeps = fals
   const versions = await resolve(projectId, mc);
   fs.mkdirSync(modsDir(), { recursive: true });
   // Download and verify everything first, so a bad file leaves mods/ untouched.
-  const got = [];
+  const got = [], staged = [], names = [];
+  let tracked;
   const known = readTracked();
-  for (const [i, v] of versions.entries()) {
-    const file = (v.files || []).find(f => f.primary) || (v.files || [])[0];
-    if (!file) throw new Error(`Mod ${v.name || v.project_id}: keine Datei`);
-    if (!downloadAllowed(file.url)) throw new Error(`Mod ${v.name || v.project_id}: Download-Adresse gehört nicht zu Modrinth`);
-    // Modrinth publishes sha512 and sha1 of every file: without one nothing is installed, with one it must match
-    const [algo, want] = file.hashes?.sha512 ? ['sha512', file.hashes.sha512] : file.hashes?.sha1 ? ['sha1', file.hashes.sha1] : [];
-    if (!want) throw new Error(`Mod ${v.name || v.project_id}: Modrinth nennt keine Prüfsumme, die Datei wird nicht installiert`);
-    const old = known[v.project_id];
-    // exactly this file is already there (a current dependency): nothing to download
-    if (old && algo === 'sha512' && old.hash === String(want).toLowerCase() && fs.existsSync(modPath(diskName(old)))) continue;
-    const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
-    if (crypto.createHash(algo).update(buf).digest('hex') !== String(want).toLowerCase()) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
-    const info = v.project_id === projectId || !old ? await projectInfo(v) : old;
-    got.push({ v, file, buf, hash: sha512(buf), info });
-  }
-  // read again right before writing, without an await in between
-  const tracked = readTracked();
-  const names = [];
-  // every new jar is written completely before an old one is touched (a full disk must cost nothing)
-  const staged = got.map(g => path.join(modsDir(), safeFile(g.file.filename) + '.tmp'));
-  try { got.forEach((g, i) => { fs.mkdirSync(modsDir(), { recursive: true }); fs.writeFileSync(staged[i], g.buf); }); }
-  catch (e) { for (const f of staged) fs.rmSync(f, { force: true }); throw e; }
-  for (const [i, { v, file, hash, info }] of got.entries()) {
-    const name = safeFile(file.filename);
-    const old = tracked[v.project_id];
-    let prev = old?.prev;
-    if (old && fs.existsSync(modPath(diskName(old)))) {
-      // the replaced jar stays once in mods-alt/ for "Zurücksetzen"; the one before it is dropped
-      fs.mkdirSync(altDir(), { recursive: true });
-      if (prev) fs.rmSync(path.join(altDir(), prev.file), { force: true });
-      fs.renameSync(modPath(diskName(old)), path.join(altDir(), old.file));
-      prev = { file: old.file, version: old.version, hash: old.hash, versionId: old.versionId };
+  // every new jar is on disk before an old one is touched (a full disk must cost nothing)
+  try {
+    for (const [i, v] of versions.entries()) {
+      const file = (v.files || []).find(f => f.primary) || (v.files || [])[0];
+      if (!file) throw new Error(`Mod ${v.name || v.project_id}: keine Datei`);
+      if (!downloadAllowed(file.url)) throw new Error(`Mod ${v.name || v.project_id}: Download-Adresse gehört nicht zu Modrinth`);
+      // Modrinth publishes sha512 and sha1 of every file: without one nothing is installed, with one it must match
+      const [algo, want] = file.hashes?.sha512 ? ['sha512', file.hashes.sha512] : file.hashes?.sha1 ? ['sha1', file.hashes.sha1] : [];
+      if (!want) throw new Error(`Mod ${v.name || v.project_id}: Modrinth nennt keine Prüfsumme, die Datei wird nicht installiert`);
+      const old = known[v.project_id];
+      // exactly this file is already there (a current dependency): nothing to download
+      if (old && algo === 'sha512' && old.hash === String(want).toLowerCase() && fs.existsSync(modPath(diskName(old)))) continue;
+      const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
+      if (crypto.createHash(algo).update(buf).digest('hex') !== String(want).toLowerCase()) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
+      const info = v.project_id === projectId || !old ? await projectInfo(v) : old;
+      // written right away: all jars of a mod with its dependencies would not fit in memory
+      const tmp = modPath(safeFile(file.filename) + '.tmp');
+      staged.push(tmp);
+      fs.mkdirSync(modsDir(), { recursive: true });
+      fs.writeFileSync(tmp, buf);
+      got.push({ v, file, hash: sha512(buf), info });
     }
-    const dest = modPath(old?.disabled ? name + '.disabled' : name);
-    fs.renameSync(staged[i], dest);
-    tracked[v.project_id] = {
-      file: name, title: info.title, version: v.version_number || '', versionId: v.id, hash, icon: info.icon || '', description: info.description || '',
-      ...(old?.disabled && { disabled: true }), ...(prev && { prev }),
-    };
-    names.push(info.title);
-  }
-  writeJson(modsFile(), tracked);
+    // read again right before writing, without an await in between
+    tracked = readTracked();
+    // mods/ may have been replaced during the downloads (restore, import): then no old jar is moved away
+    if (!staged.every(f => fs.existsSync(f))) throw new Error('Der Mods-Ordner wurde während des Downloads ersetzt. Bitte noch mal installieren.');
+    for (const [i, { v, file, hash, info }] of got.entries()) {
+      const name = safeFile(file.filename);
+      const old = tracked[v.project_id];
+      let prev = old?.prev;
+      if (old && fs.existsSync(modPath(diskName(old)))) {
+        // the replaced jar stays once in mods-alt/ for "Zurücksetzen"; the one before it is dropped
+        fs.mkdirSync(altDir(), { recursive: true });
+        if (prev) fs.rmSync(path.join(altDir(), prev.file), { force: true });
+        fs.renameSync(modPath(diskName(old)), path.join(altDir(), old.file));
+        prev = { file: old.file, version: old.version, hash: old.hash, versionId: old.versionId };
+      }
+      const dest = modPath(old?.disabled ? name + '.disabled' : name);
+      fs.renameSync(staged[i], dest);
+      tracked[v.project_id] = {
+        file: name, title: info.title, version: v.version_number || '', versionId: v.id, hash, icon: info.icon || '', description: info.description || '',
+        ...(old?.disabled && { disabled: true }), ...(prev && { prev }),
+      };
+      names.push(info.title);
+    }
+    writeJson(modsFile(), tracked);
+  } finally { for (const f of staged) fs.rmSync(f, { force: true }); }
   // a switched-off dependency would keep the server from starting
   if (enableDeps && !tracked[projectId]?.disabled) for (const v of versions) {
     const t = tracked[v.project_id];
@@ -922,6 +928,13 @@ function worldFolders() {
   return [level, `${level}_nether`, `${level}_the_end`];
 }
 
+// The panel only knows a world folder directly in the server folder (a restore could not put others back).
+function levelWarning() {
+  const level = parseProps(readProps())['level-name'] || 'world';
+  if (['.', '..'].includes(level) || path.resolve(serverDir(), level) === path.join(serverDir(), worldFolders()[0])) return '';
+  return `Achtung: level-name „${level}“ liegt in einem Unterordner, diese Welt sichert das Panel nicht. Verschiebe die Welt direkt in den Server-Ordner und trag in server.properties nur den Ordnernamen ein.`;
+}
+
 function listBackups() {
   let names = [];
   try { names = fs.readdirSync(backupDir()).filter(f => f.endsWith('.tar.gz')); } catch {} // no backups yet
@@ -992,6 +1005,8 @@ async function locked(fn) {
 const report = (kind, extra) => require('../backups').emit({ game: 'minecraft', label: 'Minecraft', kind, ...extra });
 const createBackup = async reason => {
   try {
+    // else an old folder of the same name would pass as the backup; the safety copies (restore, update, import) still run
+    if (levelWarning()) throw new Error(levelWarning());
     const name = await locked(() => createBackupUnlocked(reason));
     report('created', { name, size: fs.statSync(path.join(backupDir(), name)).size, reason });
     return name;
@@ -1045,7 +1060,7 @@ function startDailyBackups() {
   try { for (const f of fs.readdirSync(backupDir())) if (f.endsWith('.tar.gz.tmp')) fs.rmSync(path.join(backupDir(), f), { force: true }); } catch {} // no backups yet
   const tick = () => {
     if (!dailyDue(state(), new Date(), proc.status().running)) return;
-    if (!worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return;
+    if (!levelWarning() && !worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return; // the warning is logged below
     if (backupBusy) return; // the next tick tries again
     createBackup('auto').catch(e => {
       proc.push(`[Panel] Automatisches Backup fehlgeschlagen, nächster Versuch morgen: ${e.message}`);

@@ -137,7 +137,8 @@ function createProc(name, { pidFile, looksLike, cwd, filter, wantedExit } = {}) 
     // one line per command: a line break would run a second command ("say hi\nop name"); MX Bikes' trailing \r is its own
     text = String(text).replace(/[\r\n]+(?!$)/g, ' ');
     if (!quiet) push(`> ${text}`);
-    if (text.trim() === 'stop') stopRequested = true; // typed in the console: not a crash
+    // typed in the console: not a crash. Only Minecraft (the one with wantedExit) stops on it, the other games keep running
+    if (wantedExit && text.trim() === 'stop') stopRequested = true;
     proc.stdin.write(text + '\n');
   }
 

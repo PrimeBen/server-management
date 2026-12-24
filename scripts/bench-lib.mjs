@@ -46,7 +46,7 @@ function seedData(data, port, N) {
   const now = Date.now(), pts = []; // 7 days of minute samples
   for (let i = 7 * 24 * 60; i >= 1; i--) pts.push([now - i * 60e3, Math.round(rnd() * 1000) / 10, 2000 + Math.round(rnd() * 500), 1, 3, null, null]);
   fs.writeFileSync(path.join(data, 'history.json'), JSON.stringify({ v: 1, points: pts }));
-  const mc = path.join(data, 'games', 'minecraft');
+  const mc = path.join(data, 'games', 'minecraft', 'server');
   fs.mkdirSync(path.join(mc, 'mods'), { recursive: true });
   for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(mc, 'mods', `mod${i}.jar`), 'x');
   fs.writeFileSync(path.join(data, 'panel.json'), JSON.stringify({ panelPort: port, gameDir: game, configFile: 'dedicated.ini', gamePort: 54210, passwordHash: '' }));

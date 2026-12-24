@@ -148,7 +148,14 @@ app.use(async (req, res, next) => {
   } catch { next(); }
 });
 
-app.use(express.json({ limit: '1mb' }));
+// Uploads stream to disk themselves and are never parsed here. Without a login they are refused at once and the
+// connection is closed: a trickling body would hold it open.
+const jsonBody = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (!security.isUpload(req)) return jsonBody(req, res, next);
+  if (authed(req)) return next();
+  res.set('Connection', 'close').status(401).json({ error: 'Bitte anmelden' });
+});
 app.use(express.static(PUBLIC));
 
 const lockout = require('./lockout')();
@@ -374,7 +381,7 @@ const server = app.listen(port, () => {
   // Leftovers of uploads, downloads and unpacking cut off by a crash or restart. Only once the port is ours:
   // a second panel started by mistake must not delete the first one's files.
   for (const f of fs.readdirSync(store.paths.tmp)) {
-    if (/^(up|dl|x|ac)-/.test(f)) fs.rmSync(path.join(store.paths.tmp, f), { recursive: true, force: true });
+    if (/^(up|dl|x|ac|mods-zip)-/.test(f)) fs.rmSync(path.join(store.paths.tmp, f), { recursive: true, force: true });
   }
   console.log(`Server Management läuft auf http://localhost:${port}`);
 });

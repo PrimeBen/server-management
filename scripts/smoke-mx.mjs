@@ -183,6 +183,28 @@ await ev(`(()=>{document.querySelector('#cmdInput').value='!restart';document.qu
 expectFail.pop();
 ok(/läuft nicht/.test(await ev(`document.querySelector('#console').textContent`)), 'command without server: message in console');
 
+// ---- typed input survives reloads; a restore or a save refills ----
+const type = (sel, v) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.value=${JSON.stringify(v)};e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+const valueOf = sel => ev(`document.querySelector(${JSON.stringify(sel)}).value`);
+const EVENT = '#cfgForm [name="event.name"]';
+await ev(`document.querySelector('#btnMxBackup').click()`); await wait(800);
+await type(EVENT, 'Nach dem Backup'); await ev(`document.querySelector('#cfgForm').requestSubmit()`); await wait(800);
+await type(EVENT, 'nur getippt'); await type('#rawCfg', 'roh getippt');
+await go('#live', 500); await go('#server', 1200);
+ok((await valueOf(EVENT)) === 'nur getippt' && (await valueOf('#rawCfg')) === 'roh getippt', 'reload keeps typed input');
+await ev(`window.confirm=()=>true;document.querySelector('#mxBackups [data-restore]').click()`); await wait(1500);
+ok((await valueOf(EVENT)) === 'Abend Rennen' && /Abend Rennen/.test(await valueOf('#rawCfg')), 'restore refills form and raw text: ' + await valueOf(EVENT));
+
+// ---- one-click setup sends the password only if there is one, or the user emptied the field ----
+await go('#setup', 1200);
+await ev(`window.__orig=window.fetch;window.__auto=[];window.fetch=(u,o)=>{if(String(u).includes('/api/setup/auto')){window.__auto.push(JSON.parse(o.body));return Promise.resolve(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}))}return window.__orig(u,o)}`);
+const auto = async () => { await ev(`document.querySelector('#btnAuto').disabled=false;document.querySelector('#autoForm').requestSubmit()`); await wait(300); return ev('window.__auto.at(-1)'); };
+const PWF = '#autoForm [name=password]';
+ok(!('password' in await auto()), 'untouched empty password: key left out');
+await type(PWF, 'abc'); ok((await auto()).password === 'abc', 'typed password sent');
+await type(PWF, ''); ok((await auto()).password === '', 'emptied password sent as empty');
+await ev(`window.fetch=window.__orig;document.querySelector('#btnAuto').disabled=false;document.querySelector('#autoDone').hidden=true`);
+
 // ---- Mods finden ----
 await go('#mods', 1500); await scan(); await shot('mods-light');
 ok((await ev(`document.querySelectorAll('#grid .card').length`)) === 24, 'first 24 cards');

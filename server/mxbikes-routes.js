@@ -125,14 +125,20 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   }));
 
   // ---------- Server control ----------
+  // every stop (page, Discord bot, schedule) ends in proc.stop: counted, so a waiting restart notices it
+  let stops = 0;
+  const procStop = game.proc.stop;
+  game.proc.stop = opts => { stops++; return procStop(opts); };
   app.post('/api/server/start', wrap(() => startGame('mxbikes')));
   app.post('/api/server/stop', wrap(() => game.stop()));
   // used by "Jetzt fahren": the server reads its track only at the start
   app.post('/api/server/restart', wrap(async () => {
     if (!game.proc.status().running) return { restarted: false };
     game.stop();
+    const before = stops;
     for (let i = 0; i < 100 && game.proc.status().running; i++) await new Promise(r => setTimeout(r, 200));
     if (game.proc.status().running) throw new Error('Der Server ließ sich nicht stoppen. Schau in die Konsole unter „Server“.');
+    if (stops !== before) throw new Error('Start abgebrochen, weil Stopp gedrückt wurde');
     await startGame('mxbikes');
     return { restarted: true };
   }));
@@ -330,7 +336,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     // the same track in another category is still there: it stays in the rotation
     if (!replacement && files.listInstalled(modsDir()).tracks.some(t => t.name === name)) return;
     // a successor that is in the rotation already (two old tracks, one new) is not listed twice
-    ini.setRotation(cfg, replacement && !rot.includes(replacement) ? rot.map(t => (t === name ? replacement : t)) : rot.filter(t => t !== name));
+    if (replacement && !rot.includes(replacement)) ini.setRotation(cfg, rot.map(t => (t === name ? replacement : t)), { [replacement]: name });
+    else ini.setRotation(cfg, rot.filter(t => t !== name));
     writeConfig(cfg);
   }
 
@@ -436,7 +443,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   app.post('/api/setup/auto', wrap(req => {
     if (jobs.get('setup')?.state === 'lädt') throw new Error('Die Einrichtung läuft schon');
     const name = String(req.body?.name || '').replace(/[\r\n]/g, ' ').trim().slice(0, 40);
-    const password = String(req.body?.password ?? '').replace(/[\r\n]/g, ' ').slice(0, 40);
+    // not sent: the password stays; empty: it is removed
+    const password = req.body?.password == null ? null : String(req.body.password).replace(/[\r\n]/g, ' ').slice(0, 40);
     if (!name) throw new Error('Bitte einen Servernamen eingeben');
     const steps = [
       { key: 'system', name: 'Programme prüfen' },
@@ -498,7 +506,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       const cfg = readConfig();
       const fresh = !fs.existsSync(store.paths.configPath());
       if (fresh || name) ini.set(cfg, 'connection', 'name', name);
-      if (fresh || password) ini.set(cfg, 'connection', 'password', password);
+      if (password !== null) ini.set(cfg, 'connection', 'password', password);
       writeConfig(cfg);
       game.configureGame();
       step('config', 'ok');

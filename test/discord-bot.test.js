@@ -130,6 +130,7 @@ test('Status und Spieler: lesbar, ohne Geheimnisse, keine Erwähnungen', async (
   m.tick(6000);
   assert.match((await m.cmd(U, 'spieler', '', 'mxbikes')).content, /2 Fahrer: Anna, Bob\\\*/);
   m.tick(6000);
+  m.running.add('minecraft');
   assert.match((await m.cmd(U, 'spieler', '', 'minecraft')).content, /keine Spielerliste/);
   m.tick(6000);
   assert.match((await m.cmd(U, 'server', 'start', '__proto__')).content, /Unbekanntes Spiel/);

@@ -93,11 +93,22 @@ class LiveTiming extends UdpClient {
       case 'SESSION': if (f[0] && f[0] !== this.lastSession) this.finish(); s.session = { name: f[0], state: f[1] }; break;
       case 'WEATHER': s.weather = { conditions: f[0], temp: f[1] }; break;
       case 'ENTRY': {
-        const r = Object.assign(this.rider(f[0]), { name: f[1] || `#${f[0]}`, bike: f[2] }), guid = f[5]; // num, name, bike, short name, category, GUID
-        if (guid && guid !== r.guid) { r.guid = guid; this.emit('join', r); }
+        const guid = f[5], was = s.riders[f[0]]; // num, name, bike, short name, category, GUID
+        // the number now belongs to someone else: the laps stay with who rode them
+        if (guid && was?.guid && guid !== was.guid) { if (was.laps > 0) this.gone.push({ ...was }); delete s.riders[f[0]]; }
+        const r = Object.assign(this.rider(f[0]), { name: f[1] || `#${f[0]}`, bike: f[2] });
+        if (guid && guid !== r.guid) {
+          r.guid = guid;
+          const i = this.gone.findIndex(x => x.guid === guid); // back again: one row in the results
+          if (i >= 0) {
+            const [g] = this.gone.splice(i, 1);
+            Object.assign(r, { laps: r.laps + g.laps, best: r.best && g.best ? Math.min(r.best, g.best) : r.best || g.best, last: r.last || g.last, lastLapAt: Math.max(r.lastLapAt, g.lastLapAt) });
+          }
+          this.emit('join', r);
+        }
         break;
       }
-      case 'ENTRYREMOVE': { const r = s.riders[f[0]]; if (r?.laps > 0) (this.gone ??= []).push({ ...r }); delete s.riders[f[0]]; break; } // who leaves before the end still counts
+      case 'ENTRYREMOVE': { const r = s.riders[f[0]]; if (r?.laps > 0) this.gone.push({ ...r }); delete s.riders[f[0]]; break; } // who leaves before the end still counts
       case 'DRIVERSTATUS': this.rider(f[0]).status = f[1]; break;
       // LAP is the only lap counter; BESTLAP may be the session best, so each rider's best is computed here.
       case 'LAP': {

@@ -27,6 +27,7 @@ async function fakeDiscord(script = []) {
     });
   });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  srv.unref(); // a failing test never reaches close(): the run must end with the error, not hang
   const base = `http://127.0.0.1:${srv.address().port}/hook`;
   return { got, base, close: () => srv.close() };
 }

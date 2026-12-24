@@ -112,11 +112,12 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
       mx.proc.events.on('live', () => {
         const ls = mx.liveState();
         if (!ls?.connected) { known = null; return; }
-        const now = new Map(Object.values(ls.riders).filter(r => !/^#\d+$/.test(r.name)).map(r => [r.num, r.name]));
-        if (!known) { known = new Map(); since = Date.now(); }
+        const now = Object.values(ls.riders).filter(r => !/^#\d+$/.test(r.name)).map(r => ({ num: r.num, guid: r.guid, name: r.name }));
+        const same = (a, b) => (a.guid && b.guid ? a.guid === b.guid : a.num === b.num); // the number can change or be taken over
+        if (!known) { known = []; since = Date.now(); }
         const quiet = Date.now() - since < 5000; // the entry list arrives in pieces right after connecting
-        for (const [num, name] of now) if (!known.has(num) && !quiet) event('join', `${mx.name}: ${clean(name)} ist beigetreten (${now.size} Fahrer)`);
-        for (const [num, name] of known) if (!now.has(num)) event('join', `${mx.name}: ${clean(name)} hat den Server verlassen (${now.size} Fahrer)`);
+        for (const r of now) if (!quiet && !known.some(k => same(k, r))) event('join', `${mx.name}: ${clean(r.name)} ist beigetreten (${now.length} Fahrer)`);
+        for (const k of known) if (!now.some(r => same(k, r))) event('join', `${mx.name}: ${clean(k.name)} hat den Server verlassen (${now.length} Fahrer)`);
         known = now;
       });
     }

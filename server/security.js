@@ -56,7 +56,9 @@ const extraHosts = settings => [process.env.MXB_ALLOWED_HOSTS, ...[].concat(sett
   .flatMap(v => String(v || '').split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
 
 const isUpload = req => req.method === 'PUT' && /^\/api\/(upload\/|g\/[^/]+\/(upload|import|files)$)/.test(req.path);
-const API_JSON = (res, status, error) => res.status(status).json({ error });
+// A refused request whose body is still coming must not keep the connection (a trickling upload has no deadline).
+const hangUp = (req, res) => { if (!req.complete) res.set('Connection', 'close'); };
+const API_JSON = (res, status, error) => { hangUp(res.req, res); return res.status(status).json({ error }); };
 
 function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
   const policy = csp();
@@ -78,6 +80,7 @@ function middleware({ settings = () => ({}), deadlineMs = 30e3 } = {}) {
       if (hostAllowed(req.headers.host, extraHosts(settings()))) return next();
       const name = String(req.headers.host || '').replace(/[^\w.:\[\]-]/g, '').slice(0, 100);
       const short = name.replace(/:\d+$/, '');
+      hangUp(req, res);
       res.status(421).type('text/plain; charset=utf-8').send(
         `Das Panel wurde unter dem Namen „${name}“ geöffnet. Diesen Namen kennt es nicht.\n\n`
         + `Öffne es über die IP-Adresse des Servers. Oder trag den Namen ein: MXB_ALLOWED_HOSTS=${short} (sudo systemctl edit mxb-panel), danach neu starten.`);
@@ -151,4 +154,4 @@ function limitConnections(server, max = 100) {
   });
 }
 
-module.exports = { middleware, publicMessage, limitConnections, hostAllowed, inlineScriptHashes, csp, extraHosts };
+module.exports = { isUpload, middleware, publicMessage, limitConnections, hostAllowed, inlineScriptHashes, csp, extraHosts };

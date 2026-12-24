@@ -13,13 +13,13 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 ## Was es kann
 
 - Pro Spiel ein Knopf: „Alles einrichten“ lädt das Spiel, installiert es, macht es erreichbar und startet den Server.
-- MX Bikes: Der Dedicated Server ist ein Windows-Programm, das Panel startet ihn mit Wine ohne Bildschirm. Strecken und Bikes von mxb-mods.com suchst du mit Bild und lädst sie mit einem Klick. Die Standardstrecken des Spiels kannst du direkt in die Rotation nehmen, die Bikes sind nach Klasse sortiert. Rotation, erlaubte Bikes, Wetter und Regeln stellst du im Panel ein. Live-Timing zeigt, wer fährt. Unter „Ablauf“ wählst du nur freies Training oder Sessions mit Qualifikation und Rennen.
+- MX Bikes: Der Dedicated Server ist ein Windows-Programm, das Panel startet ihn mit Wine ohne Bildschirm. Strecken und Bikes von mxb-mods.com suchst du mit Bild und lädst sie mit einem Klick. Die Standardstrecken des Spiels kannst du direkt in die Rotation nehmen, die Bikes sind nach Klasse sortiert. Rotation, erlaubte Bike-Klassen, Wetter und Regeln stellst du im Panel ein. Live-Timing zeigt, wer fährt. Unter „Ablauf“ wählst du nur freies Training oder Sessions mit Qualifikation und Rennen.
 - Minecraft (Fabric): Die Version wählst du schon vor der Installation. Mods kommen von Modrinth. Das Panel erkennt Updates und aktualisiert auf Wunsch alle auf einmal. Eigene Mods lädst du als `.jar` oder als ZIP hoch. Die Seite „Welt & Regeln“ zeigt Spielregeln, Datapacks und Server-Einstellungen. Dazu kommen tägliche Backups, Whitelist, OP, Kicken und Bannen. Von Exaroton ziehst du Welt und Mod-Configs per ZIP um ([docs/exaroton-import.md](docs/exaroton-import.md)).
 - Assetto Corsa mit [AssettoServer](https://github.com/compujuckel/AssettoServer). Ein kleines PC-Programm packt deine Autos und Strecken für den Server zusammen. Das Rennen stellst du im Panel zusammen. Mehr Plätze, als die Strecke Boxen hat, speichert es nicht.
 - BeamMP, der Mehrspieler-Mod für BeamNG.drive. Karte, Spielerzahl und Autos pro Spieler stellst du im Panel ein, Mods suchst du im Panel (die Suche läuft von selbst weiter) und holst sie mit einem Klick von beamng.com, oder lädst sie als ZIP hoch, und deine Freunde bekommen sie beim Beitreten automatisch. Du brauchst einen kostenlosen AuthKey ([docs/spiele.md](docs/spiele.md#beammp-beamngdrive)).
 - Erreichbar ohne Portfreigabe über [playit.gg](https://playit.gg) oder über den Router per UPnP. Bei playit wählst du den Standort, legst eigene Tunnel an (z. B. für Dynmap) und siehst Ping, Schwankung und Verluste. „Verbindung prüfen“ sagt in einem Satz, was klappt und was nicht.
 - Konsole, Admin-Knöpfe, Neustart nach Absturz, Start beim Hochfahren und ein Zeitplan pro Spiel.
-- CPU-Kerne und RAM pro Spiel begrenzen. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch, dazu Temperaturen von CPU, RAM, Platten, Mainboard und GPU, soweit die Maschine sie meldet (unter Windows über LibreHardwareMonitor).
+- CPU-Kerne pro Spiel begrenzen, bei Minecraft und Assetto Corsa auch den RAM. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch, dazu Temperaturen von CPU, RAM, Platten, Mainboard und GPU, soweit die Maschine sie meldet (unter Windows über LibreHardwareMonitor).
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).
 - Tägliche Backups: Minecraft-Welt, bei MX Bikes, Assetto und BeamMP die Konfiguration (höchstens ein automatisches pro Tag). Download, Wiederherstellen und Löschen im Panel.
@@ -72,7 +72,9 @@ Das Panel läuft über http ohne Verschlüsselung und ist deshalb nicht fürs ga
 
 ## Aktualisieren
 
-Im Panel unten rechts auf das Zahnrad, dort unter „Updates“ auf „Nach Updates suchen“. Das Panel zeigt den installierten Stand und die neuen Änderungen. „Jetzt aktualisieren“ lädt den neuen Stand von GitHub, installiert bei Bedarf neue Abhängigkeiten und startet das Panel neu. Laufende Spielserver gehen dabei aus, Minecraft speichert vorher die Welt. Sie starten von selbst wieder, wenn bei ihnen „Mit dem Server-Rechner starten“ eingeschaltet ist, sonst startest du sie von Hand. Danach meldest du dich neu an.
+Im Panel unten rechts auf das Zahnrad, dort unter „Updates“ auf „Nach Updates suchen“. Das Panel zeigt den installierten Stand und die neuen Änderungen. „Jetzt aktualisieren“ lädt den neuen Stand von GitHub, installiert bei Bedarf neue Abhängigkeiten und startet das Panel neu. Laufende Spielserver gehen dabei aus, Minecraft speichert vorher die Welt. Sie starten von selbst wieder, wenn bei ihnen „Mit dem Server-Rechner starten“ eingeschaltet ist, sonst startest du sie von Hand. Angemeldet bleibst du dabei.
+
+Hat ein Spiel im Zeitplan eine Zeile mit Start- und Stoppzeit, entscheidet beim Start des Panels (nach einem Update oder Neustart des Rechners) der Zeitplan statt „Mit dem Server-Rechner starten“: Das Spiel startet dann nur, wenn gerade eines seiner Zeitfenster läuft, und das auch bei ausgeschaltetem Schalter.
 
 Von Hand, im Panel-Ordner:
 
@@ -145,7 +147,7 @@ journalctl -u mxb-panel -f        # Log live mitlesen
 sudo systemctl restart mxb-panel  # Panel neu starten
 ```
 
-Ein Neustart des Panels beendet auch die laufenden Spielserver. Minecraft speichert dabei die Welt. Mit „Mit dem Server-Rechner starten“ kommen sie danach wieder.
+Ein Neustart des Panels beendet auch die laufenden Spielserver. Minecraft speichert dabei die Welt. Mit „Mit dem Server-Rechner starten“ kommen sie danach wieder, bei einem Zeitplan gilt stattdessen dieser (siehe „Aktualisieren“).
 
 Passwort ändern, im Panel-Ordner. Das laufende Panel kennt das neue Passwort erst nach einem Neustart, deshalb so:
 
@@ -215,7 +217,6 @@ Entwickelt wurde auf Windows, getestet mit Attrappen. Auf einem echten Ubuntu-Se
 - Minecraft ist bis zur Installation getestet, ein echter Start auf Linux steht aus.
 - Die Netzwerk-Einstellungen und das Tuning laufender Server ([docs/laufzeit.md](docs/laufzeit.md)), die Dateiformate von Minecraft 26.x ([docs/minecraft-einstellungen.md](docs/minecraft-einstellungen.md)) und Teile des Discord-Bots (Statuskarten, getrennter Backup-Kanal, Rennergebnisse) gegen echtes Discord.
 - Die Temperaturen (Linux: sysfs und `nvidia-smi`, Windows: LibreHardwareMonitor), `GAME_PRIORITY=1`, die Konfigurations-Backups und die Meldungen im Ergebnis- und Backup-Kanal sind nur mit Attrappen getestet.
-- Für `allowed_bikes` nimmt das Panel den Dateinamen des Bikes. Weicht die interne ID davon ab, trägst du sie unter „Server“ in der Konfigurationsdatei von Hand ein.
 
 ## Entwicklung
 

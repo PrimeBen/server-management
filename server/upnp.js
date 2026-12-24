@@ -60,37 +60,57 @@ function localAddressFor(host) {
 
 const PRIVATE = /^(0\.|169\.254\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
 
+const NAME = 'MX Bikes Server'; // description of the panel's forwardings
+const ofPort = (port, proto) => ({ NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto });
+// The forwarding for a port as the router reports it, null when there is none.
+async function entry(svc, port, proto) {
+  try {
+    const xml = await soap(svc, 'GetSpecificPortMappingEntry', ofPort(port, proto));
+    return { client: xml.match(/<NewInternalClient>([^<]+)</)?.[1] || '', name: xml.match(/<NewPortMappingDescription>([^<]*)</)?.[1] || '' };
+  } catch { return null; }
+}
+// Forwards to this machine under another name: the user made it, the panel neither changes nor removes it.
+const byHand = (e, client) => !!e && e.client === client && !!e.name && e.name !== NAME;
+
+// Returns { client, external, cgnat } and, only if there are any, manual: the protocols already forwarded by hand.
 async function openPort(port, target, protos = ['UDP', 'TCP']) {
   const svc = await findService(await discover(target));
   const client = await localAddressFor(new URL(svc.control).hostname);
-  for (const proto of protos) {
-    const args = lease => ({
-      NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto, NewInternalPort: port,
-      NewInternalClient: client, NewEnabled: 1, NewPortMappingDescription: 'MX Bikes Server', NewLeaseDuration: lease,
-    });
-    // Permanent first; some routers only take timed leases (renewed at every server start).
-    try { await soap(svc, 'AddPortMapping', args(0)); }
-    catch { await soap(svc, 'AddPortMapping', args(604800)); }
+  const added = [], manual = []; // added: there was nothing before, so it can be taken back
+  try {
+    for (const proto of protos) {
+      const before = await entry(svc, port, proto);
+      if (byHand(before, client)) { manual.push(proto); continue; }
+      const args = lease => ({
+        ...ofPort(port, proto), NewInternalPort: port,
+        NewInternalClient: client, NewEnabled: 1, NewPortMappingDescription: NAME, NewLeaseDuration: lease,
+      });
+      // Permanent first; some routers only take timed leases (renewed daily and at every server start).
+      try { await soap(svc, 'AddPortMapping', args(0)); }
+      catch { await soap(svc, 'AddPortMapping', args(604800)); }
+      if (!before) added.push(proto);
+    }
+    const check = await soap(svc, 'GetSpecificPortMappingEntry', ofPort(port, protos[0]));
+    const mapped = check.match(/<NewInternalClient>([^<]+)</)?.[1];
+    if (mapped && mapped !== client) throw new Error(`Der Port ist schon an ein anderes Gerät (${mapped}) vergeben`);
+  } catch (e) { // half made (UDP taken, TCP refused): take back what this call added
+    for (const proto of added) await soap(svc, 'DeletePortMapping', ofPort(port, proto)).catch(() => {}); // best effort
+    throw e;
   }
-  const check = await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: protos[0] });
-  const mapped = check.match(/<NewInternalClient>([^<]+)</)?.[1];
-  if (mapped && mapped !== client) throw new Error(`Der Port ist schon an ein anderes Gerät (${mapped}) vergeben`);
   let external = '';
   try { external = (await soap(svc, 'GetExternalIPAddress')).match(/<NewExternalIPAddress>([^<]*)</)?.[1] || ''; } catch {} // router may not answer: external address stays empty
-  return { client, external, cgnat: PRIVATE.test(external) };
+  return { client, external, cgnat: PRIVATE.test(external), ...(manual.length ? { manual } : {}) };
 }
 
 // Removes a forwarding the panel made earlier (e.g. the game now goes over playit.gg). Only mappings
-// that point at this machine; a mapping that is already gone is fine.
+// that point at this machine and were not made by hand; a mapping that is already gone is fine.
 async function closePort(port, target, protos = ['UDP', 'TCP']) {
   const svc = await findService(await discover(target));
   const client = await localAddressFor(new URL(svc.control).hostname);
   for (const proto of protos) {
-    let mapped;
-    try { mapped = (await soap(svc, 'GetSpecificPortMappingEntry', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto })).match(/<NewInternalClient>([^<]+)</)?.[1]; }
-    catch { continue; } // no such mapping
-    if (mapped && mapped !== client) continue; // another device's forwarding: not ours to remove
-    await soap(svc, 'DeletePortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto });
+    const e = await entry(svc, port, proto);
+    if (!e || (e.client && e.client !== client) || byHand(e, client)) continue; // none, or not ours to remove
+    await soap(svc, 'DeletePortMapping', ofPort(port, proto));
   }
 }
 

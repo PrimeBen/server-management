@@ -14,15 +14,14 @@ if [ "$RUN_USER" = "root" ] && [ "${ALLOW_ROOT:-}" != "1" ]; then
   exit 1
 fi
 # A re-run without PANEL_PORT keeps the port of the existing service instead of resetting it to 8095
-if [ -z "${PANEL_PORT:-}" ] && [ -f /etc/systemd/system/mxb-panel.service ]; then
-  PANEL_PORT=$(sed -n 's/^Environment=PORT=\([0-9]*\)$/\1/p' /etc/systemd/system/mxb-panel.service | head -n 1)
-fi
-PANEL_PORT="${PANEL_PORT:-8095}"
+OLD_PORT=$(sed -n 's/^Environment=PORT=\([0-9]*\)$/\1/p' /etc/systemd/system/mxb-panel.service 2>/dev/null | head -n 1 || true)
+OLD_PORT="${OLD_PORT:-8095}"
+PANEL_PORT="${PANEL_PORT:-$OLD_PORT}"
 case "$PANEL_PORT" in ''|*[!0-9]*) echo "PANEL_PORT muss eine Zahl sein."; exit 1;; esac
 case "${UPLOAD_MBIT:-0}" in *[!0-9]*) echo "UPLOAD_MBIT muss eine ganze Zahl sein (gemessener Upload in Mbit/s)."; exit 1;; esac
 
 # Another program (e.g. AMP on 8080) may already use the port; the panel would then fail to start.
-if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! systemctl is-active --quiet mxb-panel; then
+if command -v ss >/dev/null && ss -ltnH "sport = :$PANEL_PORT" | grep -q . && ! { [ "$PANEL_PORT" = "$OLD_PORT" ] && systemctl is-active --quiet mxb-panel; }; then
   echo "Port $PANEL_PORT ist schon belegt. Anderen Port wählen, z. B.: sudo PANEL_PORT=8096 bash install.sh"
   exit 1
 fi
@@ -113,14 +112,14 @@ $NICE_LINE
 WantedBy=multi-user.target
 EOF
 # Network settings for game traffic (UDP/TCP buffers, BBR where the kernel has it). Skip: sudo TUNE_NETWORK=0 bash install.sh
-# Undo: sudo rm /etc/sysctl.d/99-server-management.conf && sudo sysctl --system
+# Undo: sudo rm /etc/sysctl.d/99-server-management.conf && sudo reboot (sysctl --system does not reset removed values)
 SYSCTL_FILE=/etc/sysctl.d/99-server-management.conf
 if [ "${TUNE_NETWORK:-1}" = "0" ]; then
   echo "== Netzwerk-Tuning übersprungen (TUNE_NETWORK=0) =="
 else
   echo "== Netzwerk für Spieleverkehr einstellen =="
   {
-    echo "# Server Management: written by install.sh. Remove this file and run 'sysctl --system' to undo."
+    echo "# Server Management: written by install.sh. Remove this file and reboot to undo."
     echo "net.core.rmem_max=4194304"
     echo "net.core.wmem_max=4194304"
     echo "net.core.rmem_default=1048576"
@@ -134,7 +133,7 @@ else
     fi
   } > "$SYSCTL_FILE"
   sysctl --system >/dev/null 2>&1 || echo "Hinweis: sysctl konnte die Werte nicht laden (Container?). Das Panel läuft trotzdem."
-  echo "Gespeichert in $SYSCTL_FILE. Rückgängig: sudo rm $SYSCTL_FILE && sudo sysctl --system"
+  echo "Gespeichert in $SYSCTL_FILE. Rückgängig: sudo rm $SYSCTL_FILE && sudo reboot"
 fi
 
 # Upload shared out so that mod downloads don't slow down the players: sudo UPLOAD_MBIT=<measured upload> bash install.sh

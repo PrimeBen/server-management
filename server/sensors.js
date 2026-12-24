@@ -87,9 +87,12 @@ function refresh({ now, fsys, run, platform }) {
     const askLhm = platform === 'win32' && now() >= noLhmUntil;
     const [g, w] = await Promise.all([now() >= noNvidiaUntil ? nvidia(run) : [], askLhm ? lhm(run) : []]);
     if (g == null) noNvidiaUntil = now() + 300e3;
-    else for (const x of g) { const i = list.findIndex(s => s.kind === 'gpu' && s.util === undefined); if (i >= 0) list.splice(i, 1); list.push(x); } // the vendor tool knows more than hwmon
+    else { // the vendor tool knows more than the hwmon entry of the same card (nouveau); AMD cards stay
+      if (g.length) for (let i = list.length - 1; i >= 0; i--) if (list[i].name === 'nouveau') list.splice(i, 1);
+      list.push(...g);
+    }
     if (askLhm && !w?.length) noLhmUntil = now() + 300e3; // not installed or not running: not asked again for 5 minutes
-    else for (const x of w || []) if (!(x.kind === 'gpu' && list.some(q => q.kind === 'gpu' && q.util != null))) list.push(x); // nvidia-smi already has the GPU
+    else for (const x of w || []) if (!(x.kind === 'gpu' && /nvidia/.test(x.name) && list.some(q => q.kind === 'gpu' && q.util != null))) list.push(x); // nvidia-smi already has the NVIDIA GPU
     cache = { at: now(), value: list };
     return list;
   })().finally(() => { inflight = null; });

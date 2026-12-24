@@ -95,6 +95,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     const clash = g.routerPorts().find(a => otherPorts(g.id).some(b => a.port === b.port && a.proto === b.proto));
     if (clash) throw new Error(`Port ${clash.port} wird schon von einem anderen laufenden Server benutzt`);
     await g.start(); // Assetto: checks its ports first
+    renewRouter(g, true); // in the background
     // not awaited: a slow first download of the agent must not hold up or fail the start (or outlive a Stop)
     if (playit.gameInfo(g.id).on) playit.startAgent().catch(e => g.proc.push(`[Panel] playit: ${e.message}`));
   }
@@ -248,6 +249,46 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     });
   }
 
+  // Router leases run out (IGD v2: after 7 days at most). Renews what the panel recorded for a game, daily and at every
+  // start. A changed game port is taken over once the server uses it: the new one is forwarded, the old one closed.
+  function renewRouter(g, started) {
+    closing = closing.then(async () => {
+      const s = store.get(), mx = g.id === 'mxbikes';
+      const old = s.upnpMapped?.[g.id];
+      if (process.platform === 'win32' || switching.has(g.id) || playit.gameInfo(g.id).on) return;
+      if (!old && !(started && mx && s.upnp)) return; // MX Bikes from before the record
+      const ports = portsByNumber(g.routerPorts());
+      let stale = Object.keys(old || {}).filter(p => !ports[p]);
+      let wanted = !old || stale.length ? ports : old;
+      // a running server still listens on the old port until it is restarted
+      if (stale.length && !started && g.proc.status().running && Object.keys(ports).some(p => !old[p])) { wanted = old; stale = []; }
+      const recorded = () => store.get().upnpMapped?.[g.id];
+      const record = entry => store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: entry } });
+      const closed = [];
+      for (const port of stale) {
+        if (Object.entries(s.upnpMapped).some(([id, m]) => id !== g.id && m[port])) closed.push(port); // another game's now
+        else await upnp.closePort(Number(port), undefined, old[port]).then(() => closed.push(port), e => console.error(`Portfreigabe ${port} entfernen: ${e.message}`));
+      }
+      for (const [port, protos] of Object.entries(wanted)) {
+        let r;
+        try { r = await upnp.openPort(Number(port), undefined, protos); }
+        catch (e) {
+          g.proc.push(`[Panel] Portfreigabe per UPnP fehlgeschlagen: ${e.message}`);
+          if (old && recorded()) record({ ...recorded(), [port]: protos }); // recorded anyway: the next renewal tries this port, not the old one
+          continue;
+        }
+        if (started) g.proc.push(`[Panel] Port ${port} im Router freigegeben (UPnP, ${r.client}).`);
+        // switched away while the router was asked: nothing stays open
+        if (old ? !recorded() : !store.get().upnp) return upnp.closePort(Number(port), undefined, protos);
+        const mine = protos.filter(p => !r.manual?.includes(p));
+        if (mine.length) record({ ...recorded(), [port]: mine });
+      }
+      if (closed.length && recorded()) record(Object.fromEntries(Object.entries(recorded()).filter(([p]) => !closed.includes(p))));
+    }).catch(e => console.error(`Portfreigabe erneuern: ${e.message}`));
+    return closing;
+  }
+  setInterval(() => { for (const g of Object.values(GAMES)) renewRouter(g, false); }, 24 * 3600e3).unref();
+
   // mode: 'playit' or 'router'. For playit the game moves to the public port playit hands out.
   // One switch at a time per game: a tunnel can take two minutes, and must not overrule a later click on the router.
   const switching = new Set();
@@ -286,10 +327,17 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     const byPort = portsByNumber(g.routerPorts());
     const results = [], opened = {};
     await closing;
+    // the game port changed since it was forwarded: the old forwarding goes (kept in the record if that fails)
+    for (const [port, protos] of Object.entries(store.get().upnpMapped?.[g.id] || {})) {
+      if (!byPort[port]) await upnp.closePort(Number(port), undefined, protos).catch(e => { opened[port] = protos; console.error(`Portfreigabe ${port} entfernen: ${e.message}`); });
+    }
     try {
       for (const [port, protos] of Object.entries(byPort)) {
-        results.push(await upnp.openPort(Number(port), undefined, protos));
-        opened[port] = protos;
+        const r = await upnp.openPort(Number(port), undefined, protos);
+        results.push(r);
+        const mine = protos.filter(p => !r.manual?.includes(p)); // one made by hand is never recorded, so never removed
+        if (!mine.length) continue;
+        opened[port] = mine;
         store.save({ upnpMapped: { ...store.get().upnpMapped, [g.id]: opened } }); // at once: even when a later port fails, it can only be closed later if it is known
       }
     }
@@ -466,7 +514,6 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     let address = info.on ? Object.values(info.ports || {})[0]?.address : zeroTierAddress(g);
     const viaZeroTier = id === 'mxbikes' && zerotier.picked();
     let password = '', join = '', needs = '';
-    const hint = viaZeroTier ? 'Nur mit ZeroTier: demselben ZeroTier-Netz beitreten und freischalten lassen. Dann in Steam die Startoption -directconnect mit dieser Adresse. Das geht nur ohne Beitrittspasswort.' : g.connectHint(address || null);
     if (id === 'mxbikes') {
       // MX Bikes speaks UDP only; live timing answering shows the server is up
       const live = g.liveState();
@@ -477,7 +524,6 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
         if (running) add(`Port ${p.port} (TCP) offen`, await tcpOpen(p.port), 'Der Server nimmt auf diesem Port noch keine Verbindungen an.');
       }
       password = String(g.settingsFields().find(x => x.key === 'password')?.value || '');
-      if (g.joinLink && address) join = await g.joinLink(address).catch(() => '');
       if (g.lineup) {
         const l = g.lineup();
         const t = l.tracks.find(x => x.id === l.track);
@@ -528,12 +574,15 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       } catch (e) { add('Portfreigabe im Router', false, `${e.message}. Wenn du den Port von Hand freigegeben hast, kann es trotzdem gehen.`); }
     }
 
+    // only now: in router mode the address is known after asking the router
+    if (g.joinLink && address) join = await g.joinLink(address).catch(() => '');
+    const hint = viaZeroTier ? 'Nur mit ZeroTier: demselben ZeroTier-Netz beitreten und freischalten lassen. Dann in Steam die Startoption -directconnect mit dieser Adresse. Das geht nur ohne Beitrittspasswort.' : g.connectHint(address || null);
     const share = [
       `${g.name}-Server`,
       address ? `Adresse: ${address}` : 'Adresse: (noch keine öffentliche Adresse)',
       password ? `Passwort: ${password}` : '',
       join ? `Beitreten mit Content Manager: ${join}` : '',
-      id === 'beammp' ? g.connectHint(address || null) : hint, // the router's address is known only by now
+      hint,
       needs,
     ].filter(Boolean).join('\n');
     const bad = checks.find(c => !c.ok);
@@ -556,5 +605,5 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   playit.onLinked(id => choose(id, 'playit')); // right after the claim: tunnels for the game the user linked from
   if (playit.status().linked) playit.startAgent().catch(e => console.error('playit:', e.message));
   if (process.platform !== 'win32') playit.resumeClaim();
-  return { GAMES, startGame, makeReachable };
+  return { GAMES, startGame, makeReachable, renewRouter };
 };

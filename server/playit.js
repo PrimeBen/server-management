@@ -307,13 +307,14 @@ agent.events.on('status', s => {
 
 // GitHub publishes a SHA-256 for every release file. Only for the real download address (tests use their own server).
 const RELEASES = 'https://github.com/playit-cloud/playit-agent/';
+// null: it could not be looked up, then the download is not taken.
 async function expectedDigest() {
   if (!cfg.binUrl?.startsWith(RELEASES)) return '';
   try {
     const res = await fetch('https://api.github.com/repos/playit-cloud/playit-agent/releases/latest', { headers: { 'User-Agent': 'mxb-panel/2.0', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
     const asset = (await res.json()).assets?.find(a => a.name === `playit-linux-${ARCH[process.arch]}`);
-    return /^sha256:([0-9a-f]{64})$/.exec(asset?.digest || '')?.[1] || '';
-  } catch { return ''; }
+    return /^sha256:([0-9a-f]{64})$/.exec(asset?.digest || '')?.[1] || null;
+  } catch { return null; }
 }
 const MAX_BIN = 100 << 20;
 
@@ -332,8 +333,9 @@ async function download() {
       if (buf.subarray(0, 4).toString('latin1') !== '\x7fELF') throw new Error('keine Linux-Programmdatei');
       const sum = require('crypto').createHash('sha256').update(buf).digest('hex');
       const want = await expectedDigest();
+      if (want === null) throw new Error('die Prüfsumme lässt sich bei GitHub gerade nicht abfragen');
       if (want && want !== sum) throw new Error('Prüfsumme stimmt nicht mit der von GitHub überein');
-      console.log(`[Panel] playit-Agent geladen, SHA-256 ${sum}${want ? ' (von GitHub bestätigt)' : ' (GitHub nennt keine Prüfsumme)'}`);
+      console.log(`[Panel] playit-Agent geladen, SHA-256 ${sum}${want ? ' (von GitHub bestätigt)' : ''}`);
       fs.mkdirSync(dir(), { recursive: true });
       fs.writeFileSync(binFile() + '.tmp', buf, { mode: 0o755 });
       fs.renameSync(binFile() + '.tmp', binFile());

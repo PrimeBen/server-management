@@ -12,7 +12,7 @@ const ARCHIVE = /\.(zip|rar|7z)$/i;
 const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'bsdtar';
 
 const run = (args, opts = {}) => new Promise((resolve, reject) =>
-  execFile(...resources.lowPriority(TAR, args), { maxBuffer: 1 << 28, ...opts }, (err, out, stderr) => (err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve(String(out)))));
+  execFile(...resources.lowPriority(TAR, args), { maxBuffer: 1 << 28, ...opts }, (err, out, stderr) => (err ? reject(extractError(`${err.message}\n${stderr}`, err.code)) : resolve(String(out)))));
 const refuse = why => new Error(`Entpacken abgelehnt: ${why}`);
 
 // Unpacking an archive from the internet or an upload. Before anything is written the list is checked (paths that
@@ -43,7 +43,7 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
     const child = execFile(...resources.lowPriority(TAR, ['-xf', archive, '-C', dest]), { maxBuffer: 1 << 24 }, (err, _out, stderr) => {
       clearInterval(watch);
       if (full) reject(refuse('Der Speicherplatz wäre voll geworden (das Archiv ist größer entpackt, als es angibt)'));
-      else err ? reject(extractError(`${err.message}\n${stderr}`)) : resolve();
+      else err ? reject(extractError(`${err.message}\n${stderr}`, err.code)) : resolve();
     });
     let full = false;
     const watch = setInterval(() => {
@@ -71,8 +71,9 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
 }
 
 // bsdtar's English output, in short German
-function extractError(text) {
-  if (/ENOENT/.test(text) && !/bsdtar:|tar(\.exe)?:/.test(text)) return new Error('Entpacken fehlgeschlagen: bsdtar fehlt. Auf dem Server im Panel-Ordner ausführen: sudo bash install.sh');
+function extractError(text, code) {
+  // 127: nice/ionice ran but found no bsdtar to start
+  if (code === 127 || (/ENOENT/.test(text) && !/bsdtar:|tar(\.exe)?:/.test(text))) return new Error('Entpacken fehlgeschlagen: bsdtar fehlt. Auf dem Server im Panel-Ordner ausführen: sudo bash install.sh');
   if (/No space left|ENOSPC/i.test(text)) return new Error('Entpacken fehlgeschlagen: kein Speicherplatz mehr frei');
   if (/Unrecognized archive format|not an archive|damaged|truncated|Unexpected EOF|Invalid central directory/i.test(text)) {
     return new Error('Entpacken fehlgeschlagen: Die Datei ist beschädigt oder kein ZIP, RAR oder 7z. Lade sie noch mal herunter.');
@@ -118,8 +119,11 @@ function watching(fn) {
 }
 
 const JUNK = /^\.|^(thumbs\.db|desktop\.ini)$|\.(txt|md|nfo|rtf|docx?|pdf|psd|xcf|url|html?|jpe?g|png|gif|webp|mp4|zip|rar|7z)$/i;
-// something of a mod is left in there: not only readmes, pictures, system files or a .pkz that was left out on purpose
-const hasContent = p => (fs.statSync(p).isDirectory() ? entries(p).some(e => hasContent(path.join(p, e.name))) : !JUNK.test(path.basename(p)) && !/\.pkz$/i.test(p));
+// something of a mod is left in there: not only readmes, pictures, system files or a .pkz that was left out on purpose.
+// taken: paths that are going to be moved away already.
+const hasContent = (p, taken) => (fs.statSync(p).isDirectory()
+  ? entries(p).some(e => { const f = path.join(p, e.name); return !taken?.has(f) && hasContent(f, taken); })
+  : !JUNK.test(path.basename(p)) && !/\.pkz$/i.test(p));
 
 // a folder that only wraps or sorts other things: a .pkz, tyres/bikes/tracks or a category with folders in it
 const sorts = (dir, depth = 0) => entries(dir).some(e => {
@@ -127,39 +131,46 @@ const sorts = (dir, depth = 0) => entries(dir).some(e => {
   const full = path.join(dir, e.name), lower = e.name.toLowerCase();
   return ['tyres', 'bikes', 'tracks'].includes(lower) || isCategory(full, lower) || (depth < 4 && sorts(full, depth + 1));
 });
-const isCategory = (dir, lower) => TRACK_CATEGORIES.includes(lower) && entries(dir).some(t => t.isDirectory() && hasContent(path.join(dir, t.name)));
+const isCategory = (dir, lower, taken) => TRACK_CATEGORIES.includes(lower) && entries(dir).some(t => {
+  const f = path.join(dir, t.name);
+  return t.isDirectory() && !taken?.has(f) && hasContent(f, taken);
+});
 
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
+// The moves are only planned at first: an archive that is refused must leave mods/ as it was.
 function placeTree(root, kind, category, modsDir, name = 'Mod') {
   if (!TRACK_CATEGORIES.includes(category)) category = 'motocross'; // a bike archive with a "tracks" folder has no category
   const placed = [];
   const target = kind === 'track' ? path.join(modsDir, 'tracks', category) : path.join(modsDir, 'bikes');
   const pkzs = [];
+  const moves = [], taken = new Set();
+  const plan = (src, dest, merge) => { moves.push([src, dest, merge]); taken.add(src); return dest; };
+  const left = dir => entries(dir).filter(e => !taken.has(path.join(dir, e.name)));
   // looked up before anything moves: these are not a mod folder themselves
   const wraps = new Set(entries(root).filter(e => e.isDirectory() && (sorts(path.join(root, e.name)) || (kind === 'track' && isCategory(path.join(root, e.name), e.name.toLowerCase())))).map(e => e.name));
 
   (function walk(dir, depth) {
-    for (const e of entries(dir)) {
+    for (const e of left(dir)) {
       const full = path.join(dir, e.name);
       const lower = e.name.toLowerCase();
       if (e.isDirectory()) {
         if (lower === 'tyres') {
-          for (const t of entries(full)) placed.push(move(path.join(full, t.name), path.join(modsDir, 'tyres', t.name), true));
+          for (const t of left(full)) placed.push(plan(path.join(full, t.name), path.join(modsDir, 'tyres', t.name), true));
         } else if (lower === 'bikes') {
-          for (const b of entries(full)) placed.push(move(path.join(full, b.name), path.join(modsDir, 'bikes', b.name), true));
+          for (const b of left(full)) placed.push(plan(path.join(full, b.name), path.join(modsDir, 'bikes', b.name), true));
         } else if (lower === 'tracks') {
-          for (const c of entries(full)) {
+          for (const c of left(full)) {
             const sub = path.join(full, c.name);
             if (c.isDirectory() && TRACK_CATEGORIES.includes(c.name.toLowerCase())) {
-              for (const t of entries(sub)) placed.push(move(path.join(sub, t.name), path.join(modsDir, 'tracks', c.name.toLowerCase(), t.name)));
-            } else placed.push(move(sub, path.join(modsDir, 'tracks', category, c.name)));
+              for (const t of left(sub)) placed.push(plan(path.join(sub, t.name), path.join(modsDir, 'tracks', c.name.toLowerCase(), t.name)));
+            } else placed.push(plan(sub, path.join(modsDir, 'tracks', category, c.name)));
           }
         } else {
           // "motocross/MyTrack/" without "tracks/" above it: its unpacked tracks go into that category
-          if (kind === 'track' && isCategory(full, lower)) {
-            for (const t of entries(full)) {
+          if (kind === 'track' && isCategory(full, lower, taken)) {
+            for (const t of left(full)) {
               const sub = path.join(full, t.name);
-              if (t.isDirectory() && !entries(sub).some(f => /\.pkz$/i.test(f.name)) && hasContent(sub)) placed.push(move(sub, path.join(modsDir, 'tracks', lower, t.name)));
+              if (t.isDirectory() && !entries(sub).some(f => /\.pkz$/i.test(f.name)) && hasContent(sub, taken)) placed.push(plan(sub, path.join(modsDir, 'tracks', lower, t.name)));
             }
           }
           if (depth < 4) walk(full, depth + 1);
@@ -182,25 +193,26 @@ function placeTree(root, kind, category, modsDir, name = 'Mod') {
       throw new Error(`Im Archiv liegt „${path.basename(p)}“ zweimal mit verschiedenem Inhalt. Entpack es selbst und lade nur die richtige Datei hoch.`);
     if (!had || rank(p) >= rank(had)) byName.set(key, p);
   }
-  for (const p of byName.values()) placed.push(move(p, path.join(target, path.basename(p))));
+  for (const p of byName.values()) placed.push(plan(p, path.join(target, path.basename(p))));
 
   // Unpacked mod folder without pkz (e.g. "MyTrack/terrain.hmp ..."): move the top-level folder(s), also when
   // something else in the archive was placed already (the archive is deleted afterwards).
   // Loose files (the mod was zipped without its folder): everything goes into one, named after the archive,
   // else they are invisible in the list. Readmes, pictures and system files alone don't count.
-  if (!placed.length && entries(root).some(e => !e.isDirectory() && !JUNK.test(e.name))) {
-    for (const e of entries(root)) move(path.join(root, e.name), path.join(target, name, e.name), true);
+  if (!placed.length && left(root).some(e => !e.isDirectory() && !JUNK.test(e.name))) {
+    for (const e of left(root)) plan(path.join(root, e.name), path.join(target, name, e.name), true);
     placed.push(path.join(target, name));
   } else {
-    for (const e of entries(root)) {
+    for (const e of left(root)) {
       const full = path.join(root, e.name);
-      if (e.isDirectory() && (!placed.length || (!wraps.has(e.name) && hasContent(full)))) placed.push(move(full, path.join(target, e.name), kind === 'bike'));
+      if (e.isDirectory() && (!placed.length || (!wraps.has(e.name) && hasContent(full, taken)))) placed.push(plan(full, path.join(target, e.name), kind === 'bike'));
     }
   }
   // only tyres or the like got in, and something is still lying there: better say so than "done" and delete it
-  if (!placed.some(p => p.startsWith(target + path.sep)) && entries(root).some(e => e.isDirectory() && hasContent(path.join(root, e.name)))) {
+  if (!placed.some(p => p.startsWith(target + path.sep)) && left(root).some(e => e.isDirectory() && hasContent(path.join(root, e.name), taken))) {
     throw new Error('Das Panel kann einen Teil des Archivs nicht einsortieren. Entpack es selbst und lade die Strecke oder das Bike einzeln hoch.');
   }
+  for (const [src, dest, merge] of moves) move(src, dest, merge);
   return placed;
 }
 

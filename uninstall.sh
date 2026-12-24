@@ -26,6 +26,7 @@ SYSCTL_FILE=/etc/sysctl.d/99-server-management.conf
 if [ -f "$SYSCTL_FILE" ] && ask "Netzwerk-Einstellungen ($SYSCTL_FILE) entfernen?"; then
   rm -f "$SYSCTL_FILE"
   sysctl --system >/dev/null 2>&1 || true
+  echo "Entfernt. Die alten Werte gelten erst wieder nach einem Neustart des Rechners (sudo reboot)."
 fi
 
 if command -v ufw >/dev/null && LANGUAGE= LC_ALL=C ufw status | grep -q "Status: active" \

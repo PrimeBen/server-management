@@ -900,7 +900,7 @@ async function upload(filePath, origName = '') {
     fs.mkdirSync(dir(), { recursive: true });
     // only the content: a pack from someone else must not replace the server program or add plugins
     for (const e of ['cfg', 'content', 'system']) {
-      if (fs.existsSync(path.join(root, e))) fs.cpSync(path.join(root, e), path.join(dir(), e), { recursive: true, force: true });
+      if (fs.existsSync(path.join(root, e))) await fs.promises.cp(path.join(root, e), path.join(dir(), e), { recursive: true, force: true }); // not cpSync: a big pack would freeze the panel
     }
 
     reapplyPanel();
