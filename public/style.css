@@ -78,6 +78,8 @@ label.check { display: flex; align-items: center; gap: 8px; color: var(--text); 
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn.primary { background: var(--text); border-color: transparent; color: var(--bg); }
 .btn.primary:hover { background: color-mix(in srgb, var(--text) 86%, var(--bg)); }
+.classes { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.classes p { flex: 0 0 100%; max-width: none; margin: 0; }
 .btn.danger { color: var(--bad); }
 .btn.danger.solid { background: var(--bad); border-color: transparent; color: var(--bg); }
 .btn.danger.solid:hover { background: color-mix(in srgb, var(--bad) 86%, var(--text)); }

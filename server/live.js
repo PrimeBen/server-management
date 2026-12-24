@@ -92,7 +92,11 @@ class LiveTiming extends UdpClient {
       case 'EVENT': s.event = { type: f[0], name: f[1], track: f[2] }; break;
       case 'SESSION': if (f[0] && f[0] !== this.lastSession) this.finish(); s.session = { name: f[0], state: f[1] }; break;
       case 'WEATHER': s.weather = { conditions: f[0], temp: f[1] }; break;
-      case 'ENTRY': Object.assign(this.rider(f[0]), { name: f[1] || `#${f[0]}`, bike: f[2] }); break;
+      case 'ENTRY': {
+        const r = Object.assign(this.rider(f[0]), { name: f[1] || `#${f[0]}`, bike: f[2] }), guid = f[5]; // num, name, bike, short name, category, GUID
+        if (guid && guid !== r.guid) { r.guid = guid; this.emit('join', r); }
+        break;
+      }
       case 'ENTRYREMOVE': { const r = s.riders[f[0]]; if (r?.laps > 0) (this.gone ??= []).push({ ...r }); delete s.riders[f[0]]; break; } // who leaves before the end still counts
       case 'DRIVERSTATUS': this.rider(f[0]).status = f[1]; break;
       // LAP is the only lap counter; BESTLAP may be the session best, so each rider's best is computed here.

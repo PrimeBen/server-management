@@ -39,7 +39,7 @@ const state = () => readJson(stateFile());
 const saveState = patch => writeJson(stateFile(), { ...state(), ...patch });
 
 const levelPath = id => `/levels/${id}/info.json`;
-const DEFAULTS = { authKey: '', name: 'BeamMP Server', description: '', map: levelPath('gridmap_v2'), maxPlayers: 8, maxCars: 1, guests: true, listed: false, modQueue: false };
+const DEFAULTS = { authKey: '', name: 'BeamMP Server', description: '', map: levelPath('gridmap_v2'), maxPlayers: 8, maxCars: 1, guests: true, listed: false, modQueue: false, logChat: true, debug: false };
 const settingsFile = () => path.join(base(), 'settings.json');
 const settings = () => ({ ...DEFAULTS, ...readJson(settingsFile()) });
 
@@ -145,7 +145,7 @@ function writeConfig() {
     AuthKey: s.authKey, Name: s.name, Description: s.description, Tags: 'Freeroam', Map: s.map, Port: PORT, IP: '::',
     MaxPlayers: s.maxPlayers, MaxCars: s.maxCars, AllowGuests: s.guests,
     Private: !s.listed || !!state().playit, // the public list would announce the server's own IP, which is unreachable behind playit
-    LogChat: true, Debug: false, InformationPacket: true, ResourceFolder: 'Resources',
+    LogChat: s.logChat, Debug: s.debug, InformationPacket: true, ResourceFolder: 'Resources',
   };
   const misc = { ImScaredOfUpdates: true, UpdateReminderTime: '30s' };
   const lines = o => Object.entries(o).map(([k, v]) => `${k} = ${JSON.stringify(v)}\n`).join(''); // JSON strings, numbers and booleans are valid TOML
@@ -239,6 +239,8 @@ function settingsFields() {
     { key: 'guests', label: 'Gäste ohne BeamMP-Konto erlauben', type: 'check', value: s.guests },
     { key: 'listed', label: 'In der öffentlichen Serverliste zeigen', type: 'check', value: s.listed, hint: 'Nur ohne playit.gg. Hinter playit zeigt die Liste eine Adresse, die nicht erreichbar ist, deshalb bleibt der Server dort privat.' },
     { key: 'modQueue', label: 'Mod-Downloads bremsen, solange jemand fährt', type: 'check', value: s.modQueue, hint: 'Dann lädt nur ein neuer Spieler gleichzeitig. Weitere bekommen eine Meldung und treten später noch mal bei.' },
+    { key: 'logChat', label: 'Chat in der Konsole mitschreiben', type: 'check', value: s.logChat },
+    { key: 'debug', label: 'Ausführliche Fehlermeldungen', type: 'check', value: s.debug, hint: 'Nur zur Fehlersuche anschalten, die Konsole wird dann sehr voll.' },
   ];
 }
 
@@ -267,7 +269,7 @@ function saveSettings(values = {}) {
   text('description', 'Beschreibung', 500);
   num('maxPlayers', 'Max. Spieler', 100);
   num('maxCars', 'Autos pro Spieler', 50);
-  for (const k of ['guests', 'listed', 'modQueue']) if (values[k] !== undefined) next[k] = String(values[k]) === 'true';
+  for (const k of ['guests', 'listed', 'modQueue', 'logChat', 'debug']) if (values[k] !== undefined) next[k] = String(values[k]) === 'true';
   if (values.map !== undefined) {
     if (!mapOptions().some(([v]) => v === values.map)) throw new Error('Unbekannte Karte');
     next.map = values.map;

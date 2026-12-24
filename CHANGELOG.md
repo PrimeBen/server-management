@@ -2,6 +2,12 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.9.1 (24.12.2026)
+
+- MX Bikes: Wer unter „Live“ über „Admin“ Admin wird, behält das auch nach einem Bike-Wechsel mit neuer Startnummer. Das Panel merkt sich dafür die GUID; unter „Live“ steht die Liste „Gemerkte Admins“ mit „Entfernen“. Nicht mit einem echten Server getestet.
+- MX Bikes: Bei „Klasse“ kannst du mehrere Klassen anhaken.
+- BeamMP: Unter „Einstellungen“ gibt es „Chat in der Konsole mitschreiben“ und „Ausführliche Fehlermeldungen“.
+
 ## 2.9.0 (24.12.2026)
 
 - MX Bikes: Neuer dritter Weg unter „Erreichbarkeit“: „Über ZeroTier“, ein virtuelles LAN ohne Portfreigabe. Jeder Mitfahrer braucht ZeroTier. Ob das Spiel den Server dort unter „Race“ → „Local“ zeigt, ist noch nicht getestet.

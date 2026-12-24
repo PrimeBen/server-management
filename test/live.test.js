@@ -32,13 +32,17 @@ test('live timing: handshake, ACK and rider data', async () => {
     if (lines[0] === 'ACK' && lines[1] === '1') acked = true;
   });
   const live = new LiveTiming(srv.address().port, 'pw');
+  const joined = [];
+  live.on('join', r => joined.push(`${r.num} ${r.guid}`));
   const state = await new Promise(r => live.on('update', r));
   await until(() => acked && live.state.riders['9']?.laps === 2);
   live.close(); srv.close();
   assert.deepEqual(seen.slice(0, 2), ['CONNECT', 'START']);
   assert.ok(acked, 'MSG must be acknowledged');
   assert.equal(state.event.track, 'Redwick');
-  assert.deepEqual(state.riders['7'], { num: '7', name: 'Ben', bike: 'KTM 450', laps: 1, last: 61234, best: 61234, lastLapAt: 60000, status: '' });
+  assert.deepEqual(state.riders['7'], { num: '7', name: 'Ben', bike: 'KTM 450', laps: 1, last: 61234, best: 61234, lastLapAt: 60000, status: '', guid: 'abc' });
+  live.apply('ENTRY', ['7', 'Ben', 'KTM 450', 'K450', 'MX1', 'abc']); // repeated: not a new join
+  assert.deepEqual(joined, ['7 abc', '9 def']);
   // second rider: the invalid (cut) lap counts but doesn't become the best lap
   assert.equal(state.riders['9'].laps, 2);
   assert.equal(state.riders['9'].best, 63000);

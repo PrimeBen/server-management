@@ -158,13 +158,20 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     // After a session command the live timing shows whether the server really switched (it confirms commands it does not carry out).
     const seen = () => { const x = game.liveState()?.session; return x ? `${x.name}/${x.state}` : null; };
     const before = action === 'session' ? seen() : null;
+    const who = action === 'makeadmin' ? game.liveState()?.riders[rider] : null; // before the wait: the number may change hands
     const via = await game.command(cmd);
-    if (action !== 'session') return { via };
+    if (who?.guid) store.save({ mxAdmins: { ...store.get().mxAdmins, [who.guid]: who.name } });
+    if (action !== 'session') return { via, saved: !!who?.guid };
     if (before === null) return { via, changed: null }; // no live data: nothing to compare with
     for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 400)); if (seen() !== before) return { via, changed: true }; }
     return { via, changed: false };
   }));
 
+  app.get('/api/admins', wrap(() => Object.entries(store.get().mxAdmins || {}).map(([guid, name]) => ({ guid, name }))));
+  app.delete('/api/admins', wrap(req => {
+    const { [String(req.query.guid)]: gone, ...rest } = store.get().mxAdmins || {};
+    store.save({ mxAdmins: rest });
+  }));
 
   // ---------- Profiles (saved copies of the server config) ----------
   const profilesDir = path.join(store.paths.data, 'profiles');

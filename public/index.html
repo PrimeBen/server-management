@@ -172,6 +172,11 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <button class="btn">Senden</button>
         </form>
         <p class="state" id="adminState" role="status"></p>
+        <div id="savedAdmins" hidden>
+          <h3>Gemerkte Admins</h3>
+          <p class="muted">Sie bekommen beim Beitreten wieder Admin, erkannt an der GUID ihres Spiels. „Entfernen“ wirkt ab dem nächsten Beitritt.</p>
+          <ul class="mods" id="adminList"></ul>
+        </div>
       </div>
 
       <h2 class="block">Ergebnisse</h2>
@@ -426,7 +431,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <h1>Auf dem Server</h1>
       <div class="pick">
         <h2>Klasse</h2>
-        <select id="category" aria-label="Klasse"></select>
+        <p class="muted">Du kannst mehrere anhaken. Ohne Haken sind alle Klassen erlaubt.</p>
+        <div id="category" class="classes" role="group" aria-label="Klasse"></div>
         <p class="state" id="bikeState" role="status"></p>
         <h2>Strecken</h2>
         <p class="muted">„Jetzt fahren“ wechselt sofort. Angehakte Strecken (bis zu 10) fährt der Server der Reihe nach.</p>

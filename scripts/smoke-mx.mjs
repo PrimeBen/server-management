@@ -216,7 +216,11 @@ await ev(`document.querySelector('[data-reach=mxbikes]').scrollIntoView()`); awa
 // ---- Auf dem Server ----
 await go('#installed', 1500); await scan(); await shot('installed-light');
 // bikes: only to update and delete; which ones are allowed is the class dropdown
-ok((await ev(`document.querySelectorAll('#category option').length`)) >= 9, 'class dropdown lists the game classes');
+ok((await ev(`document.querySelectorAll('#category input').length`)) >= 8, 'every game class has a box');
+await ev(`document.querySelectorAll('#category input:checked').forEach(c => c.click())`);
+for (const n of ['MX1 OEM', 'MX2 OEM']) await ev(`document.querySelector('#category input[value="${n}"]').click()`);
+await wait(800);
+ok((await ev(`fetch('/api/installed').then(r => r.json()).then(d => d.category)`)) === 'MX1 OEM/MX2 OEM', 'two classes saved with a slash');
 ok((await ev(`document.querySelectorAll('#bikeList input').length`)) === 0, 'no bike checkboxes');
 ok((await ev(`document.body.innerText.includes('Aus dem Spiel')`)), 'stock tracks section');
 ok((await ev(`document.querySelectorAll('#trackList input[data-track="Stock Folder Track"], #trackList input[data-track="Glen Helen"]').length`)) === 2, 'stock folder + category stock track listed');

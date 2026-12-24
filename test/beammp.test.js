@@ -25,6 +25,11 @@ test('settings: checked, written to ServerConfig.toml, the AuthKey never comes b
   bm.saveSettings({ authKey: '', description: 'x' }); // empty = keep
   const t = toml();
   for (const line of [`AuthKey = "${KEY}"`, 'Name = "Bens \\"Server\\" ä"', 'MaxPlayers = 12', 'AllowGuests = false', 'Private = false', 'Port = 30814', 'Map = "/levels/italy/info.json"']) assert.ok(t.includes(line + '\n'), line);
+  assert.match(t, /^LogChat = true$/m);
+  assert.match(t, /^Debug = false$/m);
+  bm.saveSettings({ logChat: 'false', debug: 'true' });
+  assert.match(toml(), /^LogChat = false$/m);
+  assert.match(toml(), /^Debug = true$/m);
   assert.ok(!JSON.stringify(bm.settingsFields()).includes(KEY));
   assert.match(field('maxPlayers').hint, /12 Spielern und 2 Autos .* 24–45 Mbit/);
 });

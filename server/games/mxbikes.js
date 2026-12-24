@@ -191,6 +191,10 @@ function openClients() {
   live = new LiveTiming(LIVE_PORT, s.livePassword);
   live.on('update', st => events.emit('live', st));
   live.on('connected', () => events.emit('live'));
+  // the server knows "!admin" by name or number only, so the panel remembers the GUID and grants it again on every join
+  live.on('join', r => {
+    if (Object.hasOwn(store.get().mxAdmins || {}, r.guid) && /^\d{1,4}$/.test(r.num)) command(`!admin #${r.num}`).catch(e => push(`[Panel] Admin für ${r.name} nicht vergeben: ${e.message}`));
+  });
   live.on('sessionEnd', r => events.emit('result', r)); // the Discord bot posts it
   live.on('refused', why => push(`[Panel] Live-Timing abgelehnt: ${why}`));
   admin = new RemoteAdmin(ADMIN_PORT, s.adminRemotePassword);

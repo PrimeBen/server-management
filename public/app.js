@@ -270,7 +270,7 @@ $('#skipLink').addEventListener('click', e => { e.preventDefault(); $('#main').f
 // ---------- Router ----------
 const views = {
   setup: () => loadSetup(),
-  live: () => loadResults(),
+  live: () => { loadResults(); loadSavedAdmins(); },
   server: () => { loadServer(); loadProfiles(); loadSchedule(); renderAutostart(); loadMxBackups(true); },
   mods: () => browse.rendered === browse.kind || loadBrowse(browse.kind), // coming back keeps filter, search and scroll depth
   installed: () => loadInstalled(),
@@ -780,21 +780,21 @@ function save(path, body, state) {
 }
 
 const GAME_CLASSES = ['MX1 OEM', 'MX1-2T OEM', 'MX2 OEM', 'MX2-2T OEM', 'MX3 OEM', 'MX-E OEM', 'Classic MX1 OEM', 'Classic MX2 OEM']; // spelled as the game shows them
-// The classes as the game names them. A value from an older setting stays visible until another one is picked.
+// The classes as the game names them; several go into the config with "/". None ticked = all.
+// A value from an older setting stays visible as a box until it is unticked.
 function renderClass() {
-  const cur = installed.category, single = installed.allowedBikes.length > 0;
-  const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
-  $('#category').innerHTML = (single ? '<option value="" selected disabled>Nur einzelne Bikes (alte Einstellung)</option>' : '')
-    + opt('', 'Alle Klassen', !single && !cur)
-    + GAME_CLASSES.map(n => opt(n, n, !single && cur === n)).join('')
-    + (cur && !GAME_CLASSES.includes(cur) ? opt(cur, cur, !single) : '');
+  const picked = (installed.category || '').split('/').filter(Boolean);
+  const names = [...GAME_CLASSES, ...picked.filter(n => !GAME_CLASSES.includes(n))];
+  $('#category').innerHTML = (installed.allowedBikes.length ? '<p class="muted">Zurzeit sind nur einzelne Bikes freigegeben (alte Einstellung). Ein Haken ersetzt das.</p>' : '')
+    + names.map(n => `<label class="check"><input type="checkbox" value="${esc(n)}"${picked.includes(n) ? ' checked' : ''}>${esc(n)}</label>`).join('');
 }
 $('#category').addEventListener('change', e => {
   if (switching) return renderClass();
   if (!listsLoaded) return notLoaded($('#bikeState'));
-  installed.category = e.target.value;
+  installed.category = [...$('#category').querySelectorAll('input:checked')].map(c => c.value).join('/');
+  const hadSingle = installed.allowedBikes.length > 0;
   installed.allowedBikes = []; // the class decides alone; single bikes on top of it would lock riders out
-  renderClass();
+  if (hadSingle) renderClass(); // only then: redrawing would drop the keyboard focus
   save('/api/bikes/allowed', { bikes: [], category: installed.category }, $('#bikeState'));
 });
 
@@ -1039,15 +1039,29 @@ async function adminAction(body, label) {
     if (r.via === 'console') setState($('#adminState'), `${label}: über die Konsole gesendet. Ohne Verbindung zum Remote-Admin kann das Panel nicht prüfen, ob es angekommen ist.`);
     else if (r.changed === null) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt. Das Panel sieht keine Live-Daten und kann nicht prüfen, ob die Session wechselt.`);
     else if (r.changed === false) setState($('#adminState'), `${label}: Der Server hat den Befehl bestätigt, aber die Session hat sich nicht geändert. Steht unter „Server“ → „Rennen“ der Ablauf auf „Nur freies Training“, stell ihn auf „Sessions“ und starte den Server neu. Schreib im Spiel als Admin im Chat zum Vergleich: !start race1`, 'bad');
-    else setState($('#adminState'), `${label}: vom Server bestätigt`, 'ok');
+    else setState($('#adminState'), `${label}: vom Server bestätigt${r.saved ? ', und für die nächsten Beitritte gemerkt' : ''}`, 'ok');
+    if (body.action === 'makeadmin') loadSavedAdmins();
     return true;
   } catch (e) { setState($('#adminState'), e.message, 'bad'); return false; }
 }
+async function loadSavedAdmins() {
+  const list = await api('/api/admins').catch(() => null);
+  if (!list) return;
+  $('#savedAdmins').hidden = !list.length;
+  setHTML($('#adminList'), list.map(a => `<li><span class="name">${esc(a.name)}</span><span class="cat">${esc(a.guid)}</span><button class="btn small danger" data-unadmin="${esc(a.guid)}">Entfernen</button></li>`).join(''));
+}
+$('#adminList').addEventListener('click', async e => {
+  const guid = e.target.dataset.unadmin;
+  if (!guid) return;
+  try { await api(`/api/admins?guid=${encodeURIComponent(guid)}`, { method: 'DELETE' }); }
+  catch (err) { setState($('#adminState'), err.message, 'bad'); }
+  loadSavedAdmins();
+});
 const ADMIN_LABELS = { makeadmin: 'Zum Admin machen', session: 'Session starten', trackreset: 'Strecke zurücksetzen', restart: 'Event neu starten', kick: 'Kicken', ban: 'Sperren' };
 $('#view-live').addEventListener('click', e => {
   const action = e.target.dataset.admin;
   if (!action) return;
-  const ask = { makeadmin: 'Diesem Fahrer Admin-Rechte geben? Er kann dann im Spiel kicken, sperren und Sessions starten.', ban: 'Diesen Fahrer wirklich sperren?', restart: 'Das Event wirklich neu starten?', session: 'Die laufende Session beenden und die gewählte starten?' }[action];
+  const ask = { makeadmin: 'Diesem Fahrer Admin-Rechte geben? Er kann dann im Spiel kicken, sperren und Sessions starten, und bekommt sie bei jedem Beitritt wieder.', ban: 'Diesen Fahrer wirklich sperren?', restart: 'Das Event wirklich neu starten?', session: 'Die laufende Session beenden und die gewählte starten?' }[action];
   if (ask && !confirm(ask)) return;
   if (action === 'session') setState($('#adminState'), 'Wird gesendet …');
   adminAction({ action, rider: e.target.dataset.rider, session: $('#adminSession').value }, ADMIN_LABELS[action]);
