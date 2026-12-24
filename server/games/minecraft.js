@@ -350,7 +350,13 @@ function start() {
   if (proc.status().running) throw new Error('Minecraft läuft bereits');
   if (restoring) throw new Error('Gerade wird ein Backup wiederhergestellt. Warte kurz.');
   // tar would read a world the server is writing: wait, so autostart and schedule are not lost to the daily backup
-  if (backupBusy) return backupDone.then(start);
+  if (backupBusy) {
+    const n = stops;
+    return backupDone.then(() => {
+      if (stops !== n) throw new Error('Start abgebrochen, weil Stopp gedrückt wurde');
+      return start();
+    });
+  }
   if (c.missing.length) throw new Error(`Es fehlt: ${c.missing.join(', ')}`);
   ensureServerFiles();
   const mem = resources.get('minecraft').ramMb || defaultMemory();
@@ -380,7 +386,8 @@ function jvmArgs(mem, limited, { total = os.totalmem(), free = os.freemem(), tun
 const JVM_FLAGS = ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200', '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem'];
 
 // Saving a big world can take a while; signals only after a minute.
-const stop = () => proc.stop({ stopCommand: 'stop', grace: 60000 });
+let stops = 0; // a Stop while a start waits for a backup cancels that start
+const stop = () => { stops++; return proc.stop({ stopCommand: 'stop', grace: 60000 }); };
 
 async function command(text) { proc.write(String(text).replace(/^\//, '')); }
 
@@ -534,6 +541,12 @@ async function resolve(projectId, mc) {
     let v = versionId ? await getJson(`${api.modrinth}/version/${encodeURIComponent(versionId)}`) : await newestVersion(pid, mc);
     // a pinned dependency can be a build for another Minecraft version: the server would not start with it
     if (versionId && v?.game_versions && !v.game_versions.includes(mc)) v = await newestVersion(v.project_id, mc);
+    // nor an older build over a newer one that is installed: other mods may need it
+    const have = versionId && v && readTracked()[v.project_id];
+    if (have?.versionId && have.versionId !== v.id) {
+      const cur = await getJson(`${api.modrinth}/version/${encodeURIComponent(have.versionId)}`).catch(() => null);
+      if (cur?.game_versions?.includes(mc) && cur.date_published > v.date_published) v = cur;
+    }
     if (!v) {
       if (pid === projectId) throw new Error(`Für Minecraft ${mc} gibt es keine Fabric-Version dieses Mods`);
       throw new Error(`Benötigter Mod ${pid} hat keine Version für Minecraft ${mc}`);
@@ -541,7 +554,7 @@ async function resolve(projectId, mc) {
     if (picked.has(v.project_id)) continue;
     picked.set(v.project_id, v);
     for (const d of v.dependencies || []) {
-      if (d.dependency_type !== 'required') continue;
+      if (d.dependency_type !== 'required' || (!d.project_id && !d.version_id)) continue; // only a file name: nothing to load
       if (d.project_id && picked.has(d.project_id)) continue;
       queue.push({ projectId: d.project_id, versionId: d.version_id });
     }
@@ -797,7 +810,15 @@ async function upload(filePath, origName) {
   if (zip) out = await importZip(filePath);
   else {
     const off = fs.existsSync(modPath(name + '.disabled')); // a new copy of a switched-off mod stays off, no twin
-    fs.copyFileSync(filePath, modPath(off ? name + '.disabled' : name));
+    // over a new file, not into the old one: a running server has the old jar open
+    const to = modPath(off ? name + '.disabled' : name);
+    try {
+      fs.copyFileSync(filePath, to + '.tmp');
+      fs.renameSync(to + '.tmp', to);
+    } catch (e) {
+      if (e.code !== 'EPERM') throw e; // Windows keeps a running server's jar locked
+      throw new Error(`${name} wird gerade benutzt. Stoppe zuerst den Minecraft-Server.`);
+    } finally { fs.rmSync(to + '.tmp', { force: true }); }
     out = [off ? `${name} (bleibt deaktiviert)` : name];
   }
   // recognise the new jars by hash, so they become managed; offline they simply stay "hochgeladen"
@@ -1003,6 +1024,8 @@ const dailyDue = (st, now, running) => now.getHours() >= 4 && st.lastBackupDay !
   && (running || !st.lastBackupAt || (st.lastRunAt || 0) >= st.lastBackupAt);
 
 function startDailyBackups() {
+  // a backup cut off by a restart or crash would stay on the disk, as big as the world
+  try { for (const f of fs.readdirSync(backupDir())) if (f.endsWith('.tar.gz.tmp')) fs.rmSync(path.join(backupDir(), f), { force: true }); } catch {} // no backups yet
   const tick = () => {
     if (!dailyDue(state(), new Date(), proc.status().running)) return;
     if (!worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return;

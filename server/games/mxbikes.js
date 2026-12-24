@@ -111,7 +111,17 @@ function runWineboot() {
   });
 }
 
+// Linux: xvfb-run ends before Wine does, stop() kills the rest after 5 s. A start before that would find the game port taken.
+let stoppedAt = 0, stops = 0;
 function start() {
+  const wait = process.platform === 'win32' ? 0 : stoppedAt + 5500 - Date.now();
+  if (wait > 0) {
+    const n = stops;
+    return new Promise(r => setTimeout(r, wait)).then(() => {
+      if (stops !== n) throw new Error('Start abgebrochen, weil Stopp gedrückt wurde');
+      return start();
+    });
+  }
   if (proc.status().running) throw new Error('Server läuft bereits');
   if (busy) throw new Error(`Start nicht möglich: ${busy}`);
   const s = store.get();
@@ -197,6 +207,8 @@ const liveState = () => (live ? { connected: live.connected, ...live.state } : n
 
 // SIGTERM, after 5 s SIGKILL and wineserver -k for what Wine left behind (the panel itself exits 8 s after SIGTERM).
 function stop() {
+  stops++;
+  if (proc.status().running) stoppedAt = Date.now();
   proc.stop({
     killAfter: 5000,
     killAlways: true,

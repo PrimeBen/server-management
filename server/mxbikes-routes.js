@@ -8,7 +8,6 @@ const { publicMessage } = require('./security');
 const ini = require('./ini');
 const files = require('./files');
 const mxb = require('./mxbmods');
-const { installedClass } = require('./bikeclass');
 const modsources = require('./modsources');
 const playit = require('./playit');
 const upnp = require('./upnp');
@@ -242,8 +241,6 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
         post: post || null,
       });
     }
-    // Class of a bike: the one of its mxb-mods post, else guessed from the title or file name.
-    for (const b of bikes) b.cls = installedClass(b);
     return { body: {
       tracks, bikes, stockTracks, stockSource: fromFolder ? 'folder' : 'fallback', stockFolder: stock.value.folder,
       trackPacks: modsources.groupPacks(tracks, src), bikePacks: modsources.groupPacks(bikes, src),
@@ -290,9 +287,9 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   }));
 
   app.delete('/api/mods/:kind', wrap(req => {
-    files.removeMod(modsDir(), req.params.kind, req.query.category, req.query.file);
+    files.removeMod(modsDir(), req.params.kind, req.query.category, req.query.file, { paints: true });
     if (req.params.kind === 'track') dropFromRotation(String(req.query.file || '').replace(/\.pkz$/i, ''));
-    forgetSources([String(req.query.file)]);
+    forgetSources([String(req.query.file), String(req.query.file).replace(/\.pkz$/i, '')]);
   }));
 
   // A whole pack (all files from one download), key from /api/installed.
@@ -305,10 +302,10 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const gone = pool.filter(m => key && modsources.packKey(src[m.file]) === key);
     if (!gone.length) throw new Error('Paket nicht gefunden. Lade die Seite neu.');
     for (const m of gone) {
-      files.removeMod(modsDir(), kind, m.category, m.file);
+      files.removeMod(modsDir(), kind, m.category, m.file, { paints: true });
       if (kind === 'track') dropFromRotation(m.name);
     }
-    forgetSources(gone.map(m => m.file));
+    forgetSources(gone.flatMap(m => [m.file, m.name]));
   }));
 
   function forgetSources(list) {

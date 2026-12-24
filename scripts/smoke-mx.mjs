@@ -207,11 +207,9 @@ await ev(`document.querySelector('#detail').close();window.fetch=window.__orig`)
 
 // ---- Auf dem Server ----
 await go('#installed', 1500); await scan(); await shot('installed-light');
-// bikes are grouped by class first (Bike Pack, Sonstige ...), packs stay one entry inside a class
-const bikeText = await ev(`document.querySelector('#bikeList').innerText`);
-ok(/Bike Pack\s+10 Bikes/.test(bikeText) && /Sonstige\s+4 Bikes/.test(bikeText), 'bike classes with counts: ' + JSON.stringify(bikeText.slice(0, 160)));
-const packs = await ev(`[...document.querySelectorAll('#bikeList details[data-pack] .cat')].map(e=>e.textContent.trim()).filter(t=>/Bike/.test(t))`);
-ok(packs.includes('10 Bikes') && packs.includes('2 Bikes'), 'packs "10 Bikes" and "2 Bikes" (old entries) stay single entries: ' + JSON.stringify(packs));
+// bikes: only to update and delete; which ones are allowed is the class dropdown
+ok((await ev(`document.querySelectorAll('#category option').length`)) >= 9, 'class dropdown lists the game classes');
+ok((await ev(`document.querySelectorAll('#bikeList input').length`)) === 0, 'no bike checkboxes');
 ok((await ev(`document.body.innerText.includes('Aus dem Spiel')`)), 'stock tracks section');
 ok((await ev(`document.querySelectorAll('#trackList input[data-track="Stock Folder Track"], #trackList input[data-track="Glen Helen"]').length`)) === 2, 'stock folder + category stock track listed');
 ok((await ev(`document.querySelectorAll('#trackList li.missing').length`)) === 0, 'no missing tracks (Hawkstone Park is stock)');
@@ -222,18 +220,19 @@ const n = await ev(`document.querySelectorAll('#trackList input:checked').length
 ok(n === 10, '10 tracks checked: ' + n);
 await ev(`(()=>{const c=document.querySelector('#trackList input[data-track]:not(:checked)');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}))})()`);
 ok(/10/.test(await ev(`document.querySelector('#rotState').textContent`)), '11th refused with message');
-await ev(`document.querySelector('#btnRotation').click()`); await wait(600);
+await wait(600); // saved by itself
 const r10 = fs.readFileSync(path.join(game, 'dedicated.ini'), 'latin1');
 ok((r10.match(/^track\d*\s*=/gim) || []).length === 10, 'ten track keys in ini');
 ok(/track = Hawkstone Park/.test(r10) && /track_layout = Short/.test(r10) && /track2_layout = Long/.test(r10), 'layouts followed their tracks');
-// unsaved input survives a reload triggered by a finished job (SSE job event path calls loadInstalled)
+// "Jetzt fahren": the track moves to the start, the page is locked meanwhile and free again after
 await go('#installed', 800);
-await ev(`(()=>{const c=document.querySelector('#trackList input[data-track]:not(:checked)');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#category').value='MX2 draft'})()`);
-await ev(`(()=>{const c=[...document.querySelectorAll('#trackList input:checked')].pop();c.checked=false;c.dispatchEvent(new Event('change',{bubbles:true}))})()`);
-const wasN = await ev(`document.querySelectorAll('#trackList input:checked').length`);
-await ev(`loadInstalled(true)`); await wait(600);
-ok((await ev(`document.querySelectorAll('#trackList input:checked').length`)) === wasN, 'unsaved rotation survives a background refresh');
-ok((await ev(`document.querySelector('#category').value`)) === 'MX2 draft', 'unsaved class survives a background refresh');
+await ev(`window.confirm=()=>true`);
+const next = await ev(`document.querySelectorAll('#trackList [data-now]')[1].dataset.now`);
+const locked = await ev(`(()=>{document.querySelectorAll('#trackList [data-now]')[1].click();return [...document.querySelectorAll('#trackList input[data-track], #trackList [data-now]')].every(e=>e.disabled)})()`);
+ok(locked, 'all track controls locked while switching');
+await wait(1500);
+ok(fs.readFileSync(path.join(game, 'dedicated.ini'), 'latin1').includes('\ntrack = ' + next), 'Jetzt fahren writes the track first: ' + next);
+ok((await ev(`[...document.querySelectorAll('#trackList input[data-track]')].some(e=>!e.disabled)`)), 'controls free again');
 // delete pack that the rotation uses
 await ev(`window.confirm=()=>true`);
 await go('#installed', 800);

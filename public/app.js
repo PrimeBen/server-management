@@ -520,6 +520,7 @@ function changedCfg(form) {
   return values;
 }
 
+$('#autoForm').addEventListener('input', e => { e.target.dataset.typed = '1'; });
 async function loadBasics(port) {
   const submit = $('#basicsForm [type="submit"]');
   submit.disabled = true;
@@ -528,8 +529,9 @@ async function loadBasics(port) {
     const f = $('#basicsForm');
     for (const el of f.elements) if (el.name) el.value = el.name === 'gamePort' ? port : iniGet(cfgCache.sections, el.name);
     const a = $('#autoForm');
-    if (iniGet(cfgCache.sections, 'connection.name')) a.elements.namedItem('name').value = iniGet(cfgCache.sections, 'connection.name');
-    a.elements.namedItem('password').value = iniGet(cfgCache.sections, 'connection.password');
+    if (iniGet(cfgCache.sections, 'connection.name') && !a.elements.namedItem('name').dataset.typed) a.elements.namedItem('name').value = iniGet(cfgCache.sections, 'connection.name');
+    const pw = a.elements.namedItem('password');
+    if (!pw.dataset.typed) pw.value = iniGet(cfgCache.sections, 'connection.password');
     submit.disabled = false;
     if ($('#basicsState').classList.contains('bad')) setState($('#basicsState'), '');
   } catch (e) {
@@ -546,6 +548,7 @@ $('#basicsForm').addEventListener('submit', async e => {
   try {
     const r = await post('/api/config', { values, gamePort });
     setState($('#basicsState'), r?.restart ? 'Gespeichert. Der neue Port gilt nach einem Neustart des Servers.' : 'Gespeichert', 'ok');
+    for (const el of $('#autoForm').elements) delete el.dataset.typed; // what was saved now replaces what was typed up there
     loadSetup();
   }
   catch (err) { setState($('#basicsState'), err.message, 'bad'); }
@@ -625,7 +628,7 @@ async function loadBrowse(kind) {
 }
 
 // Bike classes (same ids and order as server/bikeclass.js; the server guesses the class from the title).
-const BIKE_CLASSES = { mx1oem: 'MX1 OEM', mx1oem2t: 'MX1-2T OEM', mx2oem: 'MX2 OEM', mx2oem2t: 'MX2-2T OEM', mx3oem: 'MX3 OEM', mxeoem: 'MX-E OEM', cmx1oem: 'Classic MX1 OEM', cmx2oem: 'Classic MX2 OEM', mx1: 'MX1', mx2: 'MX2', mx3: 'MX3', c125: '125', c250: '250', c350: '350', c450: '450', c500: '500', mini: 'Minibike / Pitbike', supermoto: 'Supermoto', enduro: 'Enduro', freeride: 'Freeride', vintage: 'Vintage / Classic', electric: 'Elektro', snocross: 'Snocross', pack: 'Bike Pack', other: 'Sonstige' };
+const BIKE_CLASSES = { mx1: 'MX1', mx2: 'MX2', mx3: 'MX3', c125: '125', c250: '250', c350: '350', c450: '450', c500: '500', mini: 'Minibike / Pitbike', supermoto: 'Supermoto', enduro: 'Enduro', freeride: 'Freeride', vintage: 'Vintage / Classic', electric: 'Elektro', snocross: 'Snocross', pack: 'Bike Pack', other: 'Sonstige' };
 const clsRank = c => { const i = Object.keys(BIKE_CLASSES).indexOf(c); return i < 0 ? 99 : i; };
 const clsName = c => BIKE_CLASSES[c] || BIKE_CLASSES.other;
 function bikeChips() {
@@ -744,23 +747,52 @@ let installed = { tracks: [], bikes: [], stockTracks: [], trackPacks: [], bikePa
 let rotation = [];
 const openPacks = new Set(); // pack keys the user opened: stay open when the list is drawn again
 
-// keep: a refresh in the background (a finished install) must not throw away what is ticked or typed and not saved yet.
-let rotDirty = false;
+// keep: a refresh in the background (a finished install) must not throw away a choice that is still being saved.
+let saving = 0, edits = 0, switching = false, saveQueue = Promise.resolve();
 let listsLoaded = false; // saving an empty page would wipe rotation and allowed bikes on the server
 async function loadInstalled(keep = false) {
   for (const el of [$('#trackList'), $('#bikeList')]) if (!el.childElementCount) el.innerHTML = LOADING;
-  const prev = installed.category ?? '';
-  const ticked = new Set([...document.querySelectorAll('[data-bike]:checked')].map(c => c.dataset.bike));
-  const bikesDirty = keep && installed.bikes.length && [...document.querySelectorAll('[data-bike]')].some(c => c.checked !== installed.allowedBikes.includes(c.dataset.bike));
-  try { installed = await api('/api/installed'); }
+  let data;
+  const before = edits;
+  try { data = await api('/api/installed'); }
   catch (e) { return setState($('#rotState'), e.message, 'bad'); }
+  const mine = keep && (saving || switching || edits !== before);
+  if (mine) data = { ...data, category: installed.category, allowedBikes: installed.allowedBikes };
+  installed = data;
   listsLoaded = true;
-  if (!(keep && rotDirty)) { rotation = [...installed.rotation]; rotDirty = false; } // tracks that aren't installed stay and show as "nicht installiert"
-  if (!(keep && $('#category').value !== prev)) $('#category').value = installed.category;
-  if (bikesDirty) installed.allowedBikes = [...ticked];
+  if (!mine) rotation = [...installed.rotation]; // tracks that aren't installed stay and show as "nicht installiert"
+  renderClass();
   renderTracks();
   renderBikes();
 }
+
+// Saves run one after the other, so the last click wins.
+function save(path, body, state) {
+  saving++; edits++;
+  return (saveQueue = saveQueue.then(async () => {
+    try { await post(path, body); setState(state, 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); saving--; }
+    catch (e) { saving--; await loadInstalled(); setState(state, e.message, 'bad'); }
+  }));
+}
+
+const GAME_CLASSES = ['MX1 OEM', 'MX1-2T OEM', 'MX2 OEM', 'MX2-2T OEM', 'MX3 OEM', 'MX-E OEM', 'Classic MX1 OEM', 'Classic MX2 OEM']; // spelled as the game shows them
+// The classes as the game names them. A value from an older setting stays visible until another one is picked.
+function renderClass() {
+  const cur = installed.category, single = installed.allowedBikes.length > 0;
+  const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
+  $('#category').innerHTML = (single ? '<option value="" selected disabled>Nur einzelne Bikes (alte Einstellung)</option>' : '')
+    + opt('', 'Alle Klassen', !single && !cur)
+    + GAME_CLASSES.map(n => opt(n, n, !single && cur === n)).join('')
+    + (cur && !GAME_CLASSES.includes(cur) ? opt(cur, cur, !single) : '');
+}
+$('#category').addEventListener('change', e => {
+  if (switching) return renderClass();
+  if (!listsLoaded) return notLoaded($('#bikeState'));
+  installed.category = e.target.value;
+  installed.allowedBikes = []; // the class decides alone; single bikes on top of it would lock riders out
+  renderClass();
+  save('/api/bikes/allowed', { bikes: [], category: installed.category }, $('#bikeState'));
+});
 
 const thumb = m => m.image ? `<img class="thumb" src="${esc(m.image)}" alt="" loading="lazy">` : '<span class="thumb"></span>';
 const modExtras = (m, kind) => `
@@ -800,23 +832,26 @@ function trackInfo(n) {
 }
 
 function renderTracks() {
+  const off = switching ? ' disabled' : '';
+  const q = $('#trackQ').value.trim().toLowerCase();
+  const hit = t => !q || `${t.name} ${t.title || ''}`.toLowerCase().includes(q);
   const inRot = rotation.map(trackInfo);
-  const rest = installed.tracks.filter(t => !rotation.includes(t.name))
+  const rest = installed.tracks.filter(t => !rotation.includes(t.name) && hit(t))
     .sort((a, b) => a.category.localeCompare(b.category) || (a.pack || '').localeCompare(b.pack || '') || a.name.localeCompare(b.name));
-  const stockRest = (installed.stockTracks || []).filter(t => !rotation.includes(t.name)).map(t => ({ ...t, stock: true }));
+  const stockRest = (installed.stockTracks || []).filter(t => !rotation.includes(t.name) && hit(t)).map(t => ({ ...t, stock: true }));
   const row = (t, inPack) => {
     const pos = rotation.indexOf(t.name);
     const label = t.missing ? 'nicht installiert' : t.stock ? 'Aus dem Spiel' : '';
     return `<li${t.missing ? ' class="missing"' : ''}>
-      <input type="checkbox" data-track="${esc(t.name)}" ${pos >= 0 ? 'checked' : ''} aria-label="${esc(t.name)} in die Rotation">
-      <span class="plate plate-sm ${pos >= 0 ? '' : 'off'}">${pos >= 0 ? pos + 1 : '–'}</span>
+      <input type="checkbox" data-track="${esc(t.name)}"${off} ${pos >= 0 ? 'checked' : ''} aria-label="${esc(t.name)} in die Rotation">
+      ${pos >= 0 ? `<span class="plate plate-sm">${pos + 1}</span>` : ''}
       ${inPack ? '' : thumb(t)}
       <span class="name" title="${esc(t.file)}">${esc(inPack || t.pack ? t.name : t.title || t.name)}</span>
       ${label ? `<span class="cat">${label}</span>` : ''}
-      ${t.missing ? '' : `<button class="btn small" data-now="${esc(t.name)}">Jetzt fahren</button>`}
       ${inPack || label ? '' : modExtras(t, 'track')}
-      ${pos > 0 ? `<button class="btn small" data-up="${esc(t.name)}" aria-label="Nach oben">Hoch</button>` : ''}
-      ${inPack || label ? '' : `<button class="btn small danger" data-del="track" data-cat="${esc(t.category)}" data-file="${esc(t.file)}">Löschen</button>`}
+      ${pos > 0 ? `<button class="btn small" data-up="${esc(t.name)}"${off} aria-label="Nach oben">Hoch</button>` : ''}
+      ${inPack || label || pos >= 0 ? '' : `<button class="link" data-del="track" data-cat="${esc(t.category)}" data-file="${esc(t.file)}">Löschen</button>`}
+      ${t.missing ? '' : `<button class="btn small" data-now="${esc(t.name)}"${off}>Jetzt fahren</button>`}
     </li>`;
   };
   let restHtml = '';
@@ -824,71 +859,37 @@ function renderTracks() {
     restHtml += `<li class="group">${CAT_NAMES[cat] || cat}</li>` + withPacks(rest.filter(t => t.category === cat), installed.trackPacks || [], row, 'track');
   }
   const fb = installed.stockSource === 'fallback';
-  if (stockRest.length || installed.stockTracks?.length) restHtml += `<li class="group">${fb ? 'Aus dem Spiel (Standardstrecken)' : 'Aus dem Spiel'}</li>`
+  if (stockRest.length) restHtml += `<li class="group">${fb ? 'Aus dem Spiel (Standardstrecken)' : 'Aus dem Spiel'}</li>`
     + `<li class="muted stock-note">${fb ? 'Namen laut PiBoSo, nicht im Spielordner gefunden' : `Gefunden in: ${esc(installed.stockFolder || '')}`}</li>`
     + stockRest.map(t => row(t)).join('');
-  $('#trackList').innerHTML = inRot.length || restHtml ? inRot.map(t => row(t)).join('') + restHtml : '<li class="empty">Noch keine Strecken. Installier welche unter „Mods finden“ oder lade sie unten hoch.</li>';
+  const chosen = inRot.some(hit) ? `<li class="group">Der Server fährt (${inRot.length}/10)</li>` + inRot.filter(hit).map(t => row(t)).join('') : '';
+  $('#trackList').innerHTML = chosen + restHtml
+    || `<li class="empty">${q ? 'Keine Strecke mit diesem Namen.' : 'Noch keine Strecken. Installier welche unter „Mods finden“ oder lade sie unten hoch.'}</li>`;
+  if (q) document.querySelectorAll('#trackList details').forEach(d => { d.open = true; });
 }
+$('#trackQ').addEventListener('input', renderTracks);
 
 // "MX1OEM_2023_KTM_450_SX-F" reads and sorts like in the game: "KTM 450 SX-F 2023". The file name stays the value.
 function bikeLabel(name) {
   const m = name.match(/^MX[123E]OEM_(\d{4}|Service)_(.+)$/i);
   return m ? `${m[2].replace(/_/g, ' ')} ${m[1]}` : name;
 }
+// Which bikes are allowed is the class above; this list only updates and deletes them.
 function renderBikes() {
-  const row = (b, inPack) => `<li${b.missing ? ' class="missing"' : ''}>
-      <input type="checkbox" data-bike="${esc(b.name)}" ${installed.allowedBikes.includes(b.name) ? 'checked' : ''} aria-label="${esc(b.name)} erlauben">
+  const row = (b, inPack) => `<li>
       ${inPack ? '' : thumb(b)}
-      <span class="name" title="${esc(b.file)}">${esc(inPack || b.pack ? bikeLabel(b.name) : b.title || bikeLabel(b.name))}</span>
-      ${b.missing ? '<span class="cat">nicht unter den Mods</span>' : ''}
-      ${inPack || b.missing ? '' : modExtras(b, 'bike')}
-      ${inPack || b.missing ? '' : `<button class="btn small danger" data-del="bike" data-file="${esc(b.file)}">Löschen</button>`}
+      <span class="name" title="${esc(b.file)}">${esc(inPack ? bikeLabel(b.name) : b.title || bikeLabel(b.name))}</span>
+      ${inPack ? '' : modExtras(b, 'bike')}
+      ${inPack ? '' : `<button class="link" data-del="bike" data-file="${esc(b.file)}">Löschen</button>`}
     </li>`;
-  // allowed in the config but not installed as a mod (e.g. typed in the text editor): shown so saving keeps them
-  const missing = installed.allowedBikes.filter(n => !installed.bikes.some(b => b.name === n)).map(n => ({ name: n, file: n, missing: true }));
   const bikes = [...installed.bikes].sort((a, b) => (a.pack || '').localeCompare(b.pack || '') || bikeLabel(a.name).localeCompare(bikeLabel(b.name)));
-  // every bike under its own class, also the bikes of a pack; packs are listed once below (update, delete)
-  const groups = {};
-  for (const m of bikes) (groups[m.cls] ??= []).push(m);
-  const html = Object.keys(groups).sort((a, b) => clsRank(a) - clsRank(b)).map(c => {
-    const items = groups[c], key = 'cls:' + c;
-    const all = items.every(b => installed.allowedBikes.includes(b.name));
-    return `<li class="pack"><details data-pack="${key}" ${closedCls.has(key) ? '' : 'open'}>
-      <summary><span class="name">${esc(clsName(c))}</span><span class="cat">${items.length} ${items.length === 1 ? 'Bike' : 'Bikes'}</span>
-        <button class="btn small" data-clsall="${esc(c)}" data-on="${all ? '0' : '1'}">${all ? 'Keine' : 'Alle'}</button></summary>
-      <ul class="mods sub">${items.map(b => row(b, !!b.pack)).join('')}</ul></details></li>`;
-  }).join('');
-  const packs = (installed.bikePacks || []).map(p => {
-    const upd = bikes.find(b => b.pack === p.key && b.update && b.post);
-    return `<li>
-      ${thumb(p)}
-      <span class="name" title="${esc(p.title)}">${esc(p.title || 'Paket')}</span>
-      <span class="cat">${p.files.length} ${p.files.length === 1 ? 'Bike' : 'Bikes'}</span>
-      ${upd ? `<button class="upd" data-update="bike" data-file="${esc(upd.file)}">Update</button>` : ''}
-      ${p.link ? `<a class="cat" href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener">Für Spieler</a>` : ''}
-      <button class="btn small danger" data-delpack="bike" data-key="${esc(p.key)}" data-title="${esc(p.title)}" data-count="${p.files.length}">Löschen</button>
-    </li>`;
-  }).join('');
-  $('#bikeList').innerHTML = bikes.length || missing.length
-    ? html + missing.map(b => row(b)).join('') + (packs ? `<li class="group">Pakete</li>${packs}` : '')
-    : '<li class="empty">Keine Mod-Bikes installiert. Die Bikes aus dem Spiel sind immer erlaubt.</li>';
+  $('#bikeList').innerHTML = withPacks(bikes, installed.bikePacks || [], row, 'bike') || '<li class="empty">Keine Mod-Bikes installiert.</li>';
 }
-const closedCls = new Set(); // class groups the user folded
-$('#bikeList').addEventListener('click', e => {
-  const b = e.target.closest('[data-clsall]');
-  if (!b) return;
-  e.preventDefault(); // the button sits inside <summary>
-  const on = b.dataset.on === '1', det = b.closest('details');
-  det.querySelectorAll('[data-bike]').forEach(c => { c.checked = on; });
-  b.dataset.on = on ? '0' : '1';
-  b.textContent = on ? 'Keine' : 'Alle';
-});
 
 for (const el of [$('#trackList'), $('#bikeList')]) {
   el.addEventListener('toggle', e => {
     const key = e.target.dataset?.pack;
-    if (key?.startsWith('cls:')) e.target.open ? closedCls.delete(key) : closedCls.add(key);
-    else if (key) e.target.open ? openPacks.add(key) : openPacks.delete(key);
+    if (key && !$('#trackQ').value.trim()) e.target.open ? openPacks.add(key) : openPacks.delete(key);
   }, true); // 'toggle' does not bubble
 }
 
@@ -899,7 +900,7 @@ $('#trackList').addEventListener('change', e => {
     if (rotation.length >= 10) { e.target.checked = false; return setState($('#rotState'), 'Höchstens 10 Strecken', 'bad'); }
     rotation.push(n);
   } else rotation = rotation.filter(x => x !== n);
-  rotDirty = true;
+  save('/api/rotation', { tracks: rotation }, $('#rotState'));
   renderTracks();
 });
 
@@ -913,27 +914,31 @@ async function onListClick(e) {
   const now = e.target.dataset.now;
   if (now) {
     if (!listsLoaded) return notLoaded($('#rotState'));
-    if (!confirm(`„${now}“ jetzt fahren? Läuft der Server, startet er neu und alle Fahrer fliegen kurz raus.`)) return;
+    const out = !rotation.includes(now) && rotation.length >= 10 ? ` „${rotation[9]}“ fällt dafür aus der Rotation.` : '';
+    if (!confirm(`„${now}“ jetzt fahren? Läuft der Server, startet er neu und alle Fahrer fliegen kurz raus.${out}`)) return;
     // start of the rotation; the others keep their order behind it
     const at = rotation.indexOf(now);
     const tracks = at < 0 ? [now, ...rotation].slice(0, 10) : [...rotation.slice(at), ...rotation.slice(0, at)];
-    e.target.disabled = true;
+    switching = true; edits++; // no second change until the server is back
+    renderTracks();
     setState($('#rotState'), 'Strecke wird gewechselt …');
     try {
+      await saveQueue; // a class or track just picked is on the server before it restarts
       await post('/api/rotation', { tracks });
-      rotation = tracks; rotDirty = false;
+      rotation = tracks;
       renderTracks();
       const r = await post('/api/server/restart');
       setState($('#rotState'), r.restarted ? `Server startet mit „${now}“` : `Gespeichert. „${now}“ kommt beim nächsten Start.`, 'ok');
     } catch (err) { setState($('#rotState'), err.message, 'bad'); }
-    e.target.disabled = false;
+    switching = false;
+    renderTracks();
     return;
   }
   const up = e.target.dataset.up;
   if (up) {
     const i = rotation.indexOf(up);
     [rotation[i - 1], rotation[i]] = [rotation[i], rotation[i - 1]];
-    rotDirty = true;
+    save('/api/rotation', { tracks: rotation }, $('#rotState'));
     return renderTracks();
   }
   const pack = e.target.dataset.delpack;
@@ -958,18 +963,6 @@ $('#trackList').addEventListener('click', onListClick);
 $('#bikeList').addEventListener('click', onListClick);
 
 const notLoaded = el => setState(el, 'Die Liste ist nicht geladen, gespeichert wurde nichts. Lade die Seite neu.', 'bad');
-$('#btnRotation').addEventListener('click', async () => {
-  if (!listsLoaded) return notLoaded($('#rotState'));
-  try { await post('/api/rotation', { tracks: rotation }); rotDirty = false; setState($('#rotState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
-  catch (e) { setState($('#rotState'), e.message, 'bad'); }
-});
-$('#btnBikes').addEventListener('click', async () => {
-  if (!listsLoaded) return notLoaded($('#bikeState'));
-  const bikes = [...document.querySelectorAll('[data-bike]:checked')].map(c => c.dataset.bike);
-  try { await post('/api/bikes/allowed', { bikes, category: $('#category').value.trim() }); setState($('#bikeState'), 'Gespeichert. Gilt ab dem nächsten Start.', 'ok'); }
-  catch (e) { setState($('#bikeState'), e.message, 'bad'); }
-});
-
 $('#upKind').addEventListener('change', e => { $('#upCat').hidden = e.target.value === 'bike'; });
 onUpload('#btnModUpload', async () => {
   const f = $('#modFile').files[0];
@@ -2245,7 +2238,7 @@ function drawHistory() {
     return;
   }
   d.from = pts[0][0]; d.to = pts.at(-1)[0];
-  const names = d.games.map(id => games.find(g => g.id === id)?.name || id);
+  const names = d.games.map(id => games.find(g => g.id === id)?.name || GAME_NAMES[id] || id);
   const players = pts.map(p => [p[0], p.slice(4).some(v => v != null) ? p.slice(4).reduce((s, v) => s + (v || 0), 0) : null]);
   const pMax = Math.max(4, ...players.map(p => p[1] || 0));
   body.innerHTML = histChart('CPU', pts.map(p => [p[0], p[1]]), { max: 100, unit: ' %', fmt: v => Math.round(v) })
@@ -2333,6 +2326,7 @@ $('#btnUpdRun').addEventListener('click', async () => {
 async function boot() {
   $('#login').hidden = true;
   $('#app').hidden = false;
+  api('/api/me').then(r => { $('#chkEvery').checked = !!r.every; }).catch(() => {}); // before the login the answer is always "off"
   try { // right after an update the page reloads: say once that it worked
     if (sessionStorage.getItem('mxbp-updated')) {
       sessionStorage.removeItem('mxbp-updated');

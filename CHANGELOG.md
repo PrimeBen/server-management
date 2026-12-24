@@ -2,6 +2,17 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.8.0 (24.12.2026)
+
+- MX Bikes: Die Klasse wählst du in einem Auswahlfeld, mit den Namen aus dem Spiel.
+- MX Bikes: Die Strecken haben eine Suche, die Rotation steht oben. Alles speichert von selbst.
+- Einzelne Bikes lassen sich nicht mehr freigeben, nur ganze Klassen. Eine alte Einstellung bleibt, bis du eine Klasse wählst.
+- MX Bikes: Unter Linux konnte ein Neustart zu schnell kommen, auch über Discord. Gelöschte OEM-Bikes tauchten wieder auf; ihr Lackierungs-Ordner wird jetzt mitgelöscht, auch mit eigenen Lackierungen. „Jetzt fahren“ verliert keine Auswahl mehr.
+- Minecraft: „Stopp“ während eines Backups wurde ignoriert. Eine neue Mod konnte eine benötigte Mod zurücksetzen. Beim Welt-Import von Paper gingen Nether und End verloren. Ein Mod-Upload überschrieb eine benutzte Datei. Abgebrochene Backups blieben liegen.
+- Zeitplan: Ein Start kurz nach einem Stopp fiel aus.
+- Einrichtung: Getippter Servername und Passwort wurden manchmal überschrieben.
+- Kleinigkeiten bei Uploads, Anmelde-Haken, Verlauf, Router-Adresse und `set-password`.
+
 ## 2.7.1 (23.12.2026)
 
 - Discord-Bot: Die Beitritts-Karte zeigt bei MX Bikes den Beitritts-Link zum Kopieren (im Browser einfügen, MX Bikes vorher schließen). Anklickbar ist er nicht, Discord lässt solche Links nicht zu.

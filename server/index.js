@@ -31,7 +31,13 @@ function askHidden(prompt) {
   const bytes = []; // decoded at the end: an umlaut is two bytes
   try {
     for (;;) {
-      if (!fs.readSync(0, buf, 0, 1, null)) break;
+      let got;
+      try { got = fs.readSync(0, buf, 0, 1, null); } catch (e) {
+        if (e.code !== 'EAGAIN') throw e; // a non-blocking terminal: nothing typed yet
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        continue;
+      }
+      if (!got) break;
       const c = buf[0];
       if (c === 13 || c === 10) break;
       if (c === 3) { process.stderr.write('\n'); process.exit(1); }

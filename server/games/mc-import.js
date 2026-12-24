@@ -123,6 +123,11 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
         try {
           for (const f of [level, ...others]) rm(path.join(serverDir(), f));
           fs.renameSync(p.world, path.join(serverDir(), level));
+          // Paper and Spigot keep Nether and End in folders next to the world; here they belong inside it
+          for (const [suffix, dim] of [['_nether', 'DIM-1'], ['_the_end', 'DIM1']]) {
+            const from = path.join(p.world + suffix, dim), to = path.join(serverDir(), level, dim);
+            if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+          }
           out.world = true;
         } catch (e) {
           throw new Error(`Import fehlgeschlagen: ${e.message}${out.backup ? `. Die Welt von vorher ist im Backup „${out.backup}“ gesichert.` : ''}`);

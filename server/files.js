@@ -166,7 +166,7 @@ function placeTree(root, kind, category, modsDir, name = 'Mod') {
   // else they are invisible in the list. Readmes, pictures and system files alone don't count.
   if (!placed.length) {
     const all = entries(root);
-    const junk = /^\.|^(thumbs\.db|desktop\.ini)$|\.(txt|md|pdf|url|html?|jpe?g|png|zip|rar|7z)$/i;
+    const junk = /^\.|^(thumbs\.db|desktop\.ini)$|\.(txt|md|nfo|rtf|docx?|pdf|url|html?|jpe?g|png|gif|webp|mp4|zip|rar|7z)$/i;
     if (all.some(e => !e.isDirectory() && !junk.test(e.name))) {
       for (const e of all) move(path.join(root, e.name), path.join(target, name, e.name), true);
       placed.push(path.join(target, name));
@@ -295,11 +295,13 @@ function recoverGameSwap(base, keep) {
 }
 
 // Only plain file names inside known folders may be deleted.
-function removeMod(modsDir, kind, category, file) {
+// paints: a bike deleted by hand takes its paint folder along, else the folder is listed as a bike again. Not after an update.
+function removeMod(modsDir, kind, category, file, { paints = false } = {}) {
   if (!file || file !== path.basename(file) || file.startsWith('.')) throw new Error('Ungültiger Name');
   if (kind === 'track' && !TRACK_CATEGORIES.includes(category)) throw new Error('Ungültige Kategorie');
   const p = kind === 'track' ? path.join(modsDir, 'tracks', category, file) : path.join(modsDir, 'bikes', file);
   fs.rmSync(p, { recursive: true, force: true });
+  if (paints && kind === 'bike' && /\.pkz$/i.test(file)) fs.rmSync(p.slice(0, -4), { recursive: true, force: true });
 }
 
 module.exports = { watching, TAR, extract, move, placeTree, installFile, listInstalled, stockTracks, stockScan, STOCK_FALLBACK, removeMod, findExe, swapGameFolder, recoverGameSwap, TRACK_CATEGORIES };

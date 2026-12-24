@@ -36,6 +36,8 @@ function due(entries, now) {
 const entriesOf = id => (Array.isArray(store.get().schedule) ? store.get().schedule : []).filter(e => (e?.game || 'mxbikes') === id);
 
 function apply(s, action, running) {
+  // a start right after a stop (04:00 / 04:01) waits for a server that is still saving, instead of being dropped
+  if (action === 'start' && s.status().stopping) return void setTimeout(() => apply(s, action, s.status().running), 10000).unref();
   Promise.resolve().then(() => {
     if (action === 'start' && !running) { s.push('[Panel] Zeitplan: Server wird gestartet.'); return s.start(); }
     // stop() also when down: a crash restart may be waiting and would bring it back after the stop time

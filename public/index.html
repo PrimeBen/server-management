@@ -424,23 +424,20 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
     <!-- Auf dem Server -->
     <section id="view-installed" class="view" hidden>
       <h1>Auf dem Server</h1>
-      <div class="split">
-        <div>
-          <h2>Strecken</h2>
-          <p class="muted">Hak bis zu 10 an. Der Server fährt sie der Reihe nach.</p>
-          <ul class="mods" id="trackList"></ul>
-          <button class="btn primary" id="btnRotation">Rotation speichern</button>
-          <p class="state" id="rotState" role="status"></p>
-        </div>
-        <div>
-          <h2>Bikes</h2>
-          <p class="muted">Nichts angehakt: alle Bikes erlaubt. Sonst nur die angehakten.</p>
-          <ul class="mods" id="bikeList"></ul>
-          <label>Klasse <input id="category" placeholder="leer = Open, z. B. MX1/MX2"></label>
-          <button class="btn primary" id="btnBikes">Bikes speichern</button>
-          <p class="state" id="bikeState" role="status"></p>
-        </div>
+      <div class="pick">
+        <h2>Klasse</h2>
+        <select id="category" aria-label="Klasse"></select>
+        <p class="state" id="bikeState" role="status"></p>
+        <h2>Strecken</h2>
+        <p class="muted">„Jetzt fahren“ wechselt sofort. Angehakte Strecken (bis zu 10) fährt der Server der Reihe nach.</p>
+        <input type="search" id="trackQ" placeholder="Strecke suchen …" aria-label="Strecke suchen" autocomplete="off">
+        <p class="state" id="rotState" role="status"></p>
+        <ul class="mods" id="trackList"></ul>
       </div>
+      <details class="more block">
+        <summary>Bikes verwalten (aktualisieren, löschen)</summary>
+        <ul class="mods" id="bikeList"></ul>
+      </details>
       <details class="more block">
         <summary>Eigene Datei hochladen</summary>
         <p class="muted">Für Shop-Mods und Links, die das Panel nicht selbst laden kann (.pkz, .zip, .rar, .7z).</p>

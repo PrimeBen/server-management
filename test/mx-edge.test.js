@@ -1,4 +1,5 @@
 // Edge cases found by the MX Bikes bug hunt (scripts/smoke-mx.mjs): garbled packets, odd ini files, pack grouping.
+process.env.MXB_DATA = require('./tmp')('mxbp-edge-data-'); // the supervisor writes there: never into the real data folder
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

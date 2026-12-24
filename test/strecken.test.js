@@ -45,16 +45,6 @@ test('bike class heuristic', () => {
   assert.ok(CLASSES.some(c => c[0] === bikeClass('anything')));
 });
 
-test('bikes of an OEM pack get their own class, not the pack\'s', () => {
-  const { installedClass } = require('../server/bikeclass');
-  const post = { cls: 'pack' }, title = 'MX OEM Bike Pack';
-  const of = name => installedClass({ name, title, post });
-  const names = ['MX1OEM_2023_KTM_450_SX-F', 'MX1OEM_2023_KTM_250_SX', 'MX1OEM_2023_TM_MX_144', 'MX1OEM_2023_TM_MX_300_Fi', 'MX1OEM_2002_Kawasaki_KX250',
-    'MX2OEM_2023_Kawasaki_KX250', 'MX2OEM_2024_GasGas_MC_125', 'MX2OEM_1996_Honda_CR125', 'MX3OEM_Service_Honda_CR500AF', 'MXEOEM_2023_Stark_VARG', '2023_KTM_125_SX', 'Unbekannt'];
-  assert.deepEqual(names.map(of), ['mx1oem', 'mx1oem2t', 'mx1oem2t', 'mx1oem', 'cmx1oem', 'mx2oem', 'mx2oem2t', 'cmx2oem', 'mx3oem', 'mxeoem', 'c125', 'pack']);
-  assert.equal(installedClass({ name: 'x', post: { cls: 'enduro' } }), 'enduro');
-});
-
 test('a paint folder next to a bike\'s pkz is not a second bike', () => {
   const fs = require('fs'), path = require('path');
   const mods = require('./tmp')('mxbp-oem-');
@@ -74,4 +64,15 @@ test('packs keep one entry; its bikes share the class of their post', () => {
   const items = [{ file: 'a.pkz', cls: 'c250' }, { file: 'b.pkz', cls: 'c250' }];
   const src = { 'a.pkz': { link: 'https://mxb-mods.com/p/', url: 'u' }, 'b.pkz': { link: 'https://mxb-mods.com/p/', url: 'u' } };
   assert.equal(groupPacks(items, src).length, 1);
+});
+
+test('deleting a bike by hand takes its paint folder along, an update does not', () => {
+  const fs = require('fs'), path = require('path');
+  const { removeMod, listInstalled } = require('../server/files');
+  const mods = require('./tmp')('mxbp-paint-'), dir = path.join(mods, 'bikes');
+  for (const n of ['A', 'B']) { fs.mkdirSync(path.join(dir, n, 'paints'), { recursive: true }); fs.writeFileSync(path.join(dir, n + '.pkz'), 'x'); }
+  removeMod(mods, 'bike', null, 'A.pkz', { paints: true });
+  removeMod(mods, 'bike', null, 'B.pkz');
+  assert.ok(!fs.existsSync(path.join(dir, 'A')));
+  assert.deepEqual(listInstalled(mods).bikes.map(b => b.name), ['B']);
 });
