@@ -3,6 +3,7 @@
 // createService = connect/retry/stop, wire = config + routes, called by index.js unless MXB_DISCORD_BOT=0.
 // The token is a secret like the webhook URL: never sent back to the browser, never logged. The bot never runs console commands.
 const store = require('./store');
+const logs = require('./logs');
 const { clean } = require('./notify');
 
 const SESSIONS = ['practice', 'pre-qualify', 'qualifypractice', 'qualify', 'warmup', 'race1', 'race2'];
@@ -588,7 +589,20 @@ function createReports({ svc, getConfig = config, now = Date.now, log = m => con
     const d = rows.map((x, n) => `${n + 1}. ${clean(x.name, 40)} (#${clean(x.num, 5)}): ${x.laps} Runden${x.best ? `, beste ${lapTime(x.best)}` : ''}`).join('\n');
     await send({ embeds: [{ title: `Ergebnis ${clean(label, 40)}: ${clean(r.session?.name || 'Session', 40)}`, color: 0x5865f2, description: d, footer: { text: [r.event?.track, r.event?.name].filter(Boolean).map(t => clean(t, 40)).join(' · ') || 'Live-Timing' }, timestamp: new Date(now()).toISOString() }] });
   }
-  return { backup, race };
+  // „Problem melden“: the logs as a file into the backup channel. Unlike the reports above, a failure is told to the one who clicked.
+  async function problem(label, text) {
+    const c = getConfig(), ch = c.backupChannel || c.resultsChannel, conn = svc.live();
+    if (!conn) throw new Error('Der Discord-Bot ist nicht verbunden. Richte ihn weiter unten unter „Discord-Bot“ ein.');
+    if (!ch) throw new Error('Kein Kanal eingetragen. Trag unter „Discord-Bot“ die Kanal-ID für Backup-Meldungen ein und speichere.');
+    const name = `panel-logs-${new Date(now()).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+    try {
+      await conn.send(ch, {
+        embeds: [{ title: `Problem gemeldet: ${clean(label, 40)}`, color: 0xfaa61a, timestamp: new Date(now()).toISOString(), footer: { text: 'Passwörter und Schlüssel in der Datei sind geschwärzt' } }],
+        files: [{ attachment: Buffer.from(text, 'utf8'), name }],
+      });
+    } catch (e) { throw new Error(`Discord hat die Datei nicht angenommen: ${String(e.message).slice(0, 200)}. Der Bot braucht in dem Kanal „Nachrichten senden“, „Links einbetten“ und „Dateien anhängen“.`); }
+  }
+  return { backup, race, problem };
 }
 
 const view = (svc, installed) => {
@@ -675,6 +689,13 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     return view(svc, installed);
   }));
   app.post('/api/discord-bot/test', wrap(() => svc.test()));
+  app.post('/api/logs/report', wrap(async req => {
+    const id = String(req.body?.game || '');
+    if (id && !Object.hasOwn(GAMES, id)) throw new Error('Unbekanntes Spiel');
+    const text = logs.report({ version: require('../package.json').version, games: id ? { [id]: GAMES[id] } : GAMES });
+    await reports.problem(id ? GAMES[id].name : 'alle Spiele', text);
+    return { ok: true };
+  }));
   svc.start().catch(() => {}); // start reports its own failure
   return svc;
 }

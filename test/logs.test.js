@@ -16,17 +16,24 @@ test('logs: passwords, keys and webhook URLs are blanked, normal lines stay', ()
   assert.match(t, /Port 25565 und Spieler Ben ist beigetreten/);
 });
 
-test('logs: the download needs the login and is a text attachment', async t => {
+test('logs: „Problem melden“ needs the login and says when the bot is missing', async t => {
   const { startPanel } = require('./panel-harness');
   const p = await startPanel();
   t.after(p.stop);
-  assert.equal((await p.request('GET', '/api/logs')).status, 401);
-  const r = await p.request('GET', '/api/logs', { cookie: await p.login() });
-  assert.equal(r.status, 200);
-  assert.match(r.headers['content-disposition'], /attachment; filename="panel-logs-.*\.txt"/);
-  assert.match(r.headers['content-type'], /text\/plain/);
-  assert.match(r.text, /^Server Management \d+\.\d+\.\d+/);
-  assert.match(r.text, /===== Panel =====/);
+  assert.equal((await p.json('POST', '/api/logs/report', { game: '' })).status, 401);
+  const r = await p.json('POST', '/api/logs/report', { game: 'minecraft' }, { cookie: await p.login() });
+  assert.equal(r.status, 400);
+  assert.match(r.text, /nicht verbunden/);
+});
+
+test('logs: the report goes as a file into the backup channel', async () => {
+  const { createReports } = require('../server/discord-bot');
+  const sent = [];
+  const reports = createReports({ svc: { live: () => ({ send: async (ch, m) => sent.push([ch, m]) }) }, getConfig: () => ({ backupChannel: '', resultsChannel: '1' }) });
+  await reports.problem('Minecraft', 'zeile');
+  assert.equal(sent[0][0], '1'); // no backup channel: like the backup reports, the results channel
+  assert.equal(String(sent[0][1].files[0].attachment), 'zeile');
+  assert.match(sent[0][1].files[0].name, /^panel-logs-.*\.txt$/);
 });
 
 test('logs: JSON keys, bearer tokens and -pass arguments are blanked', () => {

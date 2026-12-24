@@ -1,5 +1,5 @@
-// "Logs herunterladen" (gear): the panel's own console output and the consoles of the games in one text file that can be sent
-// to someone. Keeps the last lines of the panel's output in memory; passwords, keys and webhook URLs are blanked out.
+// "Problem melden" (gear): the panel's own console output and the consoles of the games in one text file, posted to Discord.
+// Keeps the last lines of the panel's output in memory; passwords, keys and webhook URLs are blanked out.
 const util = require('util');
 const os = require('os');
 

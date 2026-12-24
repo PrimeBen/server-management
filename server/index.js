@@ -294,12 +294,6 @@ app.get('/api/system', wrap(async () => {
 }));
 
 const { GAMES, startGame, makeReachable } = require('./games-routes')(app, { wrap, broadcast, job, jobs, receive });
-app.get('/api/logs', (req, res) => {
-  const name = `panel-logs-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
-  res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' })
-    .send(logs.report({ version: require('../package.json').version, games: GAMES }));
-});
-
 // Discord bot: always wired, but it connects only when it is switched on in the settings and has a token (docs/discord-bot.md).
 // MXB_DISCORD_BOT=0 removes it completely (no routes, no timers).
 const discordBot = process.env.MXB_DISCORD_BOT !== '0' ? require('./discord-bot').wire(app, { wrap, GAMES, startGame }) : null;
@@ -373,7 +367,7 @@ const update = require('./update');
 update.routes(app, wrap, update.createUpdater(), shutdown);
 app.use(sec.error);
 
-// Safety net: one stray error (a bad event listener, a rejected promise nobody awaits) must not stop the panel, because systemd then also stops every game server (KillMode=control-group). It is logged and visible in "Logs herunterladen".
+// Safety net: one stray error (a bad event listener, a rejected promise nobody awaits) must not stop the panel, because systemd then also stops every game server (KillMode=control-group). It is logged and part of the file „Problem melden“ sends.
 for (const k of ['uncaughtException', 'unhandledRejection']) process.on(k, e => console.error(`[Panel] Unbehandelter Fehler (${k}): ${e?.stack || e}`));
 
 const port = Number(process.env.PORT) || store.get().panelPort;

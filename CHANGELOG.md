@@ -2,6 +2,10 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.9.4 (25.12.2026)
+
+- Zahnrad: „Problem melden“ schickt die Logs eines Spiels (oder aller) als Textdatei in den Backup-Kanal in Discord. Der Knopf ersetzt „Logs herunterladen“ und braucht den verbundenen Discord-Bot.
+
 ## 2.9.3 (25.12.2026)
 
 - Minecraft: Eine Welt in einem Unterordner (z. B. `level-name=worlds/main`) wird jetzt gesichert, wiederhergestellt und beim Import richtig abgelegt. Gewarnt wird nur noch, wenn sie außerhalb des Server-Ordners liegt.

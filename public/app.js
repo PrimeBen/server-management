@@ -2409,6 +2409,11 @@ $('#pwForm').addEventListener('submit', async e => {
     setState($('#pwState'), 'Passwort geändert. Alle anderen Geräte müssen sich neu anmelden.', 'ok');
   } catch (err) { setState($('#pwState'), err.message, 'bad'); }
 });
+onUpload('#btnReport', async () => {
+  setState($('#reportState'), 'Wird gesendet …');
+  try { await post('/api/logs/report', { game: $('#logGame').value }); setState($('#reportState'), 'Gesendet. Die Datei liegt jetzt im Backup-Kanal in Discord.', 'ok'); }
+  catch (err) { setState($('#reportState'), err.message, 'bad'); }
+});
 $('#btnLogoutOthers').addEventListener('click', async () => {
   try { await post('/api/settings/logout-others'); setState($('#sessState'), 'Alle anderen sind abgemeldet', 'ok'); }
   catch (err) { setState($('#sessState'), err.message, 'bad'); }
