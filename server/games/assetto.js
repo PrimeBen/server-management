@@ -586,6 +586,8 @@ function applyPublicPorts(p = {}) {
     changes.push(['SERVER', 'HTTP_PORT', Number(p.http)]);
   }
   saveState({ publicPorts: { ...state().publicPorts, ...p } });
+  // every port playit ever gave out: a backup that holds one was made with playit on
+  if (p.game != null) saveState({ playitPorts: [...new Set([...(state().playitPorts || []), Number(p.game)])] });
   if (readCfg() != null) patchCfg(changes);
 }
 
@@ -749,9 +751,14 @@ function installMods(root) {
   return ok.map(([sub, id, src]) => {
     const dest = contentDir(sub, id);
     // a car is replaced (no old data/ next to a new data.acd); a track is merged, so a layout add-on keeps the base track
-    if (sub === 'cars') fs.rmSync(dest, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.cpSync(src, dest, { recursive: true, filter: s => !SKIP.test(s) || fs.statSync(s).isDirectory() });
+    // the new car is complete before the old one goes (a full disk must not cost it)
+    const stage = sub === 'cars' ? fs.mkdtempSync(path.join(store.paths.tmp, 'ac-')) : '';
+    const to = stage ? path.join(stage, id) : dest;
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.cpSync(src, to, { recursive: true, filter: s => !SKIP.test(s) || fs.statSync(s).isDirectory() });
+      if (stage) move(to, dest);
+    } finally { if (stage) fs.rmSync(stage, { recursive: true, force: true }); }
     return `${sub === 'cars' ? 'Auto' : 'Strecke'}: ${id}`;
   }).concat(bad.map(([, id]) => `Übersprungen: ${id}`));
 }
@@ -918,11 +925,13 @@ const backups = require('../backups').createBackups({
     return out;
   },
   resolve: n => /^cfg\/[^/]+$/.test(n) && CFG_RE.test(n.slice(4)) ? cfgPath(n.slice(4)) : null,
-  // an old backup holds old ports: playit's come back. A backup made with playit on has lobby 0, which is not the value to return to.
-  restored: () => {
-    const { lobbyBefore } = state(), off = String(cfgGet(parsedCfg() || [], 'SERVER', 'REGISTER_TO_LOBBY')) === '0';
-    reapplyPanel();
-    if (off && lobbyBefore != null) saveState({ lobbyBefore });
+  // Ports and lobby flag as they are now. They stay while playit is used, and when the backup was made with playit on
+  // (it holds one of playit's ports); else the restored values count.
+  beforeRestore: () => parsedCfg() && ['UDP_PORT', 'TCP_PORT', 'HTTP_PORT', 'REGISTER_TO_LOBBY']
+    .map(k => ['SERVER', k, cfgGet(parsedCfg(), 'SERVER', k)]).filter(([, , v]) => v != null),
+  restored: before => {
+    if (!before) return reapplyPanel();
+    if (state().playit || (state().playitPorts || []).includes(ports().tcp)) patchCfg(before);
   },
 });
 

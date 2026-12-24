@@ -615,7 +615,7 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     return { address: cardAddress(id, g, a), link: link || '', note: zt && !info.on ? 'Nur mit ZeroTier' : '' };
   };
   const addressOf = async id => {
-    const p = await partsOf(id);
+    const p = await partsOf(id, true);
     return p && `${GAMES[id].name}: ${p.address}${p.note ? ` (${p.note})` : ''}${p.link ? `\n<${p.link}>` : ''}`;
   };
   const panelInfo = async () => {

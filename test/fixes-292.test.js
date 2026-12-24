@@ -111,3 +111,132 @@ test('a track update puts each new track in the place of its old one in the rota
   await install('u1', ['Both.pkz']);
   assert.deepEqual(rotation(), ['Both']);
 });
+
+const mcRoot = path.join(process.env.MXB_DATA, 'games', 'minecraft'), S = path.join(mcRoot, 'server');
+const freshMc = () => { fs.rmSync(mcRoot, { recursive: true, force: true }); w(path.join(mcRoot, 'state.json'), JSON.stringify({ mcVersion: '26.1', loaderVersion: '1.0.0' })); fs.mkdirSync(path.join(S, 'mods'), { recursive: true }); };
+
+test('minecraft: the whitelist switch keeps what was saved while it waited for the server', async t => {
+  freshMc();
+  w(path.join(S, 'server.properties'), 'motd=alt\nwhite-list=false\n');
+  const { status, write } = mc.proc;
+  t.after(() => Object.assign(mc.proc, { status, write }));
+  mc.proc.status = () => ({ running: true });
+  // the game writes its own memory over the file a moment after the command
+  mc.proc.write = () => setTimeout(() => fs.writeFileSync(path.join(S, 'server.properties'), 'motd=memory\nwhite-list=true\n'), 400);
+  const switched = mc.admin.setWhitelist(true);
+  await new Promise(r => setTimeout(r, 100));
+  mc.saveSettings({ motd: 'NEU' });
+  await switched;
+  const text = fs.readFileSync(path.join(S, 'server.properties'), 'utf8');
+  assert.match(text, /^motd=NEU$/m);
+  assert.match(text, /^white-list=true$/m);
+});
+
+test('minecraft: "Dateien" deletes nothing while a backup is written', async () => {
+  freshMc();
+  w(path.join(S, 'world', 'level.dat'));
+  const backup = mc.backups.create('t');
+  assert.throws(() => mc.files.remove('world'), /Backup/);
+  await backup;
+});
+
+test('minecraft: a mod removed or switched off while the check runs stays that way', async t => {
+  freshMc();
+  const M = path.join(S, 'mods'), sha = d => crypto.createHash('sha512').update(d).digest('hex');
+  w(path.join(M, 'a.jar'), 'a'); w(path.join(M, 'b.jar'), 'b');
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const srv = http.createServer(async (req, res) => {
+    const json = o => res.end(JSON.stringify(o));
+    if (req.url.startsWith('/version_files')) { await gate; return json({ [sha('a')]: { id: 'va', project_id: 'A', dependencies: [] }, [sha('b')]: { id: 'vb', project_id: 'B', dependencies: [] } }); }
+    json([]);
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const api = mc.api.modrinth;
+  t.after(() => { mc.api.modrinth = api; srv.close(); });
+  mc.api.modrinth = `http://127.0.0.1:${srv.address().port}`;
+  const check = mc.mods.check(true);
+  await new Promise(r => setTimeout(r, 100));
+  await mc.content.remove('a.jar');
+  await mc.mods.setEnabled('b.jar', false);
+  release();
+  await check;
+  const tracked = JSON.parse(fs.readFileSync(path.join(mcRoot, 'mods.json'), 'utf8'));
+  assert.equal(tracked.A, undefined);
+  assert.equal(tracked.B.disabled, true);
+});
+
+test('assetto: restoring a backup keeps playit\'s ports while playit is used, and none of them without it', async () => {
+  const ac = require('../server/games/assetto');
+  const cfg = path.join(process.env.MXB_DATA, 'games', 'assetto', 'server', 'cfg', 'server_cfg.ini');
+  const write = (port, lobby) => w(cfg, `[SERVER]\nNAME=x\nUDP_PORT=${port}\nTCP_PORT=${port}\nHTTP_PORT=8081\nREGISTER_TO_LOBBY=${lobby}\n`);
+  const read = k => new RegExp(`^${k}=(.*)$`, 'm').exec(fs.readFileSync(cfg, 'latin1'))[1].trim();
+  write(9600, 1);
+  const plain = await ac.backups.create('plain');
+  ac.applyPublicPorts({ game: 40000 }); ac.usePlayit(true);
+  const withPlayit = await ac.backups.create('playit');
+  await ac.backups.restore(plain);
+  assert.deepEqual([read('UDP_PORT'), read('REGISTER_TO_LOBBY')], ['40000', '0']);
+  ac.usePlayit(false);
+  assert.deepEqual([read('UDP_PORT'), read('REGISTER_TO_LOBBY')], ['9600', '1']);
+  await ac.backups.restore(withPlayit);
+  assert.deepEqual([read('UDP_PORT'), read('REGISTER_TO_LOBBY')], ['9600', '1']);
+  // a lobby switched off by hand is part of the backup like any other value
+  write(9700, 0);
+  const own = await ac.backups.create('own');
+  write(9600, 1);
+  await ac.backups.restore(own);
+  assert.deepEqual([read('UDP_PORT'), read('REGISTER_TO_LOBBY')], ['9700', '0']);
+});
+
+test('minecraft: a version change loads a switched-off mod again, switched off, and not one that was deleted', async t => {
+  freshMc();
+  const M = path.join(S, 'mods');
+  w(path.join(M, 'a.jar.disabled'));
+  // as the old mod check left it: off on the disk, not in mods.json
+  w(path.join(mcRoot, 'mods.json'), JSON.stringify({ A: { file: 'a.jar', title: 'A' }, B: { file: 'gone.jar', title: 'B' } }));
+  const api = { ...mc.api };
+  const srv = http.createServer((req, res) => {
+    const json = o => res.end(JSON.stringify(o));
+    if (/versions\/game/.test(req.url)) return json([{ version: '26.1', stable: true }, { version: '26.2', stable: true }]);
+    if (/versions\/(loader|installer)/.test(req.url)) return json([{ version: '1.0.0', stable: true }]);
+    if (req.url.startsWith('/fabric/')) return res.end('jar');
+    if (req.url === '/mojang') return json({ versions: [] });
+    res.statusCode = 404; res.end(); // Modrinth is away: the mods stay noted for later
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  t.after(() => { Object.assign(mc.api, api); srv.close(); });
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  Object.assign(mc.api, { fabric: `${base}/fabric`, mojang: `${base}/mojang`, modrinth: `${base}/modrinth` });
+  w(path.join(mcRoot, 'state.json'), JSON.stringify({ mcVersion: '26.1', loaderVersion: '1.0.0', javaMajor: 21, wantedVersion: '26.2' }));
+  await mc.install().catch(e => assert.match(e.message, /Fabric API fehlt/)); // Modrinth is away here
+  const state = JSON.parse(fs.readFileSync(path.join(mcRoot, 'state.json'), 'utf8'));
+  assert.deepEqual(state.pendingMods.map(m => m[0]).filter(id => id === 'A' || id === 'B'), ['A']);
+  assert.ok(state.disabledMods.includes('A'));
+});
+
+test('minecraft: a failed daily backup is not due again the same day', async t => {
+  freshMc();
+  w(path.join(S, 'world', 'level.dat'));
+  fs.rmSync(path.join(mcRoot, 'backups'), { recursive: true, force: true });
+  w(path.join(mcRoot, 'backups'), 'a file, so no backup can be written');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 24, 12) });
+  const timer = mc.startDailyBackups();
+  t.after(() => clearInterval(timer));
+  await new Promise(r => setTimeout(r, 300));
+  const state = JSON.parse(fs.readFileSync(path.join(mcRoot, 'state.json'), 'utf8'));
+  assert.equal(mc._internal.dailyDue(state, new Date(), false), false);
+});
+
+test('assetto: a car that cannot be copied leaves the old one', async t => {
+  const ac = require('../server/games/assetto');
+  const car = path.join(process.env.MXB_DATA, 'games', 'assetto', 'server', 'content', 'cars', 'x', 'data.acd');
+  w(car, 'old');
+  const src = tree(['x/data.acd']), zip = path.join(tmp('mxbp-f292c-'), 'x.zip');
+  execFileSync(files.TAR, ['-a', '-cf', zip, '-C', src, 'x']);
+  const cp = fs.cpSync;
+  t.after(() => { fs.cpSync = cp; });
+  fs.cpSync = () => { throw new Error('ENOSPC'); };
+  await assert.rejects(ac.content.upload(zip, 'x.zip'), /ENOSPC/);
+  assert.equal(fs.readFileSync(car, 'utf8'), 'old');
+});

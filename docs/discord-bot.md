@@ -21,7 +21,7 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto`, `/minecraft` und `
 | `/beammp kick <spieler>` | nur Erlaubte | wirft den Spieler mit genau diesem Namen raus |
 | `/beammp nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen |
 | `/ping` | wie Status | Ping jedes Fahrers auf dem Assetto-Server (bei BeamMP gibt es den Wert nicht, bei MX Bikes wurde keiner gefunden, Minecraft bräuchte eine Zusatz-Mod) |
-| `/<spiel> adresse` | wie Status | Adresse zum Beitreten, nie das Passwort |
+| `/<spiel> adresse` | wie Status | Adresse zum Beitreten, nie das Passwort. Läuft das Spiel über den Router, ist das deine öffentliche IP |
 | `/minecraft backup` | nur Erlaubte | legt ein Backup der Welt an |
 | `/minecraft whitelist <aktion> <name>` | nur Erlaubte | Spieler hinzufügen oder entfernen |
 | `/backup anlegen <spiel>` | nur Erlaubte | legt ein Backup an (Minecraft: Welt, MX Bikes, Assetto und BeamMP: Konfiguration); das Ergebnis geht auch in den Backup-Kanal |

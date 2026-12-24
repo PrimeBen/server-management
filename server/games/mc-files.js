@@ -8,7 +8,7 @@ const bad = () => new Error('Ungültiger Pfad');
 // Windows drops trailing dots and spaces ("..." becomes ".."), treats ":" as an alternate data stream and reserves device names.
 const winBad = p => process.platform === 'win32' && (/[:*?"<>|]|[. ]$/.test(p) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p));
 
-function create({ serverDir, proc }) {
+function create({ serverDir, proc, busy = () => false }) {
   // rel is "a/b" below the server folder; ".." and absolute paths are refused, and so is any link on the way.
   function resolve(rel) {
     const r = String(rel || '').replace(/\\/g, '/');
@@ -24,7 +24,10 @@ function create({ serverDir, proc }) {
     }
     return { abs: path.join(path.resolve(serverDir()), ...parts), parts };
   }
-  const stopped = () => { if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server'); };
+  const stopped = () => {
+    if (proc.status().running) throw new Error('Stoppe zuerst den Minecraft-Server');
+    if (busy()) throw new Error('Gerade läuft ein Backup, eine Wiederherstellung oder eine Installation. Warte kurz.');
+  };
   const cleanName = n => {
     const name = String(n || '');
     if (!name || name === '.' || name === '..' || name.length > 255 || /[\\/\0]/.test(name) || winBad(name)) throw new Error('Ungültiger Dateiname');

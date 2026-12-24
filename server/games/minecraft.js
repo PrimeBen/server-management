@@ -181,7 +181,16 @@ function patchProps(text, values) {
 }
 
 const propsFile = () => path.join(serverDir(), 'server.properties');
-const readProps = () => { try { return fs.readFileSync(propsFile(), 'utf8'); } catch { return ''; } };
+// while "whitelist on|off" runs, `held` is what the panel wants in the file: the game may overwrite it in between
+let held = null;
+const diskProps = () => { try { return fs.readFileSync(propsFile(), 'utf8'); } catch { return ''; } };
+const readProps = () => held ?? diskProps();
+function writeProps(text) {
+  const tmp = `${propsFile()}.tmp`;
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, propsFile());
+  if (held !== null) held = text;
+}
 
 const PROP_DEFAULTS = {
   motd: 'Minecraft Server', 'max-players': '10', 'online-mode': 'true', 'white-list': 'false',
@@ -193,7 +202,7 @@ function ensureServerFiles() {
   fs.writeFileSync(path.join(serverDir(), 'eula.txt'), 'eula=true\n');
   const current = parseProps(readProps());
   const missing = Object.fromEntries(Object.entries(PROP_DEFAULTS).filter(([k]) => !(k in current)));
-  fs.writeFileSync(propsFile(), patchProps(readProps(), { ...missing, 'server-port': PORT }));
+  writeProps(patchProps(readProps(), { ...missing, 'server-port': PORT }));
 }
 
 // --- lifecycle ----------------------------------------------------------
@@ -303,8 +312,8 @@ async function installFiles(onProgress = () => {}, onStep = () => {}) {
   if (change) {
     // Mods are built for one game version: the panel's own ones are loaded again for the new version below.
     const tracked = readTracked();
-    reload = [...new Map([...reload, ...Object.entries(tracked).filter(([id]) => id !== FABRIC_API).map(([id, t]) => [id, t.title || id])])];
-    const off = Object.entries(tracked).filter(([, t]) => t.disabled).map(([id]) => id);
+    reload = [...new Map([...reload, ...Object.entries(tracked).filter(([id, t]) => id !== FABRIC_API && [t.file, t.file + '.disabled'].some(f => fs.existsSync(modPath(f)))).map(([id, t]) => [id, t.title || id])])];
+    const off = Object.entries(tracked).filter(([, t]) => t.disabled || fs.existsSync(modPath(t.file + '.disabled'))).map(([id]) => id);
     saveState({ pendingMods: reload, disabledMods: [...new Set([...(before.disabledMods || []), ...off])] }); // before the jars go
     const moved = disableUploads(Object.values(tracked).map(t => t.file));
     if (moved.length) notes.push(`Hochgeladene Mods liegen jetzt in mods-deaktiviert/, weil sie wohl nicht zu ${mc} passen: ${moved.join(', ')}.`);
@@ -485,7 +494,7 @@ function saveSettings(values = {}) {
   const current = parseProps(readProps());
   const missing = Object.fromEntries(Object.entries(PROP_DEFAULTS).filter(([k]) => !(k in current)));
   // white-list defaults to true in new versions, so it is always written explicitly
-  fs.writeFileSync(propsFile(), patchProps(readProps(), { ...missing, ...props, 'server-port': PORT }));
+  writeProps(patchProps(readProps(), { ...missing, ...props, 'server-port': PORT }));
   if (Object.keys(patch).length) saveState(patch);
 }
 
@@ -726,12 +735,15 @@ async function checkMods(force = false) {
     if (ids.length) for (const pr of await getJson(`${api.modrinth}/projects?ids=${q(ids)}`)) projects[pr.id] = pr;
     await queued(async () => {
       const tracked = readTracked();
-      for (const m of mods) {
-        const v = known[m.hash];
+      const now = new Map(diskMods().map(x => [x.file, x]));
+      for (const found of mods) {
+        const m = now.get(found.file);
+        if (!m) continue; // removed meanwhile
+        const v = known[found.hash];
         const old = tracked[v?.project_id];
         if (!v || (old && old.file !== m.file && diskMods().some(x => x.file === old.file))) continue; // two jars of one mod: the first stays the managed one
         const pr = projects[v.project_id] || {};
-        tracked[v.project_id] = { ...old, file: m.file, title: pr.title || old?.title || v.name || m.file, version: v.version_number || '', versionId: v.id, hash: m.hash,
+        tracked[v.project_id] = { ...old, file: m.file, title: pr.title || old?.title || v.name || m.file, version: v.version_number || '', versionId: v.id, hash: found.hash,
           icon: pr.icon_url || old?.icon || '', description: pr.description || old?.description || '' };
         if (m.disabled) tracked[v.project_id].disabled = true; else delete tracked[v.project_id].disabled;
       }
@@ -932,8 +944,8 @@ const tar = args => new Promise((resolve, reject) =>
 // Waits for "Saved the game" after save-all, at most 15 s.
 function flushWorld() {
   return new Promise(resolve => {
-    const done = () => { clearTimeout(timer); proc.events.off('log', onLog); resolve(); };
-    const onLog = line => { if (String(line).includes('Saved the game')) done(); };
+    const done = saved => { clearTimeout(timer); proc.events.off('log', onLog); resolve(saved === true); };
+    const onLog = line => { if (String(line).includes('Saved the game')) done(true); };
     const timer = setTimeout(done, 15000);
     proc.events.on('log', onLog);
     try { proc.write('save-off'); proc.write('save-all flush'); } catch { done(); }
@@ -953,8 +965,8 @@ async function createBackupUnlocked(reason) {
   const file = path.join(backupDir(), name);
   const running = proc.status().running;
   try {
-    if (running) await flushWorld();
-    await tar(['-czf', file + '.tmp', '-C', serverDir(), ...folders.map(f => './' + f)]); // ./: a world name with a leading - is no option
+    if (running && !await flushWorld()) proc.push('[Panel] Der Server hat das Speichern nicht bestätigt. Das Backup kann unvollständig sein.');
+    await tar(['-czHf', file + '.tmp', '-C', serverDir(), ...folders.map(f => './' + f)]); // ./: a world name with a leading - is no option
     fs.renameSync(file + '.tmp', file);
   } catch (e) {
     fs.rmSync(file + '.tmp', { force: true });
@@ -1034,7 +1046,11 @@ function startDailyBackups() {
   const tick = () => {
     if (!dailyDue(state(), new Date(), proc.status().running)) return;
     if (!worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return;
-    createBackup('auto').catch(e => proc.push(`[Panel] Automatisches Backup fehlgeschlagen: ${e.message}`));
+    if (backupBusy) return; // the next tick tries again
+    createBackup('auto').catch(e => {
+      proc.push(`[Panel] Automatisches Backup fehlgeschlagen, nächster Versuch morgen: ${e.message}`);
+      try { saveState({ lastBackupDay: new Date().toDateString() }); } catch {} // not again every 10 minutes (a full disk may refuse)
+    });
   };
   const timer = setInterval(tick, 10 * 60 * 1000);
   timer.unref();
@@ -1080,18 +1096,21 @@ async function switchWhitelist(v) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   fs.mkdirSync(serverDir(), { recursive: true });
   const want = patchProps(readProps(), { 'white-list': v });
-  fs.writeFileSync(propsFile(), want);
+  writeProps(want);
   if (!proc.status().running) return;
-  proc.write(`whitelist ${v === 'true' ? 'on' : 'off'}`);
-  // shortcut: waits up to 5 s for the server's write; match its reply line if a lagging server takes longer
-  for (let i = 0; i < 50 && readProps() === want; i++) await wait(100);
-  if (readProps() === want) return; // nothing written, e.g. it was already on or off
-  await wait(300); // let it finish writing
-  fs.writeFileSync(propsFile(), want);
+  held = want;
+  try {
+    proc.write(`whitelist ${v === 'true' ? 'on' : 'off'}`);
+    // shortcut: waits up to 5 s for the server's write; match its reply line if a lagging server takes longer
+    for (let i = 0; i < 50 && diskProps() === held; i++) await wait(100);
+    if (diskProps() === held) return; // nothing written, e.g. it was already on or off
+    await wait(300); // let it finish writing
+    writeProps(held); // with whatever was saved on the page meanwhile
+  } finally { held = null; }
 }
 
 // Welt & Regeln page (own file: server/games/mc-settings.js)
-const worldPage = require('./mc-settings').create({ serverDir, readProps, parseProps, patchProps, propsFile, proc, state });
+const worldPage = require('./mc-settings').create({ serverDir, readProps, parseProps, patchProps, writeProps, proc, state });
 
 // Import from Exaroton (own file: server/games/mc-import.js). Shares the backup lock: start() refuses while the world is replaced.
 const importer = require('./mc-import').create({
@@ -1102,7 +1121,7 @@ const importer = require('./mc-import').create({
 });
 
 // Dateien page (own file: server/games/mc-files.js)
-const fileBrowser = require('./mc-files').create({ serverDir, proc });
+const fileBrowser = require('./mc-files').create({ serverDir, proc, busy: () => backupBusy || restoring || installing });
 
 module.exports = {
   id: 'minecraft',

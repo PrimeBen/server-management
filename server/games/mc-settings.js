@@ -87,7 +87,7 @@ function normValue(rule, v) {
 
 // --- files --------------------------------------------------------------
 
-function create({ serverDir, readProps, parseProps, patchProps, propsFile, proc, state }) {
+function create({ serverDir, readProps, parseProps, patchProps, writeProps, proc, state }) {
   const props = () => parseProps(readProps());
   const levelDir = () => {
     let n = path.basename(props()['level-name'] || 'world');
@@ -206,9 +206,7 @@ function create({ serverDir, readProps, parseProps, patchProps, propsFile, proc,
       }
       if (Object.keys(patch).length) {
         fs.mkdirSync(serverDir(), { recursive: true });
-        const tmp = `${propsFile()}.tmp`;
-        fs.writeFileSync(tmp, patchProps(readProps(), patch));
-        fs.renameSync(tmp, propsFile());
+        writeProps(patchProps(readProps(), patch));
         out.props = Object.keys(patch).length;
       }
     }

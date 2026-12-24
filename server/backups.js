@@ -118,11 +118,12 @@ function createBackups(game) {
           const plan = found.map(n => [n, game.resolve(n)]).filter(([, p]) => p);
           if (!plan.length) throw new Error('Im Backup ist keine Konfiguration, die ich zurückschreiben darf');
           if (game.running()) throw new Error(`Der Server wurde inzwischen gestartet (${game.label})`); // checked again right before writing
+          const before = game.beforeRestore?.();
           for (const [, p] of plan) fs.mkdirSync(path.dirname(p), { recursive: true });
           try { for (const [n, p] of plan) fs.copyFileSync(path.join(tmp, n), p + '.tmp'); } // all copied first: a full disk stops here, nothing replaced yet
           catch (e) { for (const [, p] of plan) fs.rmSync(p + '.tmp', { force: true }); throw e; }
           for (const [, p] of plan) fs.renameSync(p + '.tmp', p);
-          game.restored?.();
+          game.restored?.(before);
           return safety;
         } catch (e) { throw new Error(`Wiederherstellen fehlgeschlagen: ${e.message}${made ? `. Der Stand davor ist als ${made} gesichert.` : ''}`); }
         finally { fs.rmSync(tmp, { recursive: true, force: true }); }
