@@ -201,6 +201,15 @@ await ev(`fetch('/api/config',{method:'POST',headers:{'Content-Type':'applicatio
 await go('#live', 500); await go('#server', 1200);
 ok(/Von anderswo/.test(await valueOf('#rawCfg')), 'raw text follows a change of the file: ' + (await valueOf('#rawCfg')).slice(0, 40));
 
+// a running upload keeps its bar and message after a visit to another game
+await go('#g/minecraft/content', 1000);
+await ev(`(()=>{window.__send=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.send=function(){};const t=new DataTransfer();t.items.add(new File(['x'],'a.jar'));document.querySelector('#gFile').files=t.files;document.querySelector('#btnGUpload').click()})()`); await wait(300);
+await go('#g/assetto/content', 800);
+ok(await ev(`document.querySelector('#gProgress').hidden && !document.querySelector('#gUploadState').textContent`), 'upload bar stays with its game');
+await go('#g/minecraft/content', 800);
+ok(await ev(`!document.querySelector('#gProgress').hidden && /hochgeladen/.test(document.querySelector('#gUploadState').textContent)`), 'upload bar is back after switching games');
+await ev(`XMLHttpRequest.prototype.send=window.__send`);
+
 // ---- one-click setup sends the password only if there is one, or the user emptied the field ----
 await go('#setup', 1200);
 await ev(`window.__orig=window.fetch;window.__auto=[];window.fetch=(u,o)=>{if(String(u).includes('/api/setup/auto')){window.__auto.push(JSON.parse(o.body));return Promise.resolve(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}))}return window.__orig(u,o)}`);

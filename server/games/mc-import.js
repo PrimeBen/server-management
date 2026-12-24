@@ -122,6 +122,7 @@ function create({ serverDir, state, proc, files, worldFolders, lock, props }) {
         const [level, ...others] = worldFolders();
         try {
           for (const f of [level, ...others]) rm(path.join(serverDir(), f));
+          fs.mkdirSync(path.dirname(path.join(serverDir(), level)), { recursive: true }); // level-name may be "worlds/main"
           fs.renameSync(p.world, path.join(serverDir(), level));
           // Paper and Spigot keep Nether and End in folders next to the world; here they belong inside it
           for (const [suffix, dim] of [['_nether', 'DIM-1'], ['_the_end', 'DIM1']]) {

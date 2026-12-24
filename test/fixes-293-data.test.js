@@ -122,18 +122,28 @@ test('a missing bsdtar behind nice/ionice (exit code 127) is named', async t => 
   await assert.rejects(files.extract('x.zip', tmp('mxbp-f293x-')), /bsdtar fehlt/);
 });
 
-test('minecraft: a world in a subfolder is not skipped silently by the backup', async () => {
+test('minecraft: a world in a subfolder is backed up and restored where it is', async () => {
   const mc = require('../server/games/minecraft');
   const server = path.join(process.env.MXB_DATA, 'games', 'minecraft', 'server');
-  w(path.join(server, 'worlds', 'main', 'level.dat'));
+  const main = path.join(server, 'worlds', 'main', 'level.dat'), nether = path.join(server, 'worlds', 'main_nether', 'level.dat');
+  w(main, 'alt'); w(nether, 'hoelle'); w(path.join(server, 'worlds', 'andere', 'level.dat'), 'fremd');
   w(path.join(server, 'server.properties'), 'level-name=worlds/main\n');
-  await assert.rejects(mc.backups.create('hand'), /Unterordner/);
-  w(path.join(server, 'server.properties'), 'level-name=world/\n');
-  await assert.rejects(mc.backups.create('hand'), /noch keine Welt/);
-  w(path.join(server, 'server.properties'), 'level-name=world\n');
-  w(path.join(server, 'world', 'level.dat'));
   const name = await mc.backups.create('hand');
-  w(path.join(server, 'main', 'level.dat'));
+  w(main, 'neu');
+  await mc.backups.restore(name);
+  assert.equal(fs.readFileSync(main, 'utf8'), 'alt');
+  assert.equal(fs.readFileSync(nether, 'utf8'), 'hoelle');
+  assert.equal(fs.readFileSync(path.join(server, 'worlds', 'andere', 'level.dat'), 'utf8'), 'fremd');
+  // back under a flat name, and from there under the subfolder again
+  w(path.join(server, 'server.properties'), 'level-name=world\n');
+  await mc.backups.restore(name);
+  assert.equal(fs.readFileSync(path.join(server, 'world', 'level.dat'), 'utf8'), 'alt');
+  const flat = await mc.backups.create('hand');
   w(path.join(server, 'server.properties'), 'level-name=worlds/main\n');
-  await mc.backups.restore(name); // a warning, no block
+  w(main, 'neu');
+  await mc.backups.restore(flat);
+  assert.equal(fs.readFileSync(main, 'utf8'), 'alt');
+  // outside the server folder: still refused
+  w(path.join(server, 'server.properties'), 'level-name=../draussen\n');
+  await assert.rejects(mc.backups.create('hand'), /nicht in einen Ordner/);
 });

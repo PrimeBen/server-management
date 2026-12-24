@@ -922,17 +922,36 @@ proc.events.on('status', () => { try { saveState({ lastRunAt: Date.now() }); } c
 let backupBusy = false, backupDone = null;
 let restoring = false; // start() must not run while the world folders are being replaced
 
+// level-name as a path below the server folder ("world", "worlds/main"), '' when it points at it or outside:
+// restore deletes these folders, so never the server folder or anything above.
+function levelPath() {
+  const rel = path.relative(serverDir(), path.resolve(serverDir(), parseProps(readProps())['level-name'] || 'world'));
+  return path.isAbsolute(rel) || rel.split(path.sep)[0] === '..' ? '' : rel.split(path.sep).join('/');
+}
+
 function worldFolders() {
-  let level = path.basename(parseProps(readProps())['level-name'] || 'world');
-  if (level === '.' || level === '..') level = 'world'; // restore deletes these folders: never the server dir or above
+  const level = levelPath() || 'world';
   return [level, `${level}_nether`, `${level}_the_end`];
 }
 
-// The panel only knows a world folder directly in the server folder (a restore could not put others back).
 function levelWarning() {
-  const level = parseProps(readProps())['level-name'] || 'world';
-  if (['.', '..'].includes(level) || path.resolve(serverDir(), level) === path.join(serverDir(), worldFolders()[0])) return '';
-  return `Achtung: level-name „${level}“ liegt in einem Unterordner, diese Welt sichert das Panel nicht. Verschiebe die Welt direkt in den Server-Ordner und trag in server.properties nur den Ordnernamen ein.`;
+  if (levelPath()) return '';
+  return `Achtung: level-name „${parseProps(readProps())['level-name']}“ zeigt nicht in einen Ordner im Server-Ordner, diese Welt sichert das Panel nicht. Verschiebe die Welt in den Server-Ordner und trag in server.properties nur den Ordnernamen ein.`;
+}
+
+// The folder of an unpacked backup that holds the world folders: the parent of the shallowest level.dat.
+function worldBase(root) {
+  for (let level = [root]; level.length;) {
+    const next = [];
+    for (const d of level) for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const full = path.join(d, e.name);
+      if (fs.existsSync(path.join(full, 'level.dat'))) return d;
+      next.push(full);
+    }
+    level = next;
+  }
+  return root;
 }
 
 function listBackups() {
@@ -1029,7 +1048,8 @@ const restoreBackupLocked = name => locked(async () => {
     rm(tmp);
     try {
       await files.extract(file, tmp, { links: 'inside' }).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
-      const entries = fs.readdirSync(tmp);
+      const base = worldBase(tmp);
+      const entries = fs.readdirSync(base);
       if (!entries.length) throw new Error('Das Backup ist leer');
       // a backup made under another level-name comes back under the current one, else the server makes a new world
       const current = worldFolders();
@@ -1038,7 +1058,8 @@ const restoreBackupLocked = name => locked(async () => {
       for (const e of entries) {
         const to = e.startsWith(old) ? current[0] + e.slice(old.length) : e;
         rm(path.join(serverDir(), to));
-        fs.renameSync(path.join(tmp, e), path.join(serverDir(), to));
+        fs.mkdirSync(path.dirname(path.join(serverDir(), to)), { recursive: true });
+        fs.renameSync(path.join(base, e), path.join(serverDir(), to));
       }
     } catch (e) {
       throw new Error(`Wiederherstellen fehlgeschlagen: ${e.message}${safety ? `. Die Welt von vorher ist im Backup „${safety}“ gesichert.` : ''}`);

@@ -2,6 +2,11 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.9.3 (25.12.2026)
+
+- Minecraft: Eine Welt in einem Unterordner (z. B. `level-name=worlds/main`) wird jetzt gesichert, wiederhergestellt und beim Import richtig abgelegt. Gewarnt wird nur noch, wenn sie außerhalb des Server-Ordners liegt.
+- Uploads: Nach einem Wechsel zu einem anderen Spiel und zurück sind Ladebalken und Text wieder da.
+
 ## 2.9.2 (24.12.2026)
 
 - Mods: Beim Installieren konnten Dateien verloren gehen, etwa bei Strecken in Kategorie-Ordnern oder neben Reifen. Ein abgelehntes Archiv lässt den Mod-Ordner jetzt unverändert.

@@ -73,6 +73,13 @@ function onUpload(sel, run) {
   });
 }
 
+// The bar remembers whose upload it shows, so it comes back after a visit to another game.
+function uploadNote(bar, state, game, msg) {
+  Object.assign($(bar).dataset, { game, msg });
+  if (game === gShown) setState($(state), msg);
+}
+const uploadDone = bar => { delete $(bar).dataset.game; $(bar).hidden = true; };
+
 // ---------- Login ----------
 function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#loginPw').focus(); }
 
@@ -1288,16 +1295,20 @@ function selectGame(id) {
 }
 let gShown = ''; // the game the page is built for; it stays while an MX Bikes page is open
 // Picked files, messages and the autostart boxes belong to one game.
-function resetGamePage() {
+function resetGamePage(id) {
   for (const s of ['#gState', '#gUploadState', '#gContentState', '#gAdminState', '#gBackupState', '#gSearchState', '#luState', '#mmState', '#fState']) setState($(s), '');
   for (const s of ['#gFile', '#fFile']) $(s).value = '';
-  for (const s of ['#gProgress', '#fProgress']) $(s).hidden = true;
+  for (const [bar, state] of [['#gProgress', '#gUploadState'], ['#fProgress', '#fState']]) {
+    const mine = $(bar).dataset.game === id; // an upload of this game is still running
+    $(bar).hidden = !mine;
+    if (mine) setState($(state), $(bar).dataset.msg);
+  }
   const a = $('[data-autostart="game"]');
   a.innerHTML = '';
   a.onchange = null;
 }
 function routeGame(id, sec) {
-  if (id !== gShown) { resetGamePage(); gShown = id; }
+  if (id !== gShown) { resetGamePage(id); gShown = id; }
   selectGame(id);
   setGearCurrent(false);
   const g = games.find(x => x.id === id);
@@ -1551,12 +1562,12 @@ $('#gContent').addEventListener('click', async e => {
 onUpload('#btnGUpload', async () => {
   const picked = [...$('#gFile').files];
   if (!picked.length) return setState($('#gUploadState'), 'Erst eine Datei auswählen', 'bad');
-  setState($('#gUploadState'), 'Wird hochgeladen …');
   const game = currentGame; // switching games meanwhile must not redirect the remaining files
+  uploadNote('#gProgress', '#gUploadState', game, 'Wird hochgeladen …');
   try {
     const r = [];
     for (const file of picked) { // Minecraft: several .jar or .zip files, one after the other
-      if (picked.length > 1 && game === gShown) setState($('#gUploadState'), `Wird hochgeladen: ${file.name} (${r.length + 1} von ${picked.length}) …`);
+      if (picked.length > 1) uploadNote('#gProgress', '#gUploadState', game, `Wird hochgeladen: ${file.name} (${r.length + 1} von ${picked.length}) …`);
       const sent = upload(`/api/g/${game}/upload?name=${encodeURIComponent(file.name)}`, file, $('#gProgress'));
       $('#gProgress').hidden = game !== gShown;
       const got = await sent;
@@ -1567,6 +1578,7 @@ onUpload('#btnGUpload', async () => {
     loadGame(false, 'content');
   }
   catch (e) { if (game === gShown) setState($('#gUploadState'), e.message, 'bad'); }
+  finally { uploadDone('#gProgress'); }
 });
 
 // ---------- Minecraft: Dateien ----------
@@ -1602,7 +1614,7 @@ onUpload('#btnFUpload', async () => {
   const game = currentGame, dir = fPath; // where it was started, also if the user clicks elsewhere
   try {
     for (const [i, f] of picked.entries()) {
-      if (game === gShown) setState($('#fState'), `Wird hochgeladen: ${f.name}${picked.length > 1 ? ` (${i + 1} von ${picked.length})` : ''} …`);
+      uploadNote('#fProgress', '#fState', game, `Wird hochgeladen: ${f.name}${picked.length > 1 ? ` (${i + 1} von ${picked.length})` : ''} …`);
       const sent = upload(`/api/g/${game}/files?path=${encodeURIComponent(dir)}&name=${encodeURIComponent(f.name)}`, f, $('#fProgress'));
       $('#fProgress').hidden = game !== gShown;
       await sent;
@@ -1612,6 +1624,7 @@ onUpload('#btnFUpload', async () => {
     setState($('#fState'), picked.length > 1 ? `${picked.length} Dateien hochgeladen` : `„${picked[0].name}“ hochgeladen`, 'ok');
     loadFiles(fPath);
   } catch (err) { if (game === gShown) setState($('#fState'), err.message, 'bad'); }
+  finally { uploadDone('#fProgress'); }
 });
 $('#btnFMkdir').addEventListener('click', async () => {
   const name = prompt('Name des neuen Ordners:');

@@ -90,9 +90,8 @@ function normValue(rule, v) {
 function create({ serverDir, readProps, parseProps, patchProps, writeProps, proc, state }) {
   const props = () => parseProps(readProps());
   const levelDir = () => {
-    let n = path.basename(props()['level-name'] || 'world');
-    if (n === '.' || n === '..') n = 'world';
-    return path.join(serverDir(), n);
+    const dir = path.resolve(serverDir(), props()['level-name'] || 'world'), rel = path.relative(serverDir(), dir);
+    return !rel || path.isAbsolute(rel) || rel.split(path.sep)[0] === '..' ? path.join(serverDir(), 'world') : dir; // as worldFolders()
   };
   const tryNbt = f => { try { return parseNbt(fs.readFileSync(f)); } catch { return null; } };
   const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
