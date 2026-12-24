@@ -62,12 +62,12 @@ const PRIVATE = /^(0\.|169\.254\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\
 
 const NAME = 'MX Bikes Server'; // description of the panel's forwardings
 const ofPort = (port, proto) => ({ NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto });
-// The forwarding for a port as the router reports it, null when there is none.
+// The forwarding for a port as the router reports it, null when there is none, undefined when the router does not say.
 async function entry(svc, port, proto) {
   try {
     const xml = await soap(svc, 'GetSpecificPortMappingEntry', ofPort(port, proto));
     return { client: xml.match(/<NewInternalClient>([^<]+)</)?.[1] || '', name: xml.match(/<NewPortMappingDescription>([^<]*)</)?.[1] || '' };
-  } catch { return null; }
+  } catch (e) { return e.code === '714' ? null : undefined; }
 }
 // Forwards to this machine under another name: the user made it, the panel neither changes nor removes it.
 const byHand = (e, client) => !!e && e.client === client && !!e.name && e.name !== NAME;
@@ -81,6 +81,8 @@ async function openPort(port, target, protos = ['UDP', 'TCP']) {
     for (const proto of protos) {
       const before = await entry(svc, port, proto);
       if (byHand(before, client)) { manual.push(proto); continue; }
+      // some routers overwrite instead of refusing: another device's named forwarding is left alone
+      if (before?.client && before.client !== client && before.name && before.name !== NAME) throw new Error(`Der Port ist schon an ein anderes Gerät (${before.client}) vergeben`);
       const args = lease => ({
         ...ofPort(port, proto), NewInternalPort: port,
         NewInternalClient: client, NewEnabled: 1, NewPortMappingDescription: NAME, NewLeaseDuration: lease,
@@ -88,7 +90,7 @@ async function openPort(port, target, protos = ['UDP', 'TCP']) {
       // Permanent first; some routers only take timed leases (renewed daily and at every server start).
       try { await soap(svc, 'AddPortMapping', args(0)); }
       catch { await soap(svc, 'AddPortMapping', args(604800)); }
-      if (!before) added.push(proto);
+      if (before === null) added.push(proto); // unknown (undefined) is never taken back
     }
     const check = await soap(svc, 'GetSpecificPortMappingEntry', ofPort(port, protos[0]));
     const mapped = check.match(/<NewInternalClient>([^<]+)</)?.[1];

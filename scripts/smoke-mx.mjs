@@ -195,6 +195,12 @@ ok((await valueOf(EVENT)) === 'nur getippt' && (await valueOf('#rawCfg')) === 'r
 await ev(`window.confirm=()=>true;document.querySelector('#mxBackups [data-restore]').click()`); await wait(1500);
 ok((await valueOf(EVENT)) === 'Abend Rennen' && /Abend Rennen/.test(await valueOf('#rawCfg')), 'restore refills form and raw text: ' + await valueOf(EVENT));
 
+// typed raw text is dropped once the file behind it changed, else saving it would undo that change
+await type('#rawCfg', 'alt getippt');
+await ev(`fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:{'event.name':'Von anderswo'}})})`); await wait(500);
+await go('#live', 500); await go('#server', 1200);
+ok(/Von anderswo/.test(await valueOf('#rawCfg')), 'raw text follows a change of the file: ' + (await valueOf('#rawCfg')).slice(0, 40));
+
 // ---- one-click setup sends the password only if there is one, or the user emptied the field ----
 await go('#setup', 1200);
 await ev(`window.__orig=window.fetch;window.__auto=[];window.fetch=(u,o)=>{if(String(u).includes('/api/setup/auto')){window.__auto.push(JSON.parse(o.body));return Promise.resolve(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}))}return window.__orig(u,o)}`);

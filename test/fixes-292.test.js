@@ -38,6 +38,15 @@ test('archives with leftovers: nothing bogus is installed, and nothing is droppe
   assert.deepEqual(place(fresh(), ['mods/bikes/B/model.edf', 'mods/rider/x.cfg'], 'bike'), ['bikes/B']);
   assert.deepEqual(place(fresh(), ['Foo/Foo.pkz', 'Foo/extra.ini']), ['tracks/motocross/Foo.pkz']);
   assert.deepEqual(place(fresh(), ['motocross/One/a.trh', 'motocross/info.ini']), ['tracks/motocross/One']);
+  // a track that is named like a category stays whole, extras and a second folder for one place are left out
+  const mods = fresh();
+  place(mods, ['Enduro/terrain.hmp', 'Enduro/textures/x.tga']);
+  assert.deepEqual(installed(mods), ['tracks/motocross/Enduro/terrain.hmp', 'tracks/motocross/Enduro/textures/x.tga']);
+  const two = fresh();
+  place(two, ['tracks/motocross/Foo/real.hmp', 'Foo/extra.ini', 'Source/model.fbx']);
+  assert.deepEqual(installed(two), ['tracks/motocross/Foo/real.hmp']);
+  assert.deepEqual(place(fresh(), ['Foo.pkz', 'Foo/extra.ini']), ['tracks/motocross/Foo.pkz']);
+  assert.deepEqual(place(fresh(), ['Pack/tracks/supercross/X/t.hmp', 'Pack/settings.ini']), ['tracks/supercross/X']);
   assert.throws(() => place(fresh(), ['Wrap/tyres/T1/t.tyre', 'Wrap/MyBike/model.edf'], 'bike'), /nicht einsortieren/);
 });
 
@@ -109,6 +118,9 @@ test('a track update puts each new track in the place of its old one in the rota
   await install('u1', ['One_v1.pkz', 'Two_v1.pkz']);
   await routes['post /api/rotation']({ body: { tracks: ['One_v1', 'Two_v1'] } });
   await install('u1', ['Both.pkz']);
+  assert.deepEqual(rotation(), ['Both']);
+  // the update changes the format, not the name (.pkz <-> folder): it stays
+  await install('u1', ['Both/Both.ini']);
   assert.deepEqual(rotation(), ['Both']);
 });
 

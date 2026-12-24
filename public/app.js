@@ -603,7 +603,9 @@ async function loadServer() {
         el.value = v;
       }
     }
-    if (!$('#rawCfg').dataset.typed) $('#rawCfg').value = cfgCache.raw;
+    // typed text stays only while the file behind it is unchanged, else saving it would undo the newer change
+    const raw = $('#rawCfg');
+    if (!raw.dataset.typed || raw.dataset.base !== cfgCache.raw) { raw.value = raw.dataset.base = cfgCache.raw; delete raw.dataset.typed; }
     if ($('#cfgState').textContent.startsWith('Konfiguration nicht geladen')) setState($('#cfgState'), '');
     showRaceLength();
     cfgSaveEnabled(true);
@@ -1287,10 +1289,9 @@ function selectGame(id) {
 let gShown = ''; // the game the page is built for; it stays while an MX Bikes page is open
 // Picked files, messages and the autostart boxes belong to one game.
 function resetGamePage() {
-  for (const s of ['#gState', '#gUploadState', '#gContentState', '#gAdminState', '#gBackupState', '#gSearchState', '#luState', '#mmState', '#fState', '#impState']) setState($(s), '');
-  for (const s of ['#gFile', '#fFile', '#impFile']) $(s).value = '';
-  for (const s of ['#gProgress', '#fProgress', '#impProgress']) $(s).hidden = true;
-  impReset();
+  for (const s of ['#gState', '#gUploadState', '#gContentState', '#gAdminState', '#gBackupState', '#gSearchState', '#luState', '#mmState', '#fState']) setState($(s), '');
+  for (const s of ['#gFile', '#fFile']) $(s).value = '';
+  for (const s of ['#gProgress', '#fProgress']) $(s).hidden = true;
   const a = $('[data-autostart="game"]');
   a.innerHTML = '';
   a.onchange = null;
@@ -1629,7 +1630,6 @@ onUpload('#btnImpCheck', async () => {
   const game = currentGame;
   try {
     const r = await upload(`/api/g/${game}/import?name=${encodeURIComponent(file.name)}`, file, $('#impProgress'));
-    if (game !== gShown) return;
     const box = (key, on, text) => `<label><input type="checkbox" id="${key}" ${on ? 'checked' : 'disabled'}> ${text}</label>`;
     setHTML($('#impResult'), `<p>${box('impWorld', r.world, r.world ? `Welt ersetzen${r.world.version ? ` (Minecraft ${esc(r.world.version)})` : ''}. Von der jetzigen Welt macht das Panel vorher ein Backup.` : 'Keine Welt in der ZIP')}</p>
       <p>${box('impCfg', r.configs, r.configs ? `${r.configs.count} Config-Dateien kopieren. Gleich benannte Dateien werden überschrieben.` : 'Kein Ordner „config“ in der ZIP')}</p>
@@ -1638,7 +1638,7 @@ onUpload('#btnImpCheck', async () => {
       <div class="row"><button class="btn primary" type="button" id="btnImpApply">Importieren</button> <button class="btn" type="button" id="btnImpCancel">Abbrechen</button></div>`);
     $('#impResult').hidden = false;
     setState($('#impState'), '');
-  } catch (e) { if (game === gShown) setState($('#impState'), e.message, 'bad'); }
+  } catch (e) { setState($('#impState'), e.message, 'bad'); }
 });
 $('#impResult').addEventListener('click', async e => {
   if (e.target.id === 'btnImpCancel') {
@@ -1654,11 +1654,10 @@ $('#impResult').addEventListener('click', async e => {
   const game = currentGame;
   try {
     const r = await post(`/api/g/${game}/import/apply`, { world, configs, server });
-    if (game !== gShown) return;
     impReset();
     if (gSec === 'files') loadFiles(fPath);
     setState($('#impState'), `Fertig: ${[r.world ? 'Welt ersetzt' : '', r.configs ? `${r.configs} Config-Dateien kopiert` : '', r.server.length ? `${r.server.join(', ')} übernommen` : ''].filter(Boolean).join(', ')}.${r.backup ? ` Die alte Welt ist im Backup „${r.backup}“.` : ''} Starte den Server neu, damit die Configs gelten.`, 'ok');
-  } catch (err) { e.target.disabled = false; if (game === gShown) setState($('#impState'), err.message, 'bad'); }
+  } catch (err) { e.target.disabled = false; setState($('#impState'), err.message, 'bad'); }
 });
 
 // ---------- Minecraft: Mods-Panel und Versionswahl ----------
@@ -1750,7 +1749,7 @@ $('#mmList').addEventListener('click', async e => {
     const note = d.mm === 'toggle' ? 'Gilt ab dem nächsten Start des Servers' : 'Erledigt';
     setState($('#mmState'), note, 'ok');
     loadMcMods(true, false, note);
-    if (d.mm === 'remove') gSearch(); // the cards there would still say "Installiert"
+    if (d.mm === 'remove' && currentGame === 'minecraft') gSearch(); // the cards there would still say "Installiert"
   } catch (err) { setState($('#mmState'), err.message, 'bad'); }
 });
 

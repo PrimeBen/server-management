@@ -329,7 +329,8 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     await closing;
     // the game port changed since it was forwarded: the old forwarding goes (kept in the record if that fails)
     for (const [port, protos] of Object.entries(store.get().upnpMapped?.[g.id] || {})) {
-      if (!byPort[port]) await upnp.closePort(Number(port), undefined, protos).catch(e => { opened[port] = protos; console.error(`Portfreigabe ${port} entfernen: ${e.message}`); });
+      const taken = Object.entries(store.get().upnpMapped).some(([id, m]) => id !== g.id && m[port]); // another game's now
+      if (!byPort[port] && !taken) await upnp.closePort(Number(port), undefined, protos).catch(e => { opened[port] = protos; console.error(`Portfreigabe ${port} entfernen: ${e.message}`); });
     }
     try {
       for (const [port, protos] of Object.entries(byPort)) {

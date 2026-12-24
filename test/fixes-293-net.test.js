@@ -18,7 +18,7 @@ const { openPort, closePort } = upnp; // the real ones: stubbed further down
 const listen = srv => new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 
 // A router in miniature: table of forwardings, TCP can be refused.
-async function fakeRouter(table = {}, { refuse } = {}) {
+async function fakeRouter(table = {}, { refuse, mute, client = '127.0.0.1' } = {}) {
   const web = http.createServer((req, res) => {
     let body = '';
     req.on('data', d => { body += d; });
@@ -32,8 +32,9 @@ async function fakeRouter(table = {}, { refuse } = {}) {
         table[key] = body.match(/<NewPortMappingDescription>([^<]*)</)[1];
       } else if (action === 'DeletePortMapping') delete table[key];
       else if (action === 'GetSpecificPortMappingEntry') {
+        if (mute) { res.statusCode = 401; return res.end(); } // cannot be asked
         if (!(key in table)) return fault();
-        return res.end(`<r><NewInternalClient>127.0.0.1</NewInternalClient><NewPortMappingDescription>${table[key]}</NewPortMappingDescription></r>`);
+        return res.end(`<r><NewInternalClient>${client}</NewInternalClient><NewPortMappingDescription>${table[key]}</NewPortMappingDescription></r>`);
       }
       res.end('<ok/>');
     });
@@ -64,6 +65,17 @@ test('26: a forwarding made by hand is neither changed nor removed', async () =>
     await closePort(54210, r.target);
     assert.deepEqual(r.table, { '54210/UDP': 'Mein Server' });
   } finally { r.close(); }
+});
+
+test('a router that cannot be asked keeps the forwarding; another device\'s is not overwritten', async () => {
+  const mute = await fakeRouter({}, { mute: true });
+  const other = await fakeRouter({ '54210/UDP': 'NAS' }, { client: '192.168.1.9' });
+  try {
+    await assert.rejects(openPort(54210, mute.target));
+    assert.deepEqual(Object.keys(mute.table), ['54210/UDP', '54210/TCP']);
+    await assert.rejects(openPort(54210, other.target), /anderes Gerät/);
+    assert.deepEqual(other.table, { '54210/UDP': 'NAS' });
+  } finally { mute.close(); other.close(); }
 });
 
 // ---------- games-routes with a stubbed router ----------

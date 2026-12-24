@@ -131,10 +131,15 @@ const sorts = (dir, depth = 0) => entries(dir).some(e => {
   const full = path.join(dir, e.name), lower = e.name.toLowerCase();
   return ['tyres', 'bikes', 'tracks'].includes(lower) || isCategory(full, lower) || (depth < 4 && sorts(full, depth + 1));
 });
-const isCategory = (dir, lower, taken) => TRACK_CATEGORIES.includes(lower) && entries(dir).some(t => {
-  const f = path.join(dir, t.name);
-  return t.isDirectory() && !taken?.has(f) && hasContent(f, taken);
-});
+// (a track that only happens to be named "Enduro" has files of its own next to its folders and stays one)
+const isCategory = (dir, lower, taken) => TRACK_CATEGORIES.includes(lower)
+  && !entries(dir).some(t => !t.isDirectory() && !JUNK.test(t.name) && !/\.(ini|pkz)$/i.test(t.name))
+  && entries(dir).some(t => {
+    const f = path.join(dir, t.name);
+    return t.isDirectory() && !taken?.has(f) && hasContent(f, taken);
+  });
+// folders that come along in an archive but are no mod of their own
+const EXTRA = /^(sources?|src|extras?|docs?|templates?|backups?|screenshots?|bonus|optional)$/i;
 
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
 // The moves are only planned at first: an archive that is refused must leave mods/ as it was.
@@ -205,11 +210,16 @@ function placeTree(root, kind, category, modsDir, name = 'Mod') {
   } else {
     for (const e of left(root)) {
       const full = path.join(root, e.name);
-      if (e.isDirectory() && (!placed.length || (!wraps.has(e.name) && hasContent(full, taken)))) placed.push(plan(full, path.join(target, e.name), kind === 'bike'));
+      const dest = path.join(target, e.name);
+      // next to something already planned: not the same place twice (one would replace the other), and no extras
+      const extra = () => !wraps.has(e.name) && !EXTRA.test(e.name) && !placed.includes(dest)
+        && !(kind === 'track' && placed.includes(`${dest}.pkz`)) && hasContent(full, taken); // a bike's folder holds its paints
+      if (e.isDirectory() && (!placed.length || extra())) placed.push(plan(full, dest, kind === 'bike'));
     }
   }
   // only tyres or the like got in, and something is still lying there: better say so than "done" and delete it
-  if (!placed.some(p => p.startsWith(target + path.sep)) && left(root).some(e => e.isDirectory() && hasContent(path.join(root, e.name), taken))) {
+  const own = path.join(modsDir, kind === 'track' ? 'tracks' : 'bikes') + path.sep; // any category counts
+  if (!placed.some(p => p.startsWith(own)) && left(root).some(e => e.isDirectory() && hasContent(path.join(root, e.name), taken))) {
     throw new Error('Das Panel kann einen Teil des Archivs nicht einsortieren. Entpack es selbst und lade die Strecke oder das Bike einzeln hoch.');
   }
   for (const [src, dest, merge] of moves) move(src, dest, merge);

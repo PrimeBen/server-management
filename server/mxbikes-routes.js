@@ -332,7 +332,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
   function dropFromRotation(name, replacement) {
     const cfg = readConfig();
     const rot = ini.getRotation(cfg);
-    if (!rot.includes(name)) return;
+    if (!rot.includes(name) || replacement === name) return; // same name (folder <-> .pkz): nothing to change
     // the same track in another category is still there: it stays in the rotation
     if (!replacement && files.listInstalled(modsDir()).tracks.some(t => t.name === name)) return;
     // a successor that is in the rotation already (two old tracks, one new) is not listed twice
@@ -370,7 +370,8 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
       if (kind !== 'track') continue;
       // its successor: the new track with the same name apart from the version, or the only new one (a tyre folder is none)
       const fresh = files.listInstalled(modsDir()).tracks.filter(t => placed.includes(t.file));
-      const next = fresh.find(t => modsources.stem(t.file) === modsources.stem(file)) || (fresh.length === 1 ? fresh[0] : null);
+      const only = list => (list.length === 1 ? list[0] : null);
+      const next = fresh.find(t => modsources.stem(t.file) === modsources.stem(file)) || only(fresh) || only(fresh.filter(t => /\.pkz$/i.test(t.file)));
       dropFromRotation(old.name, next?.name);
     }
   }

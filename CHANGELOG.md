@@ -2,6 +2,17 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.9.2 (24.12.2026)
+
+- Mods: Beim Installieren konnten Dateien verloren gehen, etwa bei Strecken in Kategorie-Ordnern oder neben Reifen. Ein abgelehntes Archiv lässt den Mod-Ordner jetzt unverändert.
+- Mods: Nach einem Strecken-Update bleiben Rotation, Layout und Lackierung erhalten.
+- Minecraft: Fehler bei Whitelist-Schalter, Mod-Updates, voller Platte und Backups behoben.
+- Assetto Corsa: Wiederherstellen bringt keine alten playit-Ports zurück. Während eines Uploads ist Speichern kurz gesperrt.
+- Router: Freigaben werden beim Portwechsel umgezogen und täglich erneuert. Freigaben anderer Geräte, die einen Namen tragen, bleiben unangetastet.
+- Oberfläche: Getipptes bleibt beim Neuladen. „Datei speichern“ macht spätere Änderungen nicht mehr rückgängig.
+- Discord: ehrlichere Meldungen bei gestopptem Server.
+- Sicherheit: playit wird nur noch mit passender Prüfsumme von GitHub geladen. Uploads ohne Anmeldung werden sofort beendet.
+
 ## 2.9.1 (24.12.2026)
 
 - MX Bikes: Wer unter „Live“ über „Admin“ Admin wird, behält das auch nach einem Bike-Wechsel mit neuer Startnummer. Das Panel merkt sich dafür die GUID; unter „Live“ steht die Liste „Gemerkte Admins“ mit „Entfernen“. Nicht mit einem echten Server getestet.

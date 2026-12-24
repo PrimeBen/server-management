@@ -509,6 +509,7 @@ const weatherNow = c => cfgGet(c, 'WEATHER_0', 'GRAPHICS') ?? '';
 const weatherOptions = c => (WEATHER.some(([v]) => v === weatherNow(c)) ? WEATHER : [[weatherNow(c), weatherNow(c)], ...WEATHER]);
 
 function saveSettings(values = {}) {
+  if (uploading) throw new Error('Gerade läuft ein Upload, bitte kurz warten'); // it copies cfg/ in the background
   // saved only after every other field passed, so a rejected form changes nothing
   const want = values.version !== undefined ? checkVersion(values.version) : undefined;
   const saveVersion = () => { if (want !== undefined) saveState({ wantVersion: want }); };
@@ -819,6 +820,7 @@ const crlf = lines => Buffer.from(lines.join('\r\n') + '\r\n', 'latin1'); // as 
 const iniSafe = v => !/[^\x20-\x7e]|[;\[\]]/.test(v); // printable ASCII: the file is latin1, other letters would turn into "?" and no longer match the folder
 
 function setLineup({ track, layout = '', cars = {} } = {}) {
+  if (uploading) throw new Error('Gerade läuft ein Upload, bitte kurz warten'); // it copies cfg/ in the background
   if (!track || !iniSafe(track) || !iniSafe(String(layout || ''))) throw new Error('Ungültiger Name');
   if (!track || !ls('tracks').includes(track)) throw new Error('Diese Strecke ist nicht installiert');
   layout = String(layout || '');
@@ -927,8 +929,11 @@ const backups = require('../backups').createBackups({
   resolve: n => /^cfg\/[^/]+$/.test(n) && CFG_RE.test(n.slice(4)) ? cfgPath(n.slice(4)) : null,
   // Ports and lobby flag as they are now. They stay while playit is used, and when the backup was made with playit on
   // (it holds one of playit's ports); else the restored values count.
-  beforeRestore: () => parsedCfg() && ['UDP_PORT', 'TCP_PORT', 'HTTP_PORT', 'REGISTER_TO_LOBBY']
-    .map(k => ['SERVER', k, cfgGet(parsedCfg(), 'SERVER', k)]).filter(([, , v]) => v != null),
+  beforeRestore: () => {
+    if (uploading) throw new Error('Gerade läuft ein Upload, bitte kurz warten');
+    return parsedCfg() && ['UDP_PORT', 'TCP_PORT', 'HTTP_PORT', 'REGISTER_TO_LOBBY']
+      .map(k => ['SERVER', k, cfgGet(parsedCfg(), 'SERVER', k)]).filter(([, , v]) => v != null);
+  },
   restored: before => {
     if (!before) return reapplyPanel();
     if (state().playit || (state().playitPorts || []).includes(ports().tcp)) patchCfg(before);
