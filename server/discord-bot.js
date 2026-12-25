@@ -436,7 +436,7 @@ function createOverview({ svc, getConfig = config, games, status, now = Date.now
 // The card in the join channel. Code blocks give a copy button in Discord; steam:// links are not clickable there,
 // so MX Bikes gets the Steam launch option instead.
 const CARD = { mxbikes: ['🏍️', 0xe8590c], minecraft: ['⛏️', 0x3ba55d], assetto: ['🏎️', 0xd63031], beammp: ['🚗', 0x3b82f6] };
-function joinCard(id, name, { address = '', link = '', note = '' } = {}, since = 0) {
+function joinCard(id, name, { address = '', link = '', note = '', file = false } = {}, since = 0) {
   const [icon, color] = CARD[id] || ['🎮', 0x5865f2];
   const box = v => '```\n' + String(v).replace(/`/g, '') + '\n```';
   const field = (title, value, inline = false) => ({ name: title, value, inline });
@@ -459,7 +459,7 @@ function joinCard(id, name, { address = '', link = '', note = '' } = {}, since =
     }
   }
   // a note means ZeroTier, a LAN: the game may list the server by itself
-  if (note) how.unshift(`**${note}**`, 'Oder in MX Bikes: **Race** → **Local**, falls der Server dort auftaucht (noch nicht getestet).');
+  if (note) how.unshift(`**${note}**`, `In der Serverliste unter **Race** → **Local**: MX Bikes mit der Datei **ZeroTier-Vorrang.bat** ${file ? 'unten' : 'aus dem Panel'} starten (Windows fragt nach Admin-Rechten).`);
   if (since) how.push(`Gestartet <t:${sec(since)}:R>`);
   return { title: `${icon}  ${name} ist online`, color, description: how.join('\n'), fields, footer: { text: '🟢 Online' } };
 }
@@ -484,7 +484,7 @@ function createJoinPosts({ svc, getConfig = config, games, status, address, log 
     if (!cur?.up) return;
     const card = offCard(id, games[id].name);
     if (title) card.title = title;
-    const done = await conn.edit(cur.channel, cur.message, { content: '', embeds: [card] }) // content: '' clears an old text message
+    const done = await conn.edit(cur.channel, cur.message, { content: '', embeds: [card], attachments: [] }) // content: '' clears an old text message
       .then(() => !(logged = ''), e => { failed(e); return gone(e); }); // else the card still says "online": try again later
     if (done) put(id, { ...cur, up: false, ...extra });
   };
@@ -498,14 +498,24 @@ function createJoinPosts({ svc, getConfig = config, games, status, address, log 
     if (posted && (!cur.up || !conn.edit)) return;
     const info = await Promise.resolve(address(id)).catch(() => null);
     const shown = info?.address ? `${info.address} ${info.link || ''}` : '';
-    const card = () => ({ content: '', embeds: [joinCard(id, games[id].name, info || {}, s.since)] });
+    // Over ZeroTier the card carries the file for „Race“ → „Local“. Without „Dateien anhängen“ the card goes out without it.
+    const deliver = async (post, edit) => {
+      const payload = file => ({ ...(edit ? { content: '', attachments: [] } : {}), embeds: [joinCard(id, games[id].name, { ...info, file }, s.since)],
+        ...(file ? { files: [{ attachment: Buffer.from(require('./zerotier').bat()), name: require('./zerotier').BAT_NAME }] } : {}) });
+      const file = info?.way === 'zerotier' && !!info.address;
+      try { return await post(payload(file)); } catch (e) {
+        if (!file || e?.code !== 50013) throw e;
+        once('[Panel] Discord-Bot: ZeroTier-Datei nicht angehängt, dem Bot fehlt im Beitritts-Kanal „Dateien anhängen“');
+        return post(payload(false));
+      }
+    };
     if (posted) { // the address can appear or change while the server runs; a failed lookup keeps the card
       if (!info || (info.failed && (!cur.way || cur.way === info.way))) return; // another way without an address: the old one is dead
       if (shown === cur.shown || (!info.link && cur.shown?.startsWith(`${info.address} `))) return;
-      await conn.edit(ch, cur.message, card()).then(() => { logged = ''; put(id, { ...cur, shown, way: info.way }); }, failed);
+      await deliver(p => conn.edit(ch, cur.message, p), true).then(() => { logged = ''; put(id, { ...cur, shown, way: info.way }); }, failed);
       return;
     }
-    const message = await conn.send(ch, { embeds: card().embeds });
+    const message = await deliver(p => conn.send(ch, p), false);
     logged = '';
     put(id, { channel: ch, message, up: true, since: s.since, shown, way: info?.way });
     if (cur?.message && conn.remove) await conn.remove(cur.channel, cur.message).catch(failed);

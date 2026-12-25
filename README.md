@@ -24,7 +24,7 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).
 - Tägliche Backups: Minecraft-Welt, bei MX Bikes, Assetto und BeamMP die Konfiguration (höchstens ein automatisches pro Tag). Download, Wiederherstellen und Löschen im Panel.
-- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel (bei MX Bikes und BeamMP auch Kicken und Nachrichten), bei Assetto der Ping der Fahrer, Statusmeldungen (Start und Stopp verschwinden nach etwa zwei Stunden), ein Beitritts-Kanal mit einer Karte je Spiel und der aktuellen Adresse (bei MX Bikes auch der Beitritts-Link zum Kopieren) (der Bot braucht dort auch „Links einbetten“), Rennergebnisse und Backup-Meldungen in eigenen Kanälen, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
+- Ein Discord-Bot, der erst mit Token in den Einstellungen anläuft ([docs/discord-bot.md](docs/discord-bot.md)): Befehle pro Spiel (bei MX Bikes und BeamMP auch Kicken und Nachrichten), bei Assetto der Ping der Fahrer, Statusmeldungen (Start und Stopp verschwinden nach etwa zwei Stunden), ein Beitritts-Kanal mit einer Karte je Spiel und der aktuellen Adresse (bei MX Bikes auch der Beitritts-Link zum Kopieren) (der Bot braucht dort auch „Links einbetten“, für die ZeroTier-Datei „Dateien anhängen“), Rennergebnisse und Backup-Meldungen in eigenen Kanälen, kostenlose Spiele. Dazu die Installation als App auf dem Handy ([docs/app-aufs-handy.md](docs/app-aufs-handy.md)).
 
 ## Voraussetzungen
 
@@ -202,7 +202,7 @@ Bei jedem Spiel gibt es den Block „Erreichbarkeit“. Dort wählst du „Über
 
 Hinter playit erscheinen MX Bikes und Assetto Corsa meist nicht korrekt in der Serverliste im Spiel, BeamMP bleibt dort privat. Verbindet euch direkt über die angezeigte Adresse.
 
-Nur bei MX Bikes gibt es dort auch „Über ZeroTier“, ein virtuelles LAN ohne Portfreigabe. Das Panel zeigt den Befehl, den man einmal mit sudo auf dem Server-Rechner ausführt, und erkennt die Adresse danach selbst. Jeder Mitfahrer braucht ZeroTier auch, playit.gg ist dann für MX Bikes aus. Die Adresse steht dann auch im Beitritts-Link, in „Beitreten.bat“ und im Discord-Bot. Wer freigeschaltet ist, erreicht den ganzen Server-Rechner. Ob das Spiel den Server unter „Race“ → „Local“ zeigt, ist noch nicht getestet.
+Nur bei MX Bikes gibt es dort auch „Über ZeroTier“, ein virtuelles LAN ohne Portfreigabe. Das Panel zeigt den Befehl, den man einmal mit sudo auf dem Server-Rechner ausführt, und erkennt die Adresse danach selbst. Jeder Mitfahrer braucht ZeroTier auch, playit.gg ist dann für MX Bikes aus. Die Adresse steht dann auch im Beitritts-Link, in „Beitreten.bat“ und im Discord-Bot. Für die Liste im Spiel („Race“ → „Local“) gibt es im Panel die Datei „ZeroTier-Vorrang.bat“, die der Bot auch an die Beitritts-Nachricht hängt: Sie gibt ZeroTier auf dem Windows-PC Vorrang (fragt nach Admin-Rechten), startet MX Bikes und stellt danach zurück. Wer freigeschaltet ist, erreicht den ganzen Server-Rechner. Dass der Server mit diesem Vorrang unter „Local“ erscheint, ist an einem PC geprüft; Mitfahrer von außen noch nicht.
 
 ## Noch nicht geprüft
 

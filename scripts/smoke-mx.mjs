@@ -46,7 +46,9 @@ const seed = data => {
   return game;
 };
 
-const panel = await startPanel({ setup: d => { seed(d); } });
+// a real ZeroTier adapter on this PC must not count: the checks below expect "not connected"
+const fakeZt = new URL("../test/fake-zerotier.js", import.meta.url);
+const panel = await startPanel({ env: { NODE_OPTIONS: `--require ${JSON.stringify(require("url").fileURLToPath(fakeZt).replace(/\\/g, "/"))}` }, setup: d => { seed(d); } });
 const game = path.join(panel.data, 'game', 'mxbikes-1.0');
 const B = `http://127.0.0.1:${panel.port}`;
 const cookie = (await panel.login()).split('=')[1];

@@ -395,6 +395,22 @@ test('Beitritts-Kanal: the card says what to type where', () => {
   assert.match(bot.joinCard('minecraft', 'Minecraft', {}).description, /kennt das Panel nicht/);
 });
 
+test('Beitritts-Kanal: over ZeroTier the card carries the .bat, also without the right to attach files', async () => {
+  let way = 'zerotier', refuse = false, st = {}, since = 1, address = '10.0.0.1:54210';
+  const posted = [];
+  const post = p => { if (refuse && p.files) throw Object.assign(new Error('Missing Permissions'), { code: 50013 }); posted.push(p); return 'm1'; };
+  const j = bot.createJoinPosts({ svc: { live: () => ({ send: async (c, p) => post(p), edit: async (c, m, p) => post(p), remove: async () => {} }) }, getConfig: () => ({ joinChannel: U }),
+    games: GAMES, status: () => ({ running: true, since }), address: async () => ({ way, address, note: way === 'zerotier' ? 'Nur mit ZeroTier' : '' }), log: () => {}, getState: () => st, setState: p => { st = { ...st, ...p }; } });
+  await j.sync('mxbikes');
+  assert.strictEqual(posted[0].files[0].name, 'ZeroTier-Vorrang.bat');
+  assert.match(posted[0].embeds[0].description, /ZeroTier-Vorrang\.bat\*\* unten/);
+  way = 'playit'; address = 'a.ply.gg:5'; await j.sync('mxbikes'); // the way changes while running: the file goes
+  assert.deepStrictEqual([posted[1].attachments, posted[1].files], [[], undefined]);
+  way = 'zerotier'; address = '10.0.0.1:54210'; refuse = true; since = 2; await j.sync('mxbikes');
+  assert.strictEqual(posted[2].files, undefined);
+  assert.match(posted[2].embeds[0].description, /aus dem Panel/);
+});
+
 test('Beitritts-Kanal: Assetto shows the HTTP port Content Manager asks for', () => {
   const ac = require('../server/games/assetto');
   const shown = bot.cardAddress('assetto', ac, 'h.example:9600');

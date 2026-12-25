@@ -582,7 +582,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
 
     // only now: in router mode the address is known after asking the router
     if (g.joinLink && address) join = await g.joinLink(address).catch(() => '');
-    const hint = viaZeroTier ? 'Nur mit ZeroTier: demselben ZeroTier-Netz beitreten und freischalten lassen. Dann in Steam die Startoption -directconnect mit dieser Adresse. Das geht nur ohne Beitrittspasswort.' : g.connectHint(address || null);
+    const hint = viaZeroTier ? 'Nur mit ZeroTier: demselben ZeroTier-Netz beitreten und freischalten lassen. Dann die Datei ZeroTier-Vorrang.bat starten: Der Server steht im Spiel unter „Race“ → „Local“. Ohne die Datei geht in Steam die Startoption -directconnect mit dieser Adresse (nur ohne Beitrittspasswort).' : g.connectHint(address || null);
     const share = [
       `${g.name}-Server`,
       address ? `Adresse: ${address}` : 'Adresse: (noch keine öffentliche Adresse)',
@@ -593,7 +593,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     ].filter(Boolean).join('\n');
     const bad = checks.find(c => !c.ok);
     const verdict = bad ? `${bad.name}${bad.note ? `: ${bad.note}` : ''}` : 'Alles in Ordnung';
-    return { checks, share, address, join, verdict, joinFile: !!g.joinFile && !!address && (!!playit.gameInfo(g.id).on || !!zeroTierAddress(g)),
+    return { checks, share, address, join, verdict, zeroTierFile: viaZeroTier && !info.on && !!address, joinFile: !!g.joinFile && !!address && (!!playit.gameInfo(g.id).on || !!zeroTierAddress(g)),
       joinUrl: g.joinUrl && address && (playit.gameInfo(g.id).on || zeroTierAddress(g)) ? await g.joinUrl(address).catch(() => '') : '' }; // in router mode the game list works and the file would be refused
   }));
 
@@ -606,6 +606,12 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
       const text = await g.joinFile(info.on ? Object.values(info.ports || {})[0]?.address : zeroTierAddress(g));
       res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="Beitreten.bat"' }).send(text);
     } catch (e) { res.status(400).json({ error: publicMessage(e) }); }
+  });
+
+  // MX Bikes over ZeroTier: the file that makes the server show up under „Race“ → „Local“
+  app.get('/api/zerotier/local-file', (req, res) => {
+    if (!zerotier.address()) return res.status(400).json({ error: 'Diese Datei gibt es nur, wenn „ZeroTier verwenden“ ausgewählt und der Server im Netz ist' });
+    res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${zerotier.BAT_NAME}"` }).send(zerotier.bat());
   });
 
   playit.onLinked(id => choose(id, 'playit')); // right after the claim: tunnels for the game the user linked from

@@ -1982,13 +1982,14 @@ function zeroTierBlock(p) {
   const z = p.zerotier || {}, on = p.via?.mxbikes === 'zerotier', address = z.ip ? `${z.ip}:${z.port}` : '';
   const command = z.network ? `curl -s https://install.zerotier.com | sudo bash && sudo zerotier-cli join ${z.network}; sudo ufw allow 9993/udp; sudo ufw allow ${z.port}/udp` : '';
   const copy = (text, cls) => `<li><span class="${cls}">${esc(text)}</span><button class="btn small" data-copy-text="${esc(text)}">Kopieren</button></li>`;
-  return `<p>ZeroTier ist ein virtuelles LAN, ohne Portfreigabe. Jeder Mitfahrer braucht es auch. Ob MX Bikes den Server unter „Race“ → „Local“ zeigt, ist nicht getestet.</p>
+  return `<p>ZeroTier ist ein virtuelles LAN, ohne Portfreigabe. Jeder Mitfahrer braucht es auch. Damit der Server im Spiel unter „Race“ → „Local“ steht, startet jeder Mitfahrer MX Bikes mit der Datei „ZeroTier-Vorrang.bat“.</p>
     <ol>
       <li>Auf <code>central.zerotier.com</code> ein Netz anlegen und die Network ID hier eintragen (kostenlos für private Nutzung bis 10 Geräte, der Server zählt mit):
         <div class="row"><input id="ztNetwork" maxlength="16" spellcheck="false" aria-label="ZeroTier Network ID" value="${esc(z.network || '')}"><button class="btn" data-ztsave>Speichern</button></div></li>
       ${command ? `<li>Diesen Befehl einmal auf dem Server-Rechner im Terminal ausführen:<ul class="addr-list">${copy(command, 'cmd')}</ul></li>
       <li>Auf <code>central.zerotier.com</code> das neue Gerät freischalten („Authorize“ oder Haken „Auth“).</li>
       <li>Mitfahrer installieren ZeroTier, wählen „Join New Network“ mit derselben ID, und du schaltest sie genauso frei. Wer freigeschaltet ist, erreicht den ganzen Server-Rechner: nur Leute, denen du vertraust.</li>
+      ${on && address ? `<li>Mitfahrer starten MX Bikes mit dieser Datei, dann steht der Server unter „Race“ → „Local“. Windows fragt nach Admin-Rechten: Die Datei gibt ZeroTier Vorrang und stellt das zurück, wenn MX Bikes beendet wird.<div class="row"><a class="btn" href="/api/zerotier/local-file" download>ZeroTier-Vorrang.bat herunterladen</a></div></li>` : ''}
       <li>Ping prüfen: Wenn alle verbunden sind, auf dem Server <code>sudo zerotier-cli peers</code> ausführen. Bei den Mitfahrern soll <code>DIRECT</code> stehen. <code>RELAY</code> heißt Umweg und höherer Ping.</li>` : ''}
     </ol>
     ${address ? `<p>${on ? 'Der Server ist im ZeroTier-Netz unter dieser Adresse:' : 'Der Server ist im Netz. Diese Adresse gilt erst nach „ZeroTier verwenden“ und, falls er läuft, einem Neustart:'}</p><ul class="addr-list">${copy(address, 'addr')}</ul>` : '<p class="muted">Der Server ist noch nicht im Netz (nicht beigetreten oder nicht freigeschaltet).</p><div class="row"><button class="btn" data-ztopen>Neu prüfen</button></div>'}
@@ -2218,6 +2219,7 @@ async function runCheck(id, el) {
     const r = await api(`/api/g/${id}/check`);
     el.innerHTML = `${id === 'beammp' && r.address && playitState?.via?.beammp === 'router' ? directHTML(r.address) : ''}<ul class="checks">${r.checks.map(c => `<li class="${c.ok ? 'ok' : ''}">${esc(c.name)}${!c.ok && c.note ? ` <span class="muted">– ${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>
       ${r.join ? `<p><a class="btn primary" href="${esc(safeUrl(r.join))}" target="_blank" rel="noopener">Im Content Manager beitreten</a></p>` : ''}
+      ${r.zeroTierFile ? `<p><a class="btn primary" href="/api/zerotier/local-file" download>ZeroTier-Vorrang.bat für Freunde herunterladen</a> <span class="muted">Startet MX Bikes so, dass der Server unter „Race“ → „Local“ steht. MX Bikes vorher beenden, die Windows-Frage mit „Ja“ bestätigen.</span></p>` : ''}
       ${r.joinFile ? `<p><a class="btn primary" href="/api/g/${esc(id)}/join-file" download>Beitreten.bat für Freunde herunterladen</a> <span class="muted">Doppelklick startet MX Bikes über Steam und verbindet mit dem Server. MX Bikes vorher beenden.</span></p>` : ''}
       ${/^steam:\/\/run\/655500\/\//.test(r.joinUrl || '') ? `<p class="muted">Blockiert der Browser die .bat-Datei (oft bei einer Seite ohne https)? Dann den Link kopieren und in die Adresszeile eines Browsers einfügen. Steam öffnet sich und startet das Spiel.</p>
       <p><span class="addr">${esc(r.joinUrl)}</span> <button class="btn small" type="button" data-copy-text="${esc(r.joinUrl)}">Link kopieren</button></p>` : ''}

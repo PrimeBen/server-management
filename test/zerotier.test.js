@@ -25,6 +25,8 @@ test('zerotier: MX Bikes only, and only once the server is in the network', asyn
   const send = (p, body) => panel.json('POST', p, body, { cookie });
   const state = async () => (await panel.json('GET', '/api/playit', undefined, { cookie })).json();
 
+  const batFile = () => panel.request('GET', '/api/zerotier/local-file', { cookie });
+  assert.strictEqual((await batFile()).status, 400);
   assert.notStrictEqual((await send('/api/g/mxbikes/reach', { mode: 'zerotier' })).status, 200);
   assert.strictEqual((await state()).chosen.mxbikes, undefined);
   assert.notStrictEqual((await send('/api/zerotier', { network: 'abc; reboot' })).status, 200);
@@ -46,6 +48,9 @@ test('zerotier: MX Bikes only, and only once the server is in the network', asyn
   assert.doesNotMatch(check.share, /playit|nslookup/);
   assert.match(check.joinUrl, /directconnect%2010\.147\.17\.5:/);
   assert.strictEqual(s.zerotier.port, Number(check.address.split(':')[1]));
+
+  assert.strictEqual(check.zeroTierFile, true);
+  assert.strictEqual((await batFile()).status, 200);
 
   // the router refuses: the pick still counts, the port may be forwarded by hand
   assert.notStrictEqual((await send('/api/g/mxbikes/reach', { mode: 'router' })).status, 200);

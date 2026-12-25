@@ -2,6 +2,10 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 3.1.0 (25.12.2026)
+
+- MX Bikes über ZeroTier: Die Datei „ZeroTier-Vorrang.bat“ (im Panel und an der Discord-Beitritts-Nachricht) sorgt dafür, dass der Server im Spiel unter „Race“ → „Local“ steht.
+
 ## 3.0.0 (25.12.2026)
 
 - MX Bikes: neue Einstellungen für Quick Race, Qualifikationstraining, Sighting Lap, Vorqualifikation, Warm-up, Extrarunden, Reifensätze und Wartezeit nach einem Sturz.

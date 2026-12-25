@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const real = os.networkInterfaces;
 os.networkInterfaces = () => ({
-  ...real(),
+  ...Object.fromEntries(Object.entries(real()).filter(([name]) => !/^(zt|zerotier)/i.test(name))), // a real one on this PC must not count
   ...(fs.existsSync(path.join(process.env.MXB_DATA || '.', 'zt-on')) ? { ztfake: [{ family: 'IPv4', internal: false, address: '10.147.17.5' }] } : {}),
 });
 // the router always refuses, and no test ever talks to a real one
