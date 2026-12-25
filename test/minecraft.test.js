@@ -289,7 +289,7 @@ test('minecraft: backup create/list/restore round trip', async () => {
   fs.mkdirSync(path.join(sdir(), 'world_nether'), { recursive: true });
   fs.writeFileSync(path.join(sdir(), 'world_nether', 'n.dat'), 'nether');
   const name = await mc.backups.create('manuell');
-  assert.match(name, /^welt-\d{4}-\d\d-\d\d_\d{4}-manuell\.tar\.gz$/);
+  assert.match(name, /^welt-\d{4}-\d\d-\d\d_\d{4}-manuell\.tar\.(gz|zst)$/);
   const list = mc.backups.list();
   assert.equal(list.length, 1);
   assert.equal(list[0].name, name);
@@ -355,7 +355,7 @@ test('minecraft: a broken backup archive leaves the world in place and names the
   writeWorld('aktuell');
   fs.mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'backups', 'kaputt.tar.gz'), 'kein Archiv');
-  await assert.rejects(mc.backups.restore('kaputt.tar.gz'), /Wiederherstellen fehlgeschlagen: .*Backup „welt-[^“]+-vor-wiederherstellung\.tar\.gz“ gesichert/);
+  await assert.rejects(mc.backups.restore('kaputt.tar.gz'), /Wiederherstellen fehlgeschlagen: .*Backup „welt-[^“]+-vor-wiederherstellung\.tar\.(gz|zst)“ gesichert/);
   assert.equal(fs.readFileSync(path.join(sdir(), 'world', 'level.dat'), 'utf8'), 'aktuell');
   assert.ok(!fs.existsSync(path.join(sdir(), '.wiederherstellung')));
   await mc.backups.create('manuell'); // not blocked: the lock was released
@@ -413,7 +413,7 @@ test('minecraft: backup while running flushes the world and turns saving back on
   mc.proc.write = t => { sent.push(t); if (t === 'save-all flush') setImmediate(() => mc.proc.events.emit('log', '[Server thread/INFO]: Saved the game')); };
   try {
     const name = await mc.backups.create('');
-    assert.match(name, /^welt-\d{4}-\d\d-\d\d_\d{4}(-\d+)?\.tar\.gz$/);
+    assert.match(name, /^welt-\d{4}-\d\d-\d\d_\d{4}(-\d+)?\.tar\.(gz|zst)$/);
     assert.deepEqual(sent, ['save-off', 'save-all flush', 'save-on']);
   } finally { Object.assign(mc.proc, { status, write }); }
 });
@@ -489,7 +489,7 @@ test('minecraft: "Aktualisieren" keeps the version; a version change backs up th
     const v = await mc.install();
     assert.match(v, /^26\.1 \(Fabric 0\.17\.3\)\. Hochgeladene Mods .*eigene\.jar/);
     assert.equal(st().mcVersion, '26.1');
-    assert.ok(mc.backups.list().some(b => /-vor-update\.tar\.gz$/.test(b.name)), 'backup before the update');
+    assert.ok(mc.backups.list().some(b => /-vor-update\.tar\.(gz|zst)$/.test(b.name)), 'backup before the update');
     assert.deepEqual(mods(), ['api-1.0.jar', 'c-1.0.jar']);
     assert.ok(fs.existsSync(path.join(sd, 'mods-deaktiviert', 'eigene.jar')));
     await mc.content.install('A'); // A, B, C on 26.1

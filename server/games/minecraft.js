@@ -69,8 +69,12 @@ async function getJson(url, body) {
   const fail = e => (e.name === 'TimeoutError' ? new Error(`${host} antwortet nicht, bitte noch mal versuchen`) : null);
   let res;
   const init = body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }; // POST for Modrinth's batch calls
-  try { res = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init.body && { 'Content-Type': 'application/json' }) }, signal: AbortSignal.timeout(limits.meta) }); }
-  catch (e) { throw fail(e) || new Error(`Keine Verbindung zu ${host}: ${e.message}`); }
+  for (let tries = 0; ; tries++) {
+    try { res = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init.body && { 'Content-Type': 'application/json' }) }, signal: AbortSignal.timeout(limits.meta) }); }
+    catch (e) { throw fail(e) || new Error(`Keine Verbindung zu ${host}: ${e.message}`); }
+    if (res.status !== 429 || tries >= 2) break;
+    await new Promise(r => setTimeout(r, Math.min(Number(res.headers.get('x-ratelimit-reset')) || 5, 60) * 1000));
+  }
   if (!res.ok) throw new Error(`${host} antwortet mit Fehler ${res.status}`);
   try { return await res.json(); } catch (e) { throw fail(e) || new Error(`${host} schickt ungültige Daten`); }
 }
@@ -626,9 +630,10 @@ async function installModNow(projectId, onProgress = () => {}, enableDeps = fals
       if (old && algo === 'sha512' && old.hash === String(want).toLowerCase() && fs.existsSync(modPath(diskName(old)))) continue;
       const buf = await getBuffer(file.url, p => onProgress((i + p) / versions.length));
       if (crypto.createHash(algo).update(buf).digest('hex') !== String(want).toLowerCase()) throw new Error(`Prüfsumme von ${file.filename} stimmt nicht, Download beschädigt`);
-      const info = v.project_id === projectId || !old ? await projectInfo(v) : old;
+      // an update keeps title and icon (the update check just refreshed them): one request less per mod, Modrinth limits them
+      const info = old?.title ? old : await projectInfo(v);
       // written right away: all jars of a mod with its dependencies would not fit in memory
-      const tmp = modPath(safeFile(file.filename) + '.tmp');
+      const tmp = modPath(`${projectId.replace(/\W/g, '')}~${safeFile(file.filename)}.tmp`); // two updates may share a dependency
       staged.push(tmp);
       fs.mkdirSync(modsDir(), { recursive: true });
       fs.writeFileSync(tmp, buf);
@@ -641,6 +646,8 @@ async function installModNow(projectId, onProgress = () => {}, enableDeps = fals
     for (const [i, { v, file, hash, info }] of got.entries()) {
       const name = safeFile(file.filename);
       const old = tracked[v.project_id];
+      // another update of this batch brought the same file: moving it away as "the old one" would lose the real old one
+      if (old?.hash === hash && fs.existsSync(modPath(diskName(old)))) continue;
       let prev = old?.prev;
       if (old && fs.existsSync(modPath(diskName(old)))) {
         // the replaced jar stays once in mods-alt/ for "Zurücksetzen"; the one before it is dropped
@@ -702,14 +709,22 @@ function removeModNow(id) {
 // --- mod panel: update detection, switch on/off, roll back -----------------
 
 const hashed = new Map(); // file + size + mtime -> sha512, so unchanged jars are read once
+const hashKey = (name, st) => `${name}:${st.size}:${st.mtimeMs}`;
+function remember(k, buf) {
+  if (hashed.size >= 500) hashed.delete(hashed.keys().next().value); // every changed jar adds a key: bounded
+  hashed.set(k, sha512(buf));
+}
 function hashOf(name) {
-  const st = fs.statSync(modPath(name));
-  const k = `${name}:${st.size}:${st.mtimeMs}`;
-  if (!hashed.has(k)) {
-    if (hashed.size >= 500) hashed.delete(hashed.keys().next().value); // every changed jar adds a key: bounded
-    hashed.set(k, sha512(fs.readFileSync(modPath(name))));
-  }
+  const k = hashKey(name, fs.statSync(modPath(name)));
+  if (!hashed.has(k)) remember(k, fs.readFileSync(modPath(name)));
   return hashed.get(k);
+}
+// the same, read in the background: hundreds of jars at once froze the panel
+async function warmHash(name) {
+  try {
+    const k = hashKey(name, await fs.promises.stat(modPath(name)));
+    if (!hashed.has(k)) remember(k, await fs.promises.readFile(modPath(name)));
+  } catch {} // removed meanwhile
 }
 const TTL = 5 * 60e3;
 const check = { key: '', at: 0, data: null }; // data: base file name -> { from: hash, update, missing }
@@ -719,6 +734,7 @@ const check = { key: '', at: 0, data: null }; // data: base file name -> { from:
 async function checkMods(force = false) {
   const mc = state().mcVersion;
   if (!mc) throw new Error('Installiere zuerst den Minecraft-Server');
+  for (const m of diskMods()) await warmHash(m.name);
   const mods = diskMods().map(m => ({ ...m, hash: hashOf(m.name) }));
   const key = mc + '|' + mods.map(m => m.hash).sort().join();
   if (force || check.key !== key || Date.now() - check.at > TTL) {
@@ -782,15 +798,22 @@ function modsView() {
   return { mc: state().mcVersion || '', checkedAt: check.at, mods };
 }
 
+const AT_ONCE = 6;
 async function updateAll(onProgress = () => {}) {
   const tracked = readTracked();
   const ids = Object.keys(tracked).filter(id => check.data?.[tracked[id].file]?.update && !tracked[id].disabled);
   if (!ids.length) throw new Error('Keine Updates gefunden. Klick zuerst auf „Nach Updates suchen“.');
   const failed = [];
   const done = [];
-  for (const [i, id] of ids.entries()) {
-    if (!readTracked()[id]) continue; // removed by hand while this runs: installing it again would bring it back
-    try { await installMod(id, p => onProgress((i + p) / ids.length)); done.push(tracked[id].title); } catch (e) { failed.push(`${tracked[id].title}: ${e.message}`); }
+  const part = ids.map(() => 0);
+  const step = (i, p) => { part[i] = p; onProgress(part.reduce((a, b) => a + b, 0) / ids.length); };
+  for (let at = 0; at < ids.length; at += AT_ONCE) {
+    if (installing) throw new Error('Gerade wird Minecraft installiert, bitte kurz warten');
+    await queued(() => Promise.all(ids.slice(at, at + AT_ONCE).map(async (id, n) => {
+      if (!readTracked()[id]) return; // removed by hand while this runs: installing it again would bring it back
+      try { await installModNow(id, p => step(at + n, p), true); done.push(tracked[id].title); } catch (e) { failed.push(`${tracked[id].title}: ${e.message}`); }
+      step(at + n, 1);
+    })));
   }
   if (failed.length) throw new Error(`${done.length} von ${ids.length} aktualisiert. Fehler: ${failed.join('; ')}`);
   return done;
@@ -823,7 +846,7 @@ const rollbackMod = projectId => queued(async () => {
 
 // --- upload: one .jar or a .zip with many ----------------------------------
 
-async function upload(filePath, origName) {
+async function upload(filePath, origName, more) { // more: further jars follow, the last one asks Modrinth
   const name = safeFile(origName || filePath).replace(/\.jar$/i, '.jar'); // Fabric and the list only see ".jar"
   const zip = name.toLowerCase().endsWith('.zip');
   if (!zip && !name.toLowerCase().endsWith('.jar')) throw new Error('Bitte eine Fabric-Mod als .jar hochladen, oder eine .zip mit Mods');
@@ -844,6 +867,7 @@ async function upload(filePath, origName) {
     } finally { fs.rmSync(to + '.tmp', { force: true }); }
     out = [off ? `${name} (bleibt deaktiviert)` : name];
   }
+  if (more && !zip) return out;
   // recognise the new jars by hash, so they become managed; offline they simply stay "hochgeladen"
   const known = await checkMods(true).then(() => Object.keys(readTracked()).length - before, () => 0);
   return zip && known > 0 ? [out[0].replace(/ übernommen/, ` übernommen (${known} von Modrinth erkannt)`)] : out;
@@ -916,7 +940,8 @@ async function preview(target) {
 
 const backupDir = () => path.join(dir(), 'backups');
 const KEEP = 10; // automatic backups
-const AUTO_RE = /-auto(-\d+)?\.tar\.gz$/;
+const BACKUP_RE = /\.tar\.(gz|zst)$/; // .tar.gz: older backups, and when this tar cannot write zstd
+const AUTO_RE = /-auto(-\d+)?\.tar\.(gz|zst)$/;
 // When the server last started or stopped: a daily backup without play in between would be the same world again.
 proc.events.on('status', () => { try { saveState({ lastRunAt: Date.now() }); } catch {} }); // a read-only folder must not throw out of the process event (it would stop the panel)
 let backupBusy = false, backupDone = null;
@@ -956,7 +981,7 @@ function worldBase(root) {
 
 function listBackups() {
   let names = [];
-  try { names = fs.readdirSync(backupDir()).filter(f => f.endsWith('.tar.gz')); } catch {} // no backups yet
+  try { names = fs.readdirSync(backupDir()).filter(f => BACKUP_RE.test(f)); } catch {} // no backups yet
   return names.map(name => {
     const st = fs.statSync(path.join(backupDir(), name));
     return { name, size: st.size, date: st.mtime.toISOString(), t: st.mtimeMs };
@@ -965,7 +990,7 @@ function listBackups() {
 
 function backupPath(name) {
   const n = String(name || '');
-  if (n !== path.basename(n) || !n.endsWith('.tar.gz') || !fs.existsSync(path.join(backupDir(), n)))
+  if (n !== path.basename(n) || !BACKUP_RE.test(n) || !fs.existsSync(path.join(backupDir(), n)))
     throw new Error('Backup nicht gefunden');
   return path.join(backupDir(), n);
 }
@@ -992,13 +1017,20 @@ async function createBackupUnlocked(reason) {
   const p2 = n => String(n).padStart(2, '0');
   const tag = String(reason || '').replace(/[^\w-]/g, '').slice(0, 30);
   const base = `welt-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${tag ? '-' + tag : ''}`;
-  let name = `${base}.tar.gz`;
-  for (let i = 2; fs.existsSync(path.join(backupDir(), name)); i++) name = `${base}-${i}.tar.gz`;
-  const file = path.join(backupDir(), name);
+  let stem = base;
+  for (let i = 2; ['gz', 'zst'].some(e => fs.existsSync(path.join(backupDir(), `${stem}.tar.${e}`))); i++) stem = `${base}-${i}`;
+  let name = `${stem}.tar.zst`, file = path.join(backupDir(), name);
   const running = proc.status().running;
   try {
     if (running && !await flushWorld()) proc.push('[Panel] Der Server hat das Speichern nicht bestätigt. Das Backup kann unvollständig sein.');
-    await tar(['-czHf', file + '.tmp', '-C', serverDir(), ...folders.map(f => './' + f)]); // ./: a world name with a leading - is no option
+    const what = ['-C', serverDir(), ...folders.map(f => './' + f)]; // ./: a world name with a leading - is no option
+    try {
+      await tar(['--zstd', '--options', 'zstd:compression-level=1', '-cHf', file + '.tmp', ...what]); // about ten times faster than gzip
+    } catch {
+      fs.rmSync(file + '.tmp', { force: true });
+      name = `${stem}.tar.gz`; file = path.join(backupDir(), name);
+      await tar(['-czHf', file + '.tmp', ...what]);
+    }
     fs.renameSync(file + '.tmp', file);
   } catch (e) {
     fs.rmSync(file + '.tmp', { force: true });
@@ -1080,7 +1112,7 @@ const dailyDue = (st, now, running) => now.getHours() >= 4 && st.lastBackupDay !
 
 function startDailyBackups() {
   // a backup cut off by a restart or crash would stay on the disk, as big as the world
-  try { for (const f of fs.readdirSync(backupDir())) if (f.endsWith('.tar.gz.tmp')) fs.rmSync(path.join(backupDir(), f), { force: true }); } catch {} // no backups yet
+  try { for (const f of fs.readdirSync(backupDir())) if (/\.tar\.(gz|zst)\.tmp$/.test(f)) fs.rmSync(path.join(backupDir(), f), { force: true }); } catch {} // no backups yet
   const tick = () => {
     if (!dailyDue(state(), new Date(), proc.status().running)) return;
     if (!levelWarning() && !worldFolders().some(f => fs.existsSync(path.join(serverDir(), f)))) return; // the warning is logged below

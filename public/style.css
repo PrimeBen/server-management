@@ -472,3 +472,22 @@ button.chip[aria-pressed="true"] { background: var(--text); border-color: var(--
   .nav { padding-inline-end: 40px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 }
 @media (min-width: 701px) { .content { padding-right: 88px; } } /* last, so it wins: the gear stays clear of fields */
+
+/* ---- V3: Gelb führt, Formulare als Karten, ruhigere Listen ---- */
+:root { --bg: #efefec; --surface: #ffffff; --r: 10px; }
+:root[data-theme="dark"] { --bg: #121315; --surface: #1b1d20; --raised: #25282c; }
+.side { background: var(--surface); }
+h1 { font-size: 34px; display: flex; align-items: center; gap: 12px; }
+h1::before { content: ""; width: 8px; height: 28px; border-radius: 3px; background: var(--plate); transform: skewX(-12deg); }
+.nav a[aria-current="page"] { background: var(--bg); box-shadow: inset 3px 0 0 var(--plate); font-weight: 600; }
+.game-switch { background: var(--surface); }
+.game-switch button[aria-pressed="true"] { background: var(--plate); color: var(--plate-ink); box-shadow: none; font-weight: 600; }
+.btn.primary { background: var(--plate); color: var(--plate-ink); font-weight: 600; }
+.btn.primary:hover { background: color-mix(in srgb, var(--plate) 85%, #fff); }
+.split > .cfg { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.cfg h2:not(:first-child) { border-top: 1px solid var(--line); padding-top: 16px; }
+.grid2 > label { align-content: end; }
+.mods li:not(.group, .empty, .stock-note):hover { background: var(--surface); }
+.mods .btn.danger.solid { background: transparent; border-color: var(--line-strong); color: var(--bad); }
+.mods .btn.danger.solid:hover { background: var(--bad); border-color: transparent; color: #fff; }
+input[type="checkbox"] { accent-color: var(--plate); }

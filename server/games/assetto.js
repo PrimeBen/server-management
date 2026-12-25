@@ -649,7 +649,14 @@ const contentDir = (sub, id = '') => path.join(dir(), 'content', sub, id);
 const ls = sub => subdirs(contentDir(sub));
 
 // ui_car.json / ui_track.json are often sloppy JSON (trailing commas, raw tabs/newlines in strings).
+const names = new Map(); // file -> { key, name }: every page asks for all of them, parse each only once per change
 function uiName(file) {
+  let key;
+  try { const s = fs.statSync(file); key = `${s.mtimeMs}/${s.size}`; } catch { return ''; }
+  if (names.get(file)?.key !== key) names.set(file, { key, name: readName(file) });
+  return names.get(file).name;
+}
+function readName(file) {
   let t;
   try { t = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch { return ''; }
   try { return String(JSON.parse(t.replace(/[\r\n\t]+/g, ' ').replace(/,\s*([}\]])/g, '$1')).name || '').trim(); } catch {} // not readable: no name
@@ -725,7 +732,10 @@ function reapplyPanel() {
 // Original Kunos cars/tracks are no downloadable mods: they reach the server only via a CM pack (their data.acd).
 
 // Graphics, sounds and videos are client-only; the server needs data.acd / data/, ui json and skin names.
-const SKIP = /\.(kn5|dds|png|jpe?g|bank|wav|ogg|mp4|bmp|tga|psd|ksanim|fbx|knh|gif|webm)$/i;
+const SKIPPED = ['kn5', 'dds', 'png', 'jpg', 'jpeg', 'bank', 'wav', 'ogg', 'mp4', 'bmp', 'tga', 'psd', 'ksanim', 'fbx', 'knh', 'gif', 'webm'];
+const SKIP = new RegExp(`\\.(${SKIPPED.join('|')})$`, 'i');
+// what installMods would throw away is not even unpacked; a whole server pack is copied as it is, so it stays complete
+const unpackSkip = names => (names.some(n => /(^|[\\/])cfg[\\/]entry_list\.ini$/i.test(n)) ? [] : SKIPPED.map(e => `*.${e}`));
 const has = (d, ...p) => fs.existsSync(path.join(d, ...p));
 const hasSurfaces = d => has(d, 'data', 'surfaces.ini');
 const isCar = d => has(d, 'data.acd') || has(d, 'data', 'car.ini');
@@ -734,7 +744,7 @@ const isTrack = d => has(d, 'ui', 'ui_track.json') || hasSurfaces(d)
   // layouts only with the track's ui folder or inside "tracks"; else d is just a folder around one or more tracks
   || ((has(d, 'ui') || /^tracks$/i.test(path.basename(path.dirname(d)))) && subdirs(d).some(n => hasSurfaces(path.join(d, n))));
 
-function installMods(root) {
+async function installMods(root) {
   const found = [];
   (function walk(d, depth) {
     for (const n of subdirs(d)) {
@@ -749,7 +759,8 @@ function installMods(root) {
   const bad = found.filter(([, id]) => !/^[\w.\-]+$/.test(id) || id.startsWith('.'));
   const ok = found.filter(f => !bad.includes(f));
   if (!ok.length) throw new Error(`Ungültiger Ordnername im Archiv: ${bad[0][1]}`);
-  return ok.map(([sub, id, src]) => {
+  const done = [];
+  for (const [sub, id, src] of ok) {
     const dest = contentDir(sub, id);
     // a car is replaced (no old data/ next to a new data.acd); a track is merged, so a layout add-on keeps the base track
     // the new car is complete before the old one goes (a full disk must not cost it)
@@ -757,11 +768,12 @@ function installMods(root) {
     const to = stage ? path.join(stage, id) : dest;
     try {
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.cpSync(src, to, { recursive: true, filter: s => !SKIP.test(s) || fs.statSync(s).isDirectory() });
+      await fs.promises.cp(src, to, { recursive: true, filter: s => !SKIP.test(s) || fs.statSync(s).isDirectory() });
       if (stage) move(to, dest);
-    } finally { if (stage) fs.rmSync(stage, { recursive: true, force: true }); }
-    return `${sub === 'cars' ? 'Auto' : 'Strecke'}: ${id}`;
-  }).concat(bad.map(([, id]) => `Übersprungen: ${id}`));
+    } finally { if (stage) await fs.promises.rm(stage, { recursive: true, force: true }); }
+    done.push(`${sub === 'cars' ? 'Auto' : 'Strecke'}: ${id}`);
+  }
+  return done.concat(bad.map(([, id]) => `Übersprungen: ${id}`));
 }
 
 // For the one-button setup: if nothing is chosen yet, race on the first track with the first car.
@@ -784,6 +796,14 @@ const layoutsOf = id => {
     .map(n => ({ id: n, name: uiName(path.join(d, 'ui', n, 'ui_track.json')) || n }));
 };
 const skinsOf = id => subdirs(path.join(contentDir('cars', id), 'skins')).filter(iniSafe); // names go into entry_list.ini
+
+// what the guide on the overview needs, without reading every name, layout and skin
+function summary() {
+  const c = parsedCfg() || [];
+  const track = trackId(cfgGet(c, 'SERVER', 'TRACK'));
+  const tracks = ls('tracks');
+  return { tracks: tracks.length, cars: ls('cars').length, slots: entryCars().length, track: tracks.includes(track) ? trackName(track) : '' };
+}
 
 function lineup() {
   const c = parsedCfg() || [];
@@ -890,10 +910,13 @@ async function upload(filePath, origName = '') {
   fs.mkdirSync(store.paths.tmp, { recursive: true });
   const tmp = fs.mkdtempSync(path.join(store.paths.tmp, 'ac-'));
   try {
-    await extract(filePath, tmp);
+    let listed = [];
+    await extract(filePath, tmp, { exclude: names => unpackSkip(listed = names) });
+    // a skin folder with pictures only would be gone, and its name is what counts
+    if (unpackSkip(listed).length) for (const n of listed) if (SKIP.test(n) && /(^|[\\/])skins[\\/]/i.test(n)) fs.mkdirSync(path.join(tmp, path.dirname(n)), { recursive: true });
     if (proc.status().running) throw new Error('Stopp erst den Server, dann lädst du Inhalte hoch.');
     const root = findPackRoot(tmp);
-    if (!root) return installMods(tmp);
+    if (!root) return await installMods(tmp);
     if (!fs.existsSync(path.join(root, 'cfg', 'entry_list.ini'))) {
       throw new Error(`Im Archiv fehlen cfg/server_cfg.ini und cfg/entry_list.ini. ${PACK_HELP}`);
     }
@@ -911,9 +934,10 @@ async function upload(filePath, origName = '') {
     const cars = [...new Set(entryCars())];
     return [`Strecke: ${trackId(cfgGet(c, 'SERVER', 'TRACK')) || '?'}`, ...cars.map(m => `Auto: ${m}`)];
   } finally {
-    uploading = false;
-    fs.rmSync(tmp, { recursive: true, force: true });
-    fs.rmSync(filePath, { force: true });
+    try {
+      await fs.promises.rm(tmp, { recursive: true, force: true });
+      fs.rmSync(filePath, { force: true });
+    } finally { uploading = false; } // a failed delete must not block every later upload
   }
 }
 
@@ -962,7 +986,7 @@ module.exports = {
   connectHint,
   joinLink,
   routerPorts,
-  lineup,
+  lineup, summary,
   setLineup,
   autoLineup,
   content: { list, remove, upload },

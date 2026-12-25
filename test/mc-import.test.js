@@ -69,7 +69,7 @@ test('import: world replaced after a backup, configs merged, everything else unt
   assert.strictEqual(info.configs.count, 2);
   assert.deepStrictEqual(info.server.sort(), ['banned-players.json', 'server-icon.png', 'server.properties', 'whitelist.json']);
   const out = await imp.apply({ world: true, configs: true, server: true });
-  assert.ok(out.world && out.configs === 2 && out.server.length === 4 && /^.+\.tar\.gz$/.test(out.backup));
+  assert.ok(out.world && out.configs === 2 && out.server.length === 4 && /^.+\.tar\.(gz|zst)$/.test(out.backup));
   const props = fs.readFileSync(path.join(server, 'server.properties'), 'utf8');
   assert.match(props, /^server-port=25565$/m); // the panel's port, not Exaroton's
   assert.match(props, /^level-name=world$/m); // the world sits in the panel's world folder

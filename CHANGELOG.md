@@ -2,6 +2,17 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 3.0.0 (25.12.2026)
+
+- MX Bikes: neue Einstellungen für Quick Race, Qualifikationstraining, Sighting Lap, Vorqualifikation, Warm-up, Extrarunden, Reifensätze und Wartezeit nach einem Sturz.
+- Neues Aussehen.
+- Sechs oder mehr offene Tabs legten das Panel lahm: Versteckte Tabs trennen jetzt ihre Verbindung.
+- Minecraft: „Alle aktualisieren“ lädt sechs Mods gleichzeitig, viele .jar-Dateien auf einmal gehen viel schneller hoch.
+- Minecraft: Backups entstehen viel schneller, als `.tar.zst`. Alte `.tar.gz` bleiben lesbar.
+- Assetto Corsa: Grafikdateien werden beim Hochladen nicht mehr entpackt, das Panel steht dabei kürzer still. Die Seiten rechnen weniger.
+- „Mods finden“, die Minecraft-Mods-Seite und der erste Seitenaufruf sind schneller da.
+- Behoben: Wind und Spurrillen auf „Standard“ schrieben eine leere Zeile. Die ZeroTier-Warnung blieb ohne Internet stehen.
+
 ## 2.10.0 (25.12.2026)
 
 - MX Bikes: Auf der Seite „Server“ gibt es den Haken „Overjump Crash“ (ab MX Bikes Beta 21e).

@@ -489,12 +489,13 @@ async function createTunnels(game, specs) {
 let problem = '', misses = {};
 const missed = (key, gone) => (misses[key] = gone ? (misses[key] || 0) + 1 : 0) >= 2; // twice in a row
 // games: [[id, specs]] of the games that use playit; ztLost: ZeroTier is picked, MX Bikes runs, no ZeroTier address
+const ZT_LOST = 'ZeroTier ist auf dem Server nicht mehr verbunden: MX Bikes ist darüber gerade nicht erreichbar.';
 async function checkTunnels(games, ztLost = false) {
   const found = [];
-  if (missed('zerotier', ztLost)) found.push('ZeroTier ist auf dem Server nicht mehr verbunden: MX Bikes ist darüber gerade nicht erreichbar.');
+  if (missed('zerotier', ztLost)) found.push(ZT_LOST);
   if (secret() && games.length) {
     let run;
-    try { run = await api('/v1/agents/rundata'); } catch { if (revoked) found.push(MESSAGES.InvalidAgentKey); return report(found, !revoked); } // no internet: keep what is known
+    try { run = await api('/v1/agents/rundata'); } catch { if (revoked) found.push(MESSAGES.InvalidAgentKey); if (!ztLost) problem = problem.replace(ZT_LOST, '').trim(); changed(); return report(found, !revoked); } // no internet: keep what is known, but ZeroTier is checked without it
     const st = state();
     let moved = false;
     for (const [game, specs, title = game] of games) {

@@ -47,14 +47,13 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   // Where an Assetto Corsa or BeamMP server stands: what is done, what is next.
   function guide(g) {
     if (g.guide) return g.guide();
-    if (!g.lineup) return null;
+    if (!g.summary) return null;
     const c = g.checks();
-    const l = c.installed ? g.lineup() : { tracks: [], cars: [], slots: 0 };
-    const t = l.tracks.find(x => x.id === l.track);
+    const l = c.installed ? g.summary() : { tracks: 0, cars: 0, slots: 0, track: '' };
     return [
       { name: 'Server-Programm installiert', ok: c.installed },
-      { name: 'Autos und Strecken auf dem Server', ok: l.tracks.length > 0 && l.cars.length > 0, note: `${l.cars.length} Autos, ${l.tracks.length} Strecken`, href: `#g/${g.id}/content` },
-      { name: 'Rennen festgelegt', ok: !!t && l.slots > 0, note: t ? `${t.name}, ${l.slots} Plätze` : '', href: `#g/${g.id}/content` },
+      { name: 'Autos und Strecken auf dem Server', ok: l.tracks > 0 && l.cars > 0, note: `${l.cars} Autos, ${l.tracks} Strecken`, href: `#g/${g.id}/content` },
+      { name: 'Rennen festgelegt', ok: !!l.track && l.slots > 0, note: l.track ? `${l.track}, ${l.slots} Plätze` : '', href: `#g/${g.id}/content` },
       { name: 'Server läuft', ok: g.proc.status().running },
     ];
   }
@@ -150,7 +149,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     req.setTimeout(120e3, () => req.destroy());
     const file = await receive(req, req.query.name || 'upload.tar.gz', g.id === 'minecraft' ? 512e6 : 12e9);
     req.setTimeout(0);
-    try { return await g.content.upload(file, String(req.query.name || '')); }
+    try { return await g.content.upload(file, String(req.query.name || ''), !!req.query.more); }
     finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
   }));
 

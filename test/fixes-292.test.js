@@ -246,9 +246,9 @@ test('assetto: a car that cannot be copied leaves the old one', async t => {
   w(car, 'old');
   const src = tree(['x/data.acd']), zip = path.join(tmp('mxbp-f292c-'), 'x.zip');
   execFileSync(files.TAR, ['-a', '-cf', zip, '-C', src, 'x']);
-  const cp = fs.cpSync;
-  t.after(() => { fs.cpSync = cp; });
-  fs.cpSync = () => { throw new Error('ENOSPC'); };
+  const cp = fs.promises.cp;
+  t.after(() => { fs.promises.cp = cp; });
+  fs.promises.cp = async () => { throw new Error('ENOSPC'); };
   await assert.rejects(ac.content.upload(zip, 'x.zip'), /ENOSPC/);
   assert.equal(fs.readFileSync(car, 'utf8'), 'old');
 });

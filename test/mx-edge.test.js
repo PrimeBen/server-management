@@ -124,17 +124,19 @@ test('server form: "Standard" (empty) removes the key, other values and unknown 
     game = path.join(d, 'game');
     fs.mkdirSync(game, { recursive: true });
     fs.writeFileSync(path.join(game, 'mxbikes.exe'), '');
-    fs.writeFileSync(path.join(game, 'dedicated.ini'), '[connection]\nname = Test\nmaxclient = 12\n\n[weather]\nconditions = 2\ntemperature = 18\nsomething_else = keep\n\n[event]\ntrack = Practice\n');
+    fs.writeFileSync(path.join(game, 'dedicated.ini'), '[connection]\nname = Test\nmaxclient = 12\n\n[weather]\nconditions = 2\ntemperature = 18\nsomething_else = keep\nwind_speed = 4\n\n[reset]\ntype = 1\n\n[event]\ntrack = Practice\n');
     const f = path.join(d, 'panel.json');
     fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), gameDir: game }));
   } });
   try {
     const cookie = await p.login();
-    const r = await p.json('POST', '/api/config', { values: { 'weather.conditions': '', 'weather.temperature': '', 'connection.maxclient': '20' } }, { cookie });
+    const r = await p.json('POST', '/api/config', { values: { 'weather.conditions': '', 'weather.temperature': '', 'weather.wind_speed': '', 'reset.type': '', 'race.quick_race': '1', 'connection.maxclient': '20' } }, { cookie });
     assert.ok(r.status < 300, JSON.stringify(r));
     const text = fs.readFileSync(path.join(game, 'dedicated.ini'), 'latin1');
     assert.ok(!/^\s*conditions\s*=/m.test(text), 'conditions is gone: ' + text);
     assert.ok(!/^\s*temperature\s*=/m.test(text), 'temperature is gone');
+    assert.ok(!/^\s*(wind_speed|type)\s*=/m.test(text), 'wind and reset type are gone');
+    assert.match(text, /quick_race\s*=\s*1/);
     assert.match(text, /maxclient\s*=\s*20/);
     assert.match(text, /something_else\s*=\s*keep/);
     assert.match(text, /name\s*=\s*Test/);

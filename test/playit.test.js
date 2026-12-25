@@ -483,6 +483,8 @@ test('playit: a lost tunnel is reported after the second look, a new host is tak
     const before = playit.status().problem;
     for (let i = 0; i < 3; i++) await playit.checkTunnels(specs, true);
     assert.equal(playit.status().problem, before);
+    await playit.checkTunnels(specs); // ZeroTier is back, still no internet
+    assert.doesNotMatch(playit.status().problem, /ZeroTier/);
     playit.cfg.api = url;
     playit.disableGame('mxbikes');
     await playit.checkTunnels([]);

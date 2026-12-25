@@ -21,15 +21,16 @@ const refuse = why => new Error(`Entpacken abgelehnt: ${why}`);
 // The sizes in the list come from the archive's own header and can lie: the free-space watch is the backstop.
 // links: 'deny' (default), or 'inside' for archives we made or trust: symbolic links may point within dest.
 const EXTRACT_LIMITS = { maxFiles: 300000, maxBytes: 60e9, reserve: 512e6 };
-async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS } = {}) {
+async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS, exclude } = {}) {
   fs.mkdirSync(dest, { recursive: true });
-  const names = (await run(['-tf', archive])).split(/\r?\n/).filter(Boolean);
+  const [plain, verbose] = await Promise.all([run(['-tf', archive]), run(['-tvf', archive])]);
+  const names = plain.split(/\r?\n/).filter(Boolean);
   if (names.length > limits.maxFiles) throw refuse(`mehr als ${limits.maxFiles} Dateien im Archiv`);
   for (const n of names) {
     if (/\0/.test(n) || /^[\\/]/.test(n) || /^[a-z]:/i.test(n) || n.split(/[\\/]/).includes('..')) throw refuse(`Pfad „${n.slice(0, 60)}“ führt aus dem Ordner heraus`);
   }
   let total = 0;
-  for (const line of (await run(['-tvf', archive])).split(/\r?\n/)) {
+  for (const line of verbose.split(/\r?\n/)) {
     const m = line.match(/^([-dlhcbpsw])\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s/);
     if (!m) continue;
     if (m[1] === 'h' || (m[1] === 'l' && links === 'deny') || 'cbps'.includes(m[1])) throw refuse('Das Archiv enthält Verknüpfungen oder Sonderdateien');
@@ -39,8 +40,9 @@ async function extract(archive, dest, { links = 'deny', limits = EXTRACT_LIMITS 
   try { const st = fs.statfsSync(dest); free = st.bavail * st.bsize; } catch {} // no free-space info: no limit check
   if (total > limits.maxBytes || total > free - limits.reserve) throw refuse(`Entpackt wären es ${(total / 1e9).toFixed(1)} GB, so viel Platz ist nicht frei`);
 
+  const patterns = exclude?.(names) || [];
   await new Promise((resolve, reject) => {
-    const child = execFile(...resources.lowPriority(TAR, ['-xf', archive, '-C', dest]), { maxBuffer: 1 << 24 }, (err, _out, stderr) => {
+    const child = execFile(...resources.lowPriority(TAR, [...patterns.flatMap(p => ['--exclude', p]), '-xf', archive, '-C', dest]), { maxBuffer: 1 << 24 }, (err, _out, stderr) => {
       clearInterval(watch);
       if (full) reject(refuse('Der Speicherplatz wäre voll geworden (das Archiv ist größer entpackt, als es angibt)'));
       else err ? reject(extractError(`${err.message}\n${stderr}`, err.code)) : resolve();

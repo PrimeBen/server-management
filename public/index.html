@@ -224,7 +224,19 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
             <label data-fmt="0">Länge in % <input name="race.race_length" type="number" min="1"></label>
             <label data-fmt="1">Minuten <input name="race.race_minutes" type="number" min="1"></label>
             <label data-fmt="2">Runden <input name="race.race_laps" type="number" min="1"></label>
+            <label data-fmt="1">Extrarunden <input name="race.race_extralaps" type="number" min="0" placeholder="Standard"></label>
           </div>
+          <details class="more">
+            <summary>Mehr Einstellungen: Sessions</summary>
+            <div class="grid2">
+              <label>Quick Race (nur Warm-up und Rennen 2) <select name="race.quick_race"><option value="">Standard</option><option value="1">An</option><option value="0">Aus</option></select></label>
+              <label class="wide">Qualifikationstraining statt Qualifikationsrennen (ohne Vorqualifikation) <select name="race.format"><option value="">Standard</option><option value="1">An</option><option value="0">Aus</option></select></label>
+              <label>Sighting Lap <select name="race.sighting_lap"><option value="">Standard</option><option value="1">An</option><option value="0">Aus</option></select></label>
+              <label>Vorqualifikation (Min., 0 = auslassen) <input name="race.prequalify_length" type="number" min="0" placeholder="Standard"></label>
+              <label>Qualifikationstraining (Min., 0 = auslassen) <input name="race.qualifypractice_length" type="number" min="0" placeholder="Standard"></label>
+              <label>Warm-up (Min., 0 = auslassen) <input name="race.warmup_length" type="number" min="0" placeholder="Standard"></label>
+            </div>
+          </details>
           <h2>Wetter</h2>
           <div class="grid2">
             <label>Wetter
@@ -254,6 +266,13 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <label class="check"><input type="checkbox" name="hardcore.no_aids"> Keine Fahrhilfen</label>
           <label class="check"><input type="checkbox" name="hardcore.overjump_crash"> Overjump Crash (braucht MX Bikes ab Beta 21e)</label>
           <label class="check"><input type="checkbox" name="collisions.disable"> Kollisionen aus</label>
+          <div class="grid2">
+            <label>Begrenzte Reifensätze <select name="hardcore.limited_tyre_sets"><option value="">Standard</option><option value="1">An</option><option value="0">Aus</option></select></label>
+            <label>Wartezeit nach Sturz (Reset)
+              <select name="reset.type"><option value="">Standard</option><option value="0">Keine</option><option value="1">Feste Zeit</option><option value="2">Je nach Abstand zum Bike</option><option value="3">Je nach Sturz-Tempo</option></select>
+            </label>
+            <label id="resetTime">Feste Zeit (Millisekunden; 1000 = 1 Sekunde) <input name="reset.time" type="number" min="0" placeholder="Standard"></label>
+          </div>
           <label class="check"><input type="checkbox" name="event.tracks_shuffle"> Strecken in zufälliger Reihenfolge fahren</label>
           <label>Begrüßung <input name="connection.MOTD"></label>
           <div><button class="btn primary" type="submit" disabled>Speichern</button> <span class="muted">Gilt ab dem nächsten Start.</span></div>

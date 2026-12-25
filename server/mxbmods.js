@@ -78,8 +78,10 @@ async function list(kind, cacheDir) {
     fs.writeFileSync(file, JSON.stringify(items));
     return items;
   })().finally(() => { delete loading[kind]; });
-  // Site down or offline: an old list is better than an error.
-  return stale.length ? loading[kind].catch(() => stale) : loading[kind];
+  if (!stale.length) return loading[kind];
+  // An old list at once instead of waiting: the fresh one is there on the next load. Site down: the old one stays.
+  loading[kind].catch(() => {});
+  return stale;
 }
 
 // Parses the "Downloads" block of a post page.

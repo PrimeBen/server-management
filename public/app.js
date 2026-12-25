@@ -4,9 +4,11 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const safeUrl = u => (/^https?:\/\//i.test(String(u)) ? String(u) : '#');
 
 // Concurrent identical GETs (SSE bursts, quick navigation) share one request.
-const inflight = new Map();
+const inflight = new Map(), early = new Map(); // early: asked before the login check answered
 function api(path, opts) {
-  if (opts) { inflight.clear(); return request(path, opts); } // reads after a write must not reuse an older request
+  if (opts) { inflight.clear(); early.clear(); return request(path, opts); } // reads after a write must not reuse an older request
+  const first = early.get(path);
+  if (first) { early.delete(path); return first; }
   if (!inflight.has(path)) inflight.set(path, request(path, {}).finally(() => inflight.delete(path)));
   return inflight.get(path);
 }
@@ -81,7 +83,7 @@ function uploadNote(bar, state, game, msg) {
 const uploadDone = bar => { delete $(bar).dataset.game; $(bar).hidden = true; };
 
 // ---------- Login ----------
-function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#loginPw').focus(); }
+function showLogin() { early.clear(); $('#app').hidden = true; $('#login').hidden = false; $('#loginPw').focus(); }
 
 $('#loginForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -180,8 +182,18 @@ $('#jobs').addEventListener('click', async e => {
   if (one) jobs.delete(one.dataset.job); else for (const [id, j] of jobs) if (!jobRunning(j)) jobs.delete(id);
   renderJobsSoon();
 });
+let hideTimer;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(hideTimer);
+  if (document.hidden) hideTimer = setTimeout(dropEvents, 3000); // not at once: a quick look at another tab keeps it
+  else if (!es && !$('#app').hidden) { connectEvents(); renderReach(true); } // playit news are not in "init"
+});
+function dropEvents() { es?.close(); es = null; }
+addEventListener('pagehide', dropEvents);
+addEventListener('pageshow', e => { if (e.persisted && !$('#app').hidden) connectEvents(); });
 function connectEvents() {
-  es?.close();
+  dropEvents();
+  if (document.hidden) return; // connects when the tab is looked at
   es = new EventSource('/api/events');
   // EventSource reconnects by itself and then sends init again. It gives up for good on an error answer
   // (logged out, 502 from a proxy during a panel restart): then ask whether the login is still valid.
@@ -199,6 +211,7 @@ function connectEvents() {
     for (const [id, st] of Object.entries(d.games || {})) if (id !== 'mxbikes') setStatus(st, id);
     if (currentGame !== 'mxbikes') loadGame(false, undefined, true); // not fresh: a reconnect keeps unsaved input
     const setupWasRunning = jobs.has('setup') && jobRunning(jobs.get('setup'));
+    const running = [...jobs.values()].filter(j => j.id !== 'setup' && jobRunning(j));
     jobs.clear(); // jobs that ended or vanished (panel restart) during the gap
     d.jobs.forEach(j => jobs.set(j.id, j));
     renderJobsSoon();
@@ -211,6 +224,7 @@ function connectEvents() {
       $('#autoDone').innerHTML = '<p class="err">Das Panel wurde neu gestartet, die Einrichtung ist abgebrochen. Drück noch mal auf „Alles einrichten“.</p>';
     }
     if (setupWasRunning && !(setup && jobRunning(setup))) setupEnded(setup);
+    for (const was of running) { const j = jobs.get(was.id); if (j && !jobRunning(j)) { announceJob(j, was); jobEnded(j); } }
     renderLive(d.live);
   });
   es.addEventListener('live', e => renderLive(JSON.parse(e.data)));
@@ -231,15 +245,18 @@ function connectEvents() {
       renderSetupJob(j);
       if (prev && jobRunning(prev) && !jobRunning(j)) setupEnded(j);
     }
-    if (j.id === `auto-${currentGame}`) { renderSteps($('#gSteps'), j); if (j.state !== 'lädt') loadGameSoon('content'); }
-    if (j.state === 'fertig' && location.hash === '#installed') loadInstalled(true);
-    const pre = `content-${currentGame}-`;
-    if (j.id.startsWith(pre) && j.state !== 'lädt') { // the button in the search results
-      const b = [...document.querySelectorAll('#gGrid [data-ginst]')].find(x => x.dataset.ginst === j.id.slice(pre.length));
-      if (b) { b.disabled = j.state === 'fertig'; b.textContent = j.state === 'fertig' ? 'Installiert' : 'Installieren'; setState($('#gSearchState'), j.state === 'fertig' ? `${j.title} ist installiert` : j.error, j.state === 'fertig' ? 'ok' : 'bad'); }
-    }
-    if (/^(install|content)-/.test(j.id) && j.state !== 'lädt' && currentGame !== 'mxbikes') loadGameSoon('content');
+    jobEnded(j);
   });
+}
+function jobEnded(j) {
+  if (j.id === `auto-${currentGame}`) { renderSteps($('#gSteps'), j); if (j.state !== 'lädt') loadGameSoon('content'); }
+  if (j.state === 'fertig' && location.hash === '#installed') loadInstalled(true);
+  const pre = `content-${currentGame}-`;
+  if (j.id.startsWith(pre) && j.state !== 'lädt') { // the button in the search results
+    const b = [...document.querySelectorAll('#gGrid [data-ginst]')].find(x => x.dataset.ginst === j.id.slice(pre.length));
+    if (b) { b.disabled = j.state === 'fertig'; b.textContent = j.state === 'fertig' ? 'Installiert' : 'Installieren'; setState($('#gSearchState'), j.state === 'fertig' ? `${j.title} ist installiert` : j.error, j.state === 'fertig' ? 'ok' : 'bad'); }
+  }
+  if (/^(install|content)-/.test(j.id) && j.state !== 'lädt' && currentGame !== 'mxbikes') loadGameSoon('content');
 }
 // The setup wrote the configuration (or was cut off): show what the server has now.
 function setupEnded(j) {
@@ -615,6 +632,7 @@ async function loadServer() {
     if (!raw.dataset.typed || raw.dataset.base !== cfgCache.raw) { raw.value = raw.dataset.base = cfgCache.raw; delete raw.dataset.typed; }
     if ($('#cfgState').textContent.startsWith('Konfiguration nicht geladen')) setState($('#cfgState'), '');
     showRaceLength();
+    showResetTime();
     cfgSaveEnabled(true);
   } catch (e) { setState($('#cfgState'), `Konfiguration nicht geladen: ${e.message}. Speichern ist gesperrt, bis sie geladen werden kann.`, 'bad'); }
   consoleEl.scrollTop = consoleEl.scrollHeight;
@@ -624,6 +642,8 @@ function showRaceLength() {
   document.querySelectorAll('#raceLen [data-fmt]').forEach(l => { l.hidden = l.dataset.fmt !== fmt; });
 }
 $('[name="race.race_length_format"]').addEventListener('change', showRaceLength);
+function showResetTime() { $('#resetTime').hidden = $('[name="reset.type"]').value !== '1'; }
+$('[name="reset.type"]').addEventListener('change', showResetTime);
 
 $('#cfgForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -1573,7 +1593,8 @@ onUpload('#btnGUpload', async () => {
     const r = [];
     for (const file of picked) { // Minecraft: several .jar or .zip files, one after the other
       if (picked.length > 1) uploadNote('#gProgress', '#gUploadState', game, `Wird hochgeladen: ${file.name} (${r.length + 1} von ${picked.length}) …`);
-      const sent = upload(`/api/g/${game}/upload?name=${encodeURIComponent(file.name)}`, file, $('#gProgress'));
+      const more = game === 'minecraft' && picked.slice(picked.indexOf(file) + 1).some(f => /\.jar$/i.test(f.name)) && /\.jar$/i.test(file.name);
+      const sent = upload(`/api/g/${game}/upload?name=${encodeURIComponent(file.name)}${more ? '&more=1' : ''}`, file, $('#gProgress'));
       $('#gProgress').hidden = game !== gShown;
       const got = await sent;
       if (Array.isArray(got)) r.push(...got);
@@ -1582,7 +1603,7 @@ onUpload('#btnGUpload', async () => {
     setState($('#gUploadState'), r.length ? `Fertig: ${game === 'minecraft' && r.length > 1 && r.every(x => /\.jar$/.test(x)) ? `${r.length} Mods übernommen` : summarise(r)}` : 'Fertig', 'ok');
     loadGame(false, 'content');
   }
-  catch (e) { if (game === gShown) setState($('#gUploadState'), e.message, 'bad'); }
+  catch (e) { if (game === gShown) { setState($('#gUploadState'), e.message, 'bad'); loadGame(false, 'content'); } } // what already arrived shows up
   finally { uploadDone('#gProgress'); }
 });
 
@@ -1706,6 +1727,7 @@ async function loadMcMods(check, force, note) {
   try {
     if (check && !note) setState($('#mmState'), 'Suche nach Updates …');
     try {
+      if (check && !force) { mmData = await api('/api/g/minecraft/mods'); drawMcMods(); }
       mmData = check ? await post('/api/g/minecraft/mods/check', { force: !!force }) : await api('/api/g/minecraft/mods');
       if (check || note) setState($('#mmState'), note || (force && !mmData.mods.some(m => m.status === 'update') ? 'Alle Mods sind auf dem neuesten Stand' : ''), 'ok');
     }
@@ -2517,6 +2539,12 @@ async function loadGames(retry = 0) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && systemTimer) loadSystem(); });
 // sessionStorage lives as long as the tab: with "password at every opening" a new tab (or browser) asks again.
+for (const p of location.hash.startsWith('#g/') ? [`/api/g/${location.hash.split('/')[1]}`] : ['', '#setup'].includes(location.hash) ? ['/api/setup'] : []) {
+  const r = fetch(p).then(res => (res.ok ? res.json() : Promise.reject())).catch(() => request(p, {})); // not logged in yet: no message, asked again when needed
+  r.catch(() => {});
+  early.set(p, r);
+}
+setTimeout(() => early.clear(), 5000); // an unused answer must not turn up later as if it were new
 api('/api/me').then(r => {
   $('#chkEvery').checked = !!r.every;
   if (r.authed && !(r.every && !sessionStorage.getItem('mxbp-tab'))) boot(); else { earlyGames = null; showLogin(); }

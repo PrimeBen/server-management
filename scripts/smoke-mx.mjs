@@ -236,6 +236,10 @@ ok(await ev(`(()=>{const g=document.querySelector('#gear').getBoundingClientRect
 await go('#server', 1500);
 await ev(`document.querySelector('[name="hardcore.overjump_crash"]').click();document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);
 ok(await ev(`fetch('/api/config').then(r=>r.json()).then(j=>JSON.stringify(j).includes('overjump_crash'))`), 'overjump crash is saved');
+await ev(`for (const [n, v] of [['race.quick_race', '1'], ['reset.type', '1']]) { const el = document.querySelector('[name="' + n + '"]'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }`);
+ok(await ev(`!document.querySelector('#resetTime').hidden`), 'fixed reset time is shown for type 1');
+await ev(`document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);
+ok(await ev(`fetch('/api/config').then(r=>r.json()).then(j=>/quick_race = 1/.test(j.raw))`), 'quick race is saved');
 
 // the track and wind fields are saved too
 await go('#server', 1500);

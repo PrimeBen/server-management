@@ -4,6 +4,7 @@ const assert = require('node:assert');
 const { fetchEpic, fetchSteam, current } = require('../server/freegames');
 
 const NOW = Date.parse('2026-12-21T12:00:00Z');
+Date.now = () => NOW; // the offers below have fixed dates
 const END = Date.parse('2026-12-25T16:00:00Z');
 const win = (s, e) => ({ promotionalOffers: [{ startDate: s, endDate: e, discountSetting: { discountPercentage: 0 } }] });
 const price = (o, d) => ({ totalPrice: { originalPrice: o, discountPrice: d, fmtPrice: { originalPrice: o ? '19,99 €' : '0' } } });
