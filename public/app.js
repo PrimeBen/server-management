@@ -1950,6 +1950,7 @@ function wayBlock(p, id) {
   const ztChip = zt ? `<button class="chip" aria-pressed="${via === 'zerotier'}" data-ztopen>Über ZeroTier</button>` : '';
   return `<div class="chips" role="group" aria-label="Verbindungsweg">${chip('playit', 'Über playit.gg')}${chip('router', 'Über den Router')}${ztChip}</div>
     ${note ? `<p class="muted">${note}</p>` : ''}
+    ${p.problem && !(p.revoked && via === 'playit') ? `<p class="err">${esc(p.problem)}</p>` : ''}
     ${open ? zeroTierBlock(p) : via === 'router' && !claiming ? `<p class="muted">Der Server ist über den Router erreichbar, wenn der Port dort freigegeben ist. Schafft das Panel das nicht selbst, gib ${id === 'mxbikes' ? `Port ${p.zerotier?.port} (UDP und TCP)` : 'den Port'} im Router von Hand frei.${id === 'beammp' ? ' IP und Port für „Direct Connect“ zeigt „Verbindung prüfen“.' : ''}</p>
       <div class="row"><button class="btn" data-mode="router" data-id="${id}">Port im Router freigeben</button></div>` : playitBlock(p, id, p.games?.[id])}`;
 }

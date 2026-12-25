@@ -2,6 +2,14 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.10.0 (25.12.2026)
+
+- MX Bikes: Auf der Seite „Server“ gibt es den Haken „Overjump Crash“ (ab MX Bikes Beta 21e).
+- MX Bikes: Unter „Mehr Einstellungen“ kommen Spurrillen (Stärke, zurücksetzen), Wind (Richtung, Stärke), Streckenoberfläche behalten und echtes Wetter dazu.
+- playit.gg: Geht der Agent aus oder startet er nicht (z. B. kein Internet nach einem Neustart), versucht es das Panel weiter: dreimal schnell, dann alle 5 Minuten. Bisher gab es irgendwann auf.
+- playit.gg: Alle 10 Minuten prüft das Panel die Tunnel. Ein fehlender oder abgeschalteter Tunnel und ein neuer Port werden gemeldet, ein neuer Adressname wird übernommen.
+- ZeroTier (MX Bikes): Verliert der Server die ZeroTier-Adresse, meldet das Panel es.
+
 ## 2.9.5 (25.12.2026)
 
 - Mods: Beim Installieren wurden Ordner mit Namen wie „Bonus“, „Optional“, „Extra“ oder „Backup“ weggelassen und mit dem Archiv gelöscht.

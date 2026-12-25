@@ -184,3 +184,17 @@ test('update hint: once per version and game', async () => {
   assert.match(d.got[0].content, /Neue Version verfügbar \(1\.22, installiert: 1\.21\)/);
   d.close();
 });
+
+test('playit problems: each message once, also when the error comes and goes', async () => {
+  const d = await fakeDiscord();
+  const n = make(d, { get: () => ({ webhook: URL_OK, events: { ...notify.EVENTS, playit: true }, seen: {} }) });
+  const got = [];
+  n.listen(text => got.push(text));
+  let state = {};
+  const playit = { events: new EventEmitter(), status: () => state };
+  n.wire({}, { playit });
+  for (const s of [{ agentError: 'x' }, {}, { agentError: 'y' }, { problem: 'Tunnel fehlt.' }, {}, { problem: 'Tunnel fehlt.' }]) { state = s; playit.events.emit('change'); }
+  await n.idle();
+  assert.deepEqual(got, ['playit: Der Tunnel-Agent hat ein Problem, Details stehen im Panel', 'Erreichbarkeit: Tunnel fehlt.']);
+  d.close();
+});

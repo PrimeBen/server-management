@@ -86,6 +86,7 @@ async function api(p, body = {}, key = secret()) {
     throw Object.assign(new Error(MESSAGES.Network), { reason: 'Network', transient: true });
   }
   if (json?.status === 'success') {
+    if (key && revoked) { revoked = false; changed(); } // one wrong answer must not stop the restarts for good
     if (p === '/v1/agents/rundata' && json.data?.account_features) accountRegional = !!json.data.account_features.regional_tunnels;
     return json.data;
   }
@@ -225,11 +226,12 @@ async function reset() {
     }
   }
   agent.stop();
+  clearTimeout(retryTimer);
+  tries = 0; problem = ''; misses = {};
   fs.rmSync(secretFile(), { force: true });
   saveState({ games: {}, custom: [], region: state().region });
   revoked = false;
   agentError = '';
-  crashes = [];
   changed();
   return { warning };
 }
@@ -256,10 +258,11 @@ function agentLog(n = 8) {
 const lastExit = () => [...agent.log].reverse().find(l => /^\[Panel\] (playit beendet|Fehler beim Start)/.test(l))?.slice(8) || 'playit beendet';
 const exitMessage = () => `Der playit-Agent ist ausgegangen (${lastExit().replace(/\.$/, '')}). Die letzten Zeilen aus seinem Log stehen unten.`;
 
-// Single flight: claim end, route start and a manual retry may all ask at once.
-function startAgent() {
+// Single flight: claim end, route start and a manual retry may all ask at once. manual: the button, the quick tries start over.
+function startAgent(manual) {
+  if (manual) tries = 0;
   agentJob ||= runAgent()
-    .then(() => { agentError = ''; }, e => { agentError = e.message; throw e; })
+    .then(() => { agentError = ''; }, e => { agentError = e.message; restartLater(e.message); throw e; })
     .finally(() => { agentJob = null; changed(); });
   return agentJob;
 }
@@ -283,26 +286,26 @@ async function runAgent() {
   if (await ended) throw new Error(exitMessage());
 }
 
-// A crash after a good start: restart after a pause, at most 3 times in 10 minutes.
-let crashes = [];
-function restartLater() {
-  crashes = crashes.filter(t => Date.now() - t < 10 * 60e3);
-  if (crashes.length >= 3) {
-    agentError = `${exitMessage()} Er ist 3-mal in 10 Minuten abgestürzt, das Panel startet ihn nicht mehr von selbst. Prüf das Log und klick dann auf „playit-Agent starten“.`;
-    return changed();
-  }
-  crashes.push(Date.now());
-  agentError = `${exitMessage()} Neuer Start in ${Math.round((cfg.restartMs ?? 10000) / 1000)} Sekunden …`;
+// The agent ended or did not start (crash, no internet after a reboot): 3 quick tries, then one every 5 minutes for
+// as long as playit is linked, so the server comes back by itself. A run of 10 minutes starts the count over.
+let tries = 0, retryTimer = null, stableTimer = null;
+function restartLater(why) {
+  clearTimeout(retryTimer); // one plan only
+  if (!secret() || revoked || agent.wasStopped() || (!cfg.command && !cfg.binUrl)) return;
+  const quick = tries++ < 3, ms = quick ? cfg.restartMs ?? 10000 : cfg.slowRestartMs ?? 300000;
+  agentError = quick ? `${why} Neuer Start in ${Math.round(ms / 1000)} Sekunden …`
+    : `${why} Er ist 3-mal ohne Erfolg neu gestartet. Das Panel versucht es jetzt alle 5 Minuten weiter. Prüf das Log.`;
   changed();
-  setTimeout(() => {
-    if (agent.status().running || agent.wasStopped() || !secret()) return;
-    // a restart that dies at once raises no handled status event: plan the next try here
-    startAgent().catch(() => { if (!agent.wasStopped() && secret() && !revoked) restartLater(); });
-  }, cfg.restartMs ?? 10000).unref?.();
+  retryTimer = setTimeout(() => {
+    if (!agent.status().running && !agent.wasStopped() && secret() && !revoked) startAgent().catch(() => {}); // it plans the next try
+  }, ms);
+  retryTimer.unref?.();
 }
 agent.events.on('status', s => {
-  if (s.running || agentJob || agent.wasStopped() || !secret() || revoked) return; // startup failures: runAgent reports them
-  restartLater();
+  clearTimeout(stableTimer);
+  if (s.running) { stableTimer = setTimeout(() => { tries = 0; }, cfg.stableMs ?? 10 * 60e3); stableTimer.unref?.(); return; }
+  if (agentJob || agent.wasStopped() || !secret() || revoked) return; // startup failures: startAgent plans those
+  restartLater(exitMessage());
 });
 
 // GitHub publishes a SHA-256 for every release file. Only for the real download address (tests use their own server).
@@ -476,8 +479,45 @@ async function createTunnels(game, specs) {
   const st = state();
   st.games[game] = { ...st.games[game], on: true, ports: out };
   saveState(st);
+  problem = ''; // just made or checked by hand
   changed();
   return out;
+}
+
+// A look at the tunnels now and then (games-routes.js, every 10 minutes): a tunnel that was deleted or switched off,
+// or a new port, would else only show when a friend cannot join. Reads only, apart from a new host name with the same port.
+let problem = '', misses = {};
+const missed = (key, gone) => (misses[key] = gone ? (misses[key] || 0) + 1 : 0) >= 2; // twice in a row
+// games: [[id, specs]] of the games that use playit; ztLost: ZeroTier is picked, MX Bikes runs, no ZeroTier address
+async function checkTunnels(games, ztLost = false) {
+  const found = [];
+  if (missed('zerotier', ztLost)) found.push('ZeroTier ist auf dem Server nicht mehr verbunden: MX Bikes ist darüber gerade nicht erreichbar.');
+  if (secret() && games.length) {
+    let run;
+    try { run = await api('/v1/agents/rundata'); } catch { if (revoked) found.push(MESSAGES.InvalidAgentKey); return report(found, !revoked); } // no internet: keep what is known
+    const st = state();
+    let moved = false;
+    for (const [game, specs, title = game] of games) {
+      for (const s of specs) {
+        const name = nameOf(game, s), t = run.tunnels.find(x => x.name === name);
+        const gone = !!t?.disabled_reason || (!t && !run.pending.some(x => x.name === name));
+        if (missed(name, gone)) found.push(t ? `playit.gg hat den Tunnel für ${title} abgeschaltet: ${t.disabled_reason}` : `Der Tunnel für ${title} fehlt bei playit.gg. Klick unter „Erreichbarkeit“ auf „Tunnel prüfen“.`);
+        const old = st.games[game]?.ports?.[s.key];
+        if (gone || !old || !t?.display_address || t.display_address === old.address) continue;
+        const port = portOf(t.display_address);
+        if (port !== old.port) { found.push(`${title} hat bei playit.gg einen neuen Port. Klick unter „Erreichbarkeit“ auf „Tunnel prüfen“ und starte den Server neu.`); continue; }
+        st.games[game].ports[s.key] = { address: t.display_address, port };
+        for (const [k, off] of Object.entries(s.extra || {})) st.games[game].ports[k] = { address: `${t.display_address.replace(/:\d+$/, '')}:${port + off}`, port: port + off };
+        moved = true;
+      }
+    }
+    if (moved) { saveState(st); changed(); }
+  }
+  report(found);
+}
+function report(found, keep) {
+  const text = keep ? [problem, ...found.filter(f => !problem.includes(f))].filter(Boolean).join(' ') : found.join(' ');
+  if (text !== problem) { problem = text; changed(); }
 }
 
 function setRegion(region) {
@@ -492,6 +532,7 @@ function disableGame(game) {
   const st = state();
   if (st.games[game]) st.games[game].on = false;
   saveState(st);
+  problem = '';
   changed();
 }
 
@@ -518,6 +559,7 @@ function status() {
     agent: agent.status(),
     agentStarting: !!agentJob,
     agentError,
+    problem,
     agentLog: agentError ? agentLog() : [],
     agentWaiting: agentWaiting > 0,
     preview: process.platform === 'win32',
@@ -674,6 +716,6 @@ const onLinked = fn => { afterLink = fn; };
 
 module.exports = {
   cfg, api, startClaim, cancelClaim, resumeClaim, onLinked, reset, startAgent, download,
-  ensureTunnels, disableGame, gameInfo, status, agent, events, portOf,
+  ensureTunnels, checkTunnels, disableGame, gameInfo, status, agent, events, portOf,
   customAdd, customRemove, tunnelList, pingPlayit, setRegion,
 };

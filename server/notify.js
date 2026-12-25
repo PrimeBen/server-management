@@ -122,11 +122,12 @@ function createNotifier({ get = config, fetchFn = fetch, gapMs = 1000, timeoutMs
       });
     }
     if (playit) {
-      let last = '';
+      const sent = {}; // the same message at most once an hour: a long outage retries every 5 minutes
+      const once = text => { if (Date.now() - (sent[text] || 0) > 3600e3) { sent[text] = Date.now(); event('playit', text); } };
       playit.events.on('change', () => {
-        const err = playit.status().agentError || '';
-        if (err && err !== last) event('playit', /3-mal/.test(err) ? 'playit: Der Tunnel-Agent ist mehrfach abgestürzt und wird nicht mehr automatisch gestartet' : 'playit: Der Tunnel-Agent hat ein Problem, Details stehen im Panel');
-        last = err;
+        const { agentError: err, problem } = playit.status();
+        if (err) once(/3-mal/.test(err) ? 'playit: Der Tunnel-Agent läuft nicht. Das Panel versucht alle 5 Minuten weiter' : 'playit: Der Tunnel-Agent hat ein Problem, Details stehen im Panel');
+        if (problem) once(`Erreichbarkeit: ${problem}`);
       });
     }
     // crash with restart, and giving up: called by supervisor.js

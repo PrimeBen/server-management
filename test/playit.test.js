@@ -289,11 +289,11 @@ setTimeout(() => process.exit(3), a[2] === 'bad' ? 0 : 150);`);
     assert.ok(s.agentLog.includes('ERROR something went wrong'), JSON.stringify(s.agentLog));
 
     playit.cfg.command = [process.execPath, [script, 'crash']];
-    await playit.startAgent();
+    await playit.startAgent(true); // the button: the three quick tries start over
     assert.equal(playit.status().agentError, '');
     const starts = () => playit.agent.log.filter(l => /beendet \(Code 3\)/.test(l)).length;
     const before = starts();
-    await until(() => /nicht mehr von selbst/.test(playit.status().agentError));
+    await until(() => /alle 5 Minuten/.test(playit.status().agentError));
     assert.equal(starts() - before, 4, 'first run plus 3 restarts');
   } finally {
     playit.agent.stop();
@@ -435,4 +435,60 @@ test('playit: Assetto takes one tunnel with two ports (same IP); two old tunnels
     assert.equal(out.http.address, `${host}:${out.game.port + 1}`);
     assert.equal(out.http.port, out.game.port + 1);
   } finally { f.server.close(); }
+});
+
+const key = () => { fs.mkdirSync(path.dirname(claimFile), { recursive: true }); fs.writeFileSync(path.join(path.dirname(claimFile), 'playit.toml'), 'secret_key = "abc123"\n'); };
+const forget = async () => { for (const k of ['command', 'startCheckMs', 'restartMs', 'slowRestartMs']) delete playit.cfg[k]; await playit.reset(); };
+
+test('playit: after the three quick tries the agent is still started again, until playit is unlinked', async () => {
+  key();
+  let launches = 0;
+  const count = s => { if (s.running) launches++; };
+  playit.agent.events.on('status', count);
+  Object.assign(playit.cfg, { command: [process.execPath, ['-e', 'process.exit(3)', '--']], startCheckMs: 2000, restartMs: 10, slowRestartMs: 30 });
+  try {
+    await assert.rejects(playit.startAgent(), /Code 3/); // the first start after a reboot
+    await until(() => launches >= 6);
+    assert.match(playit.status().agentError, /alle 5 Minuten/);
+    await forget();
+    const n = launches;
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(launches, n, 'no tries after unlinking');
+  } finally { playit.agent.events.off('status', count); await forget(); }
+});
+
+test('playit: a lost tunnel is reported after the second look, a new host is taken over, a new port is only reported', async () => {
+  const f = await fakeApi();
+  const specs = [['mxbikes', UDP]];
+  try {
+    key();
+    await playit.ensureTunnels('mxbikes', UDP);
+    const t = f.tunnels[0];
+    t.display_address = 'other.gl.at.ply.gg:40000';
+    await playit.checkTunnels(specs);
+    assert.equal(playit.gameInfo('mxbikes').ports.game.address, 'other.gl.at.ply.gg:40000');
+    assert.equal(playit.status().problem, '');
+    t.display_address = 'other.gl.at.ply.gg:41000';
+    await playit.checkTunnels(specs);
+    assert.equal(playit.gameInfo('mxbikes').ports.game.port, 40000);
+    assert.match(playit.status().problem, /neuen Port/);
+    f.tunnels.length = 0;
+    await playit.checkTunnels(specs);
+    await playit.checkTunnels(specs);
+    assert.match(playit.status().problem, /fehlt/);
+    await playit.checkTunnels(specs, true);
+    await playit.checkTunnels(specs, true); // two messages at once
+    const url = playit.cfg.api;
+    playit.cfg.api = 'http://127.0.0.1:1'; // no internet: nothing is changed or reported anew
+    const before = playit.status().problem;
+    for (let i = 0; i < 3; i++) await playit.checkTunnels(specs, true);
+    assert.equal(playit.status().problem, before);
+    playit.cfg.api = url;
+    playit.disableGame('mxbikes');
+    await playit.checkTunnels([]);
+    assert.equal(playit.status().problem, '');
+    await playit.checkTunnels([], true);
+    await playit.checkTunnels([], true);
+    assert.match(playit.status().problem, /ZeroTier/);
+  } finally { await forget(); f.server.close(); }
 });

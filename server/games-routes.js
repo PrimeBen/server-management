@@ -219,7 +219,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     return playit.startClaim(Object.hasOwn(GAMES, id) ? id : null);
   }));
   app.post('/api/playit/claim/cancel', wrap(() => { playit.cancelClaim(); }));
-  app.post('/api/playit/agent', wrap(() => playit.startAgent()));
+  app.post('/api/playit/agent', wrap(() => playit.startAgent(true)));
   app.post('/api/playit/reset', wrap(async () => {
     for (const g of Object.values(GAMES)) if (playit.gameInfo(g.id).on) g.usePlayit(false);
     return playit.reset(); // { warning } when tunnels may be left in the playit account
@@ -288,6 +288,12 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
     return closing;
   }
   setInterval(() => { for (const g of Object.values(GAMES)) renewRouter(g, false); }, 24 * 3600e3).unref();
+
+  // tunnels and ZeroTier, so a lost way in is reported before a friend finds out
+  setInterval(() => {
+    const games = Object.values(GAMES).filter(g => playit.gameInfo(g.id).on && !switching.has(g.id)).map(g => [g.id, g.tunnels(), g.name]);
+    playit.checkTunnels(games, zerotier.picked() && !!GAMES.mxbikes?.proc.status().running && !zerotier.ip()).catch(e => console.error('playit:', e.message));
+  }, 10 * 60e3).unref();
 
   // mode: 'playit' or 'router'. For playit the game moves to the public port playit hands out.
   // One switch at a time per game: a tunnel can take two minutes, and must not overrule a later click on the router.
