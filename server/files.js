@@ -133,13 +133,13 @@ const sorts = (dir, depth = 0) => entries(dir).some(e => {
 });
 // (a track that only happens to be named "Enduro" has files of its own next to its folders and stays one)
 const isCategory = (dir, lower, taken) => TRACK_CATEGORIES.includes(lower)
-  && !entries(dir).some(t => !t.isDirectory() && !JUNK.test(t.name) && !/\.(ini|pkz)$/i.test(t.name))
+  && !entries(dir).some(t => !t.isDirectory() && !JUNK.test(t.name) && !/\.(ini|pkz|tga|log|bak)$/i.test(t.name)) // a preview or a log does not make it a track
   && entries(dir).some(t => {
     const f = path.join(dir, t.name);
     return t.isDirectory() && !taken?.has(f) && hasContent(f, taken);
   });
 // folders that come along in an archive but are no mod of their own
-const EXTRA = /^(sources?|src|extras?|docs?|templates?|backups?|screenshots?|bonus|optional)$/i;
+const EXTRA = /^(sources?|src|docs?|templates?|screenshots?)$/i;
 
 // Moves everything usable out of an extracted folder. Returns the list of placed paths.
 // The moves are only planned at first: an archive that is refused must leave mods/ as it was.

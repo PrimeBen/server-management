@@ -210,6 +210,28 @@ await go('#g/minecraft/content', 800);
 ok(await ev(`!document.querySelector('#gProgress').hidden && /hochgeladen/.test(document.querySelector('#gUploadState').textContent)`), 'upload bar is back after switching games');
 await ev(`XMLHttpRequest.prototype.send=window.__send`);
 
+// a half typed ZeroTier ID survives a redraw of the block; a list that fails to load does not stay on "Wird geladen"
+await go('#setup', 1000);
+await ev(`document.querySelector('[data-ztopen]').click()`); await wait(800);
+await type('#ztNetwork', 'abc123');
+await ev(`window.__f=window.fetch;window.fetch=async(u,o)=>{const r=await window.__f(u,o);if(!String(u).endsWith('/api/playit'))return r;const d=await r.json();d.linked=!d.linked;return new Response(JSON.stringify(d),{headers:{'Content-Type':'application/json'}})};document.querySelector('[data-ztopen]').click()`); await wait(800);
+ok((await valueOf('#ztNetwork')) === 'abc123', 'half typed ZeroTier ID survives a redraw: ' + await valueOf('#ztNetwork'));
+await ev(`window.fetch=(u,o)=>String(u).endsWith('/api/installed')?Promise.resolve(new Response('{"error":"Erst die Spieldateien hochladen"}',{status:400,headers:{'Content-Type':'application/json'}})):window.__f(u,o);document.querySelector('#trackList').innerHTML='';document.querySelector('#bikeList').innerHTML=''`);
+await go('#installed', 1000);
+ok(await ev(`!/Wird geladen/.test(document.querySelector('#trackList').textContent)`), 'a failed list does not stay on "Wird geladen"');
+await ev(`window.fetch=window.__f`);
+
+// a BeamMP search left for an MX page does not claim to be still running
+await ev(`window.fetch=(u,o)=>String(u).includes('/search')?new Promise(r=>setTimeout(r,1500)).then(()=>new Response('{"hits":[],"next":0,"total":0}',{headers:{'Content-Type':'application/json'}})):window.__f(u,o)`);
+await go('#g/beammp/content', 2500);
+await type('#gQ', 'kart'); await wait(600);
+await go('#live', 2000); await go('#g/beammp/content', 1000);
+ok(await ev(`!/gelesen|läuft/.test(document.querySelector('#gSearchState').textContent)`), 'left BeamMP search: ' + await ev(`document.querySelector('#gSearchState').textContent`));
+await ev(`window.fetch=window.__f`);
+await size(1264);
+await go('#server', 1500);
+ok(await ev(`(()=>{const g=document.querySelector('#gear').getBoundingClientRect();return [...document.querySelectorAll('#view-server select, #view-server input')].every(e=>{const r=e.getBoundingClientRect();return !r.width||r.right<=g.left})})()`), 'gear stays clear of fields');
+
 // ---- one-click setup sends the password only if there is one, or the user emptied the field ----
 await go('#setup', 1200);
 await ev(`window.__orig=window.fetch;window.__auto=[];window.fetch=(u,o)=>{if(String(u).includes('/api/setup/auto')){window.__auto.push(JSON.parse(o.body));return Promise.resolve(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}))}return window.__orig(u,o)}`);

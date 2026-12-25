@@ -4,10 +4,14 @@
 // Old entries have no url: all files from that page count as one download.
 const packKey = s => (s && s.link ? `${s.link}|${s.url || ''}` : '');
 
+// sources.json knows bare file names only: with the same name in two categories it cannot say which copy was
+// downloaded, so neither is deleted as part of a pack.
+const single = items => items.filter(m => items.filter(x => x.file === m.file).length === 1);
+
 // Tags each item ({ file }) with `pack` when two or more came from the same download. Returns the packs.
 function groupPacks(items, sources) {
   const byKey = new Map();
-  for (const m of items) {
+  for (const m of single(items)) {
     const key = packKey(sources[m.file]);
     if (key) (byKey.get(key) || byKey.set(key, []).get(key)).push(m);
   }
@@ -40,4 +44,4 @@ function superseded(sources, { postUrl, url, offered, placed }) {
     .map(([file]) => file);
 }
 
-module.exports = { packKey, groupPacks, superseded, stem };
+module.exports = { packKey, single, groupPacks, superseded, stem };

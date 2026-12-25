@@ -802,7 +802,10 @@ async function loadInstalled(keep = false) {
   let data;
   const before = edits;
   try { data = await api('/api/installed'); }
-  catch (e) { return setState($('#rotState'), e.message, 'bad'); }
+  catch (e) {
+    for (const el of [$('#trackList'), $('#bikeList')]) if (el.querySelector('.empty')) el.innerHTML = ''; // nothing is loading any more
+    return setState($('#rotState'), e.message, 'bad');
+  }
   const mine = keep && (saving || switching || edits !== before);
   if (mine) data = { ...data, category: installed.category, allowedBikes: installed.allowedBikes };
   installed = data;
@@ -1504,6 +1507,8 @@ async function gSearch(more) {
   if (id === 'mxbikes') return;
   const run = ++gSearchRun; // a slow answer must not replace a newer one or another game's
   const stale = () => id !== currentGame || run !== gSearchRun;
+  // left for another game or an MX page, no newer search: the page must not claim it is still searching
+  const stopSearch = () => { if (run === gSearchRun && id === 'beammp') { gAuto = false; $('#gMore').textContent = 'Mehr laden'; setState($('#gSearchState'), 'Suche angehalten'); } };
   const q = $('#gQ').value;
   const f = `&category=${encodeURIComponent($('#gCat').value)}&sort=${encodeURIComponent($('#gSort').value)}`;
   gAuto = false;
@@ -1513,7 +1518,7 @@ async function gSearch(more) {
   try {
     for (;;) {
       const r = await api(`/api/g/${id}/search?q=${encodeURIComponent(q)}&offset=${offset}${f}`);
-      if (stale()) return;
+      if (stale()) return stopSearch();
       gNext = offset = r.next ?? 0;
       found += r.hits.length;
       const rest = !!r.next && r.next < r.total;
@@ -1529,10 +1534,10 @@ async function gSearch(more) {
       if (id === 'beammp') setState($('#gSearchState'), gAuto ? `Suche läuft … Seite ${r.next} von ${r.total}` : '');
       if (!gAuto) return;
       await new Promise(done => setTimeout(done, 1000)); // go easy on beamng.com
-      if (stale()) return;
+      if (stale()) return stopSearch();
     }
   } catch (e) {
-    if (stale()) return;
+    if (stale()) return stopSearch();
     gAuto = false;
     $('#gMore').textContent = 'Mehr laden';
     if (shown) return setState($('#gSearchState'), e.message, 'bad'); // keep what was found
@@ -1993,6 +1998,7 @@ async function renderReach(fresh) {
     const st = el.querySelector('[data-reach-state]');
     if (st.textContent.startsWith('Panel gerade nicht erreichbar')) setState(st, '');
     const direct = id === 'beammp' && p.games?.beammp?.on && Object.values(p.games.beammp.ports || {})[0]?.address;
+    const typed = el.querySelector('#ztNetwork'), half = typed && typed.value !== typed.defaultValue ? typed.value : null;
     setHTML(el.querySelector('.reach-body'), `${direct ? directHTML(direct) : ''}<h2>Erreichbarkeit</h2>
       <p class="muted">Mit playit.gg kommen deine Freunde ohne Portfreigabe auf den Server, auch ohne eigene IPv4-Adresse. Über den Router geht es direkt, dafür braucht der Anschluss eine eigene IPv4-Adresse.${id === 'mxbikes' ? ' Über ZeroTier seid ihr in einem virtuellen LAN, dafür braucht jeder Mitfahrer ZeroTier.' : ''}${premium ? ` ${esc(gData.name)} braucht bei playit.gg TCP, und das gibt es nur mit Premium.` : ''}</p>
       ${wayBlock(p, id)}
@@ -2000,6 +2006,7 @@ async function renderReach(fresh) {
         <button class="link" data-check="${id}">Verbindung prüfen</button>
         ${p.linked ? '<button class="link" data-unlink>playit trennen</button>' : ''}
       </div>`);
+    if (half !== null && el.querySelector('#ztNetwork')) el.querySelector('#ztNetwork').value = half; // half typed, not saved yet
   }
   tickClaim();
   showPing();
@@ -2411,7 +2418,7 @@ $('#pwForm').addEventListener('submit', async e => {
 });
 onUpload('#btnReport', async () => {
   setState($('#reportState'), 'Wird gesendet …');
-  try { await post('/api/logs/report', { game: $('#logGame').value }); setState($('#reportState'), 'Gesendet. Die Datei liegt jetzt im Backup-Kanal in Discord.', 'ok'); }
+  try { await post('/api/logs/report', { game: $('#logGame').value }); setState($('#reportState'), 'Gesendet. Die Datei liegt jetzt in Discord.', 'ok'); }
   catch (err) { setState($('#reportState'), err.message, 'bad'); }
 });
 $('#btnLogoutOthers').addEventListener('click', async () => {

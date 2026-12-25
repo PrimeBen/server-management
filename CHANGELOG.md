@@ -2,6 +2,16 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 2.9.5 (25.12.2026)
+
+- Mods: Beim Installieren wurden Ordner mit Namen wie „Bonus“, „Optional“, „Extra“ oder „Backup“ weggelassen und mit dem Archiv gelöscht.
+- Mods: Ein Vorschaubild in einem Kategorie-Ordner machte aus mehreren Strecken eine unbrauchbare.
+- Mods: „Paket löschen“ entfernte auch eine eigene Strecke mit demselben Dateinamen in einer anderen Kategorie.
+- Minecraft: Eine Welt ohne `level.dat` kam beim Wiederherstellen durcheinander zurück. Liegt die Welt auf einer anderen Platte, klappt das Wiederherstellen jetzt auch.
+- Scheiterte der Neustart nach einem Absturz, wurde er nicht wiederholt.
+- BeamMP: Die ausgewählte Karte bleibt, solange eine andere Mod sie mitbringt. Eine verlassene Suche zeigt nicht mehr „Suche läuft“. Lange beamng.com-Links werden angenommen.
+- Oberfläche: Die halb getippte ZeroTier-ID bleibt, „Wird geladen“ hängt nach einem Fehler nicht mehr, das Zahnrad verdeckt keine Felder.
+
 ## 2.9.4 (25.12.2026)
 
 - Zahnrad: „Problem melden“ schickt die Logs eines Spiels (oder aller) als Textdatei in den Backup-Kanal in Discord. Der Knopf ersetzt „Logs herunterladen“ und braucht den verbundenen Discord-Bot.

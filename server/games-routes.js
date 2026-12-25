@@ -111,7 +111,7 @@ module.exports = function gamesRoutes(app, { wrap, broadcast, job, jobs, receive
   app.get('/api/g/:id/search', wrap(req => {
     const g = get(req.params.id);
     if (!g.content?.search) throw new Error('Suche gibt es für dieses Spiel nicht');
-    return g.content.search(String(req.query.q || '').slice(0, 100), Math.max(0, Number(req.query.offset) || 0), { category: String(req.query.category || ''), sort: String(req.query.sort || '') });
+    return g.content.search(String(req.query.q || '').slice(0, 300), Math.max(0, Number(req.query.offset) || 0), { category: String(req.query.category || ''), sort: String(req.query.sort || '') });
   }));
   app.post('/api/g/:id/content', wrap(req => {
     const g = get(req.params.id);

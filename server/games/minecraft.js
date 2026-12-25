@@ -1048,7 +1048,9 @@ const restoreBackupLocked = name => locked(async () => {
     rm(tmp);
     try {
       await files.extract(file, tmp, { links: 'inside' }).catch(() => { throw new Error('Das Backup lässt sich nicht entpacken. Es ist beschädigt, oder die Platte ist voll'); });
-      const base = worldBase(tmp);
+      // where it was saved from, else (saved under another level-name) next to the first level.dat
+      const known = path.join(tmp, levelPath() || 'world');
+      const base = fs.existsSync(known) ? path.dirname(known) : worldBase(tmp);
       const entries = fs.readdirSync(base);
       if (!entries.length) throw new Error('Das Backup ist leer');
       // a backup made under another level-name comes back under the current one, else the server makes a new world
@@ -1059,7 +1061,7 @@ const restoreBackupLocked = name => locked(async () => {
         const to = e.startsWith(old) ? current[0] + e.slice(old.length) : e;
         rm(path.join(serverDir(), to));
         fs.mkdirSync(path.dirname(path.join(serverDir(), to)), { recursive: true });
-        fs.renameSync(path.join(base, e), path.join(serverDir(), to));
+        files.move(path.join(base, e), path.join(serverDir(), to)); // copies when the world folder is on another disk
       }
     } catch (e) {
       throw new Error(`Wiederherstellen fehlgeschlagen: ${e.message}${safety ? `. Die Welt von vorher ist im Backup „${safety}“ gesichert.` : ''}`);

@@ -471,3 +471,4 @@ button.chip[aria-pressed="true"] { background: var(--text); border-color: var(--
 @media (max-width: 700px) {
   .nav { padding-inline-end: 40px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 }
+@media (min-width: 701px) { .content { padding-right: 88px; } } /* last, so it wins: the gear stays clear of fields */

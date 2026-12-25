@@ -312,7 +312,9 @@ async function upload(filePath, origName = '') {
   needStopped(); // it may have been started while the ZIP was read
   move(filePath, path.join(modDir(), name));
   const { [name]: _, ...repo } = state().repo || {}; // install() puts it back
+  const before = state().maps?.[name] || [];
   saveState({ maps: { ...state().maps, [name]: levels }, repo });
+  dropLostMap(before);
   return levels.length ? levels.map(l => `Karte: ${l} (auswählen unter „Einstellungen“)`) : [`Mod: ${name}`];
 }
 
@@ -347,7 +349,13 @@ function remove(id) {
   const { [id]: gone = [], ...maps } = state().maps || {};
   const { [id]: _, ...repo } = state().repo || {};
   saveState({ maps, repo });
-  if (gone.some(l => levelPath(l) === settings().map)) writeJson(settingsFile(), { ...settings(), map: DEFAULTS.map }); // the server would run a map nobody has
+  dropLostMap(gone);
+}
+
+// The selected map came from `lost` and no other mod brings it: the server would run a map nobody has.
+function dropLostMap(lost) {
+  const still = Object.values(state().maps || {}).flat();
+  if (lost.some(l => !still.includes(l) && levelPath(l) === settings().map)) writeJson(settingsFile(), { ...settings(), map: DEFAULTS.map });
 }
 
 // ---- reachability ----

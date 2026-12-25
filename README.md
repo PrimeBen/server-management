@@ -19,6 +19,7 @@ Was sich in welcher Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md)
 - BeamMP, der Mehrspieler-Mod für BeamNG.drive. Karte, Spielerzahl und Autos pro Spieler stellst du im Panel ein, Mods suchst du im Panel (die Suche läuft von selbst weiter) und holst sie mit einem Klick von beamng.com, oder lädst sie als ZIP hoch, und deine Freunde bekommen sie beim Beitreten automatisch. Du brauchst einen kostenlosen AuthKey ([docs/spiele.md](docs/spiele.md#beammp-beamngdrive)).
 - Erreichbar ohne Portfreigabe über [playit.gg](https://playit.gg) oder über den Router per UPnP. Bei playit wählst du den Standort, legst eigene Tunnel an (z. B. für Dynmap) und siehst Ping, Schwankung und Verluste. „Verbindung prüfen“ sagt in einem Satz, was klappt und was nicht.
 - Konsole, Admin-Knöpfe, Neustart nach Absturz, Start beim Hochfahren und ein Zeitplan pro Spiel.
+- „Problem melden“ (Zahnrad) schickt die Logs als Textdatei in deinen Discord-Kanal, dafür braucht es den Discord-Bot.
 - CPU-Kerne pro Spiel begrenzen, bei Minecraft und Assetto Corsa auch den RAM. In der Seitenleiste stehen CPU, RAM und freier Platz, bei laufendem Spiel auch dessen Verbrauch, dazu Temperaturen von CPU, RAM, Platten, Mainboard und GPU, soweit die Maschine sie meldet (unter Windows über LibreHardwareMonitor).
 - Verlauf der Auslastung als Diagramme, Panel-Passwort ändern, andere Geräte abmelden.
 - Meldungen an einen Discord-Kanal per Webhook: [docs/benachrichtigungen.md](docs/benachrichtigungen.md).

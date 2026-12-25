@@ -312,7 +312,7 @@ module.exports = function mxbikesRoutes(app, { wrap, sendJson, receive, broadcas
     const src = readSources();
     const installed = files.listInstalled(modsDir());
     const pool = kind === 'track' ? installed.tracks : installed.bikes;
-    const gone = pool.filter(m => key && modsources.packKey(src[m.file]) === key);
+    const gone = modsources.single(pool).filter(m => key && modsources.packKey(src[m.file]) === key);
     if (!gone.length) throw new Error('Paket nicht gefunden. Lade die Seite neu.');
     for (const m of gone) {
       files.removeMod(modsDir(), kind, m.category, m.file, { paints: true });
