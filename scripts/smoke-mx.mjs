@@ -232,6 +232,16 @@ await size(1264);
 await go('#server', 1500);
 ok(await ev(`(()=>{const g=document.querySelector('#gear').getBoundingClientRect();return [...document.querySelectorAll('#view-server select, #view-server input')].every(e=>{const r=e.getBoundingClientRect();return !r.width||r.right<=g.left})})()`), 'gear stays clear of fields');
 
+// the overjump box writes its key into the game's config
+await go('#server', 1500);
+await ev(`document.querySelector('[name="hardcore.overjump_crash"]').click();document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);
+ok(await ev(`fetch('/api/config').then(r=>r.json()).then(j=>JSON.stringify(j).includes('overjump_crash'))`), 'overjump crash is saved');
+
+// the track and wind fields are saved too
+await go('#server', 1500);
+await type('[name="deformation.scale"]', '0.5'); await ev(`const w=document.querySelector('[name="weather.wind_direction"]');w.value='2';w.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);
+ok(await ev(`fetch('/api/config').then(r=>r.json()).then(j=>{const t=JSON.stringify(j);return t.includes('wind_direction')&&t.includes('0.5')})`), 'track and wind fields are saved');
+
 // ---- one-click setup sends the password only if there is one, or the user emptied the field ----
 await go('#setup', 1200);
 await ev(`window.__orig=window.fetch;window.__auto=[];window.fetch=(u,o)=>{if(String(u).includes('/api/setup/auto')){window.__auto.push(JSON.parse(o.body));return Promise.resolve(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}))}return window.__orig(u,o)}`);

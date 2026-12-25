@@ -236,9 +236,23 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
             <label>Temperatur (°C) <input name="weather.temperature" type="number" placeholder="Standard"></label>
             <label>Max. Ping (0 = egal) <input name="connection.max_ping" type="number" min="0" placeholder="0"></label>
           </div>
+          <details class="more">
+            <summary>Mehr Einstellungen: Strecke und Wind</summary>
+            <div class="grid2">
+              <label>Spurrillen-Stärke (0 = aus, 1 = normal) <input name="deformation.scale" type="number" min="0" step="0.1" placeholder="Standard"></label>
+              <label>Wind aus
+                <select name="weather.wind_direction"><option value="">Standard</option><option value="0">Norden</option><option value="1">Nordosten</option><option value="2">Osten</option><option value="3">Südosten</option><option value="4">Süden</option><option value="5">Südwesten</option><option value="6">Westen</option><option value="7">Nordwesten</option></select>
+              </label>
+              <label>Windstärke (Meter pro Sekunde; 1 sind 3,6 km/h) <input name="weather.wind_speed" type="number" min="0" placeholder="Standard"></label>
+            </div>
+            <label class="check"><input type="checkbox" name="deformation.auto_reset"> Spurrillen vor jeder Session zurücksetzen</label>
+            <label class="check"><input type="checkbox" name="dynamicsurface.persistent"> Streckenoberfläche zwischen Rennen behalten</label>
+            <label class="check"><input type="checkbox" name="weather.realistic"> Echtes Wetter (die Wetter-Felder gelten dann nicht)</label>
+          </details>
           <h2>Regeln</h2>
           <label class="check"><input type="checkbox" name="hardcore.force_cockpit"> Nur Cockpit-Kamera</label>
           <label class="check"><input type="checkbox" name="hardcore.no_aids"> Keine Fahrhilfen</label>
+          <label class="check"><input type="checkbox" name="hardcore.overjump_crash"> Overjump Crash (braucht MX Bikes ab Beta 21e)</label>
           <label class="check"><input type="checkbox" name="collisions.disable"> Kollisionen aus</label>
           <label class="check"><input type="checkbox" name="event.tracks_shuffle"> Strecken in zufälliger Reihenfolge fahren</label>
           <label>Begrüßung <input name="connection.MOTD"></label>
