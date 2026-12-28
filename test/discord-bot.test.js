@@ -411,6 +411,26 @@ test('Beitritts-Kanal: over ZeroTier the card carries the .bat, also without the
   assert.match(posted[2].embeds[0].description, /aus dem Panel/);
 });
 
+test('/beammp strecke: a list while typing, the pick switches the map and restarts a running server', async () => {
+  const options = [['/levels/gridmap_v2/info.json', 'Grid Map V2'], ['/levels/utah/info.json', 'Utah'], ['/levels/small_island/info.json', 'Small Island'], ['/levels/smallgrid/info.json', 'Small Grid']];
+  let value = options[0][0], running = false, restarted = 0;
+  const b = bot.createBot({ games: { beammp: { name: 'BeamMP' } }, config: () => ({ allowedUsers: [U], allowedRoles: [] }), cooldownMs: 0, log: () => {}, sleep: async () => {},
+    status: () => ({ running }), stopGame: async () => { running = false; }, startGame: async () => { running = true; restarted++; },
+    bm: { maps: () => ({ value, options }), setMap: m => { value = m; } } });
+  const ask = (type, strecke, user = U) => b.handle({ type, user: { id: user }, roles: [], name: 'beammp', sub: 'strecke', options: { strecke } });
+  assert.deepStrictEqual((await ask('autocomplete', 'small')).choices.map(c => c.name), ['Small Island', 'Small Grid']);
+  assert.strictEqual((await ask('autocomplete', '')).choices[0].name, 'Grid Map V2 (gewählt)');
+  assert.deepStrictEqual((await ask('autocomplete', '', U2)).choices, []);
+  assert.match((await ask('command', 'utah', U2)).content, /nicht/);
+  assert.match((await ask('command', 'small')).content, /Mehrere/);
+  assert.match((await ask('command', options[1][0])).content, /Utah.*nächsten Start/);
+  assert.strictEqual(value, options[1][0]);
+  running = true;
+  assert.match((await ask('command', options[2][0])).content, /Small Island.*neu gestartet/);
+  await new Promise(r => setImmediate(r));
+  assert.deepStrictEqual([value, restarted], [options[2][0], 1]);
+});
+
 test('Beitritts-Kanal: Assetto shows the HTTP port Content Manager asks for', () => {
   const ac = require('../server/games/assetto');
   const shown = bot.cardAddress('assetto', ac, 'h.example:9600');

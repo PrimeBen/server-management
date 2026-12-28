@@ -1,16 +1,16 @@
 // Optional transport for the Discord bot: uses the npm package discord.js ONLY if it is installed (not a dependency of the panel).
 // UNTESTED against the real library and real Discord: written from the discord.js v14 documentation. The tests only use fakes.
-// Intents: Guilds only (slash commands and buttons need no message content).
+// Intents: Guilds only (slash commands, their choice lists and buttons need no message content).
 const MISSING = 'Der Discord-Bot braucht das Paket discord.js: im Panel-Ordner `npm install discord.js` ausführen.';
 const load = () => { try { return require('discord.js'); } catch { return null; } };
 const installed = () => !!load();
 
 // our interaction (see createBot) from a discord.js interaction
 const normalize = i => ({
-  type: i.isButton?.() ? 'button' : 'command',
+  type: i.isAutocomplete?.() ? 'autocomplete' : i.isButton?.() ? 'button' : 'command',
   user: { id: i.user?.id },
   roles: Array.isArray(i.member?.roles) ? i.member.roles : [...(i.member?.roles?.cache?.keys?.() || [])],
-  name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', spieler: i.options?.getString?.('spieler') || '', text: i.options?.getString?.('text') || '', aktion: i.options?.getString?.('aktion') || '', name: i.options?.getString?.('name') || '' },
+  name: i.commandName, sub: i.options?.getSubcommand?.(false) || '', options: { spiel: i.options?.getString?.('spiel') || '', sitzung: i.options?.getString?.('sitzung') || '', fahrer: i.options?.getString?.('fahrer') || '', spieler: i.options?.getString?.('spieler') || '', text: i.options?.getString?.('text') || '', aktion: i.options?.getString?.('aktion') || '', strecke: i.options?.getString?.('strecke') || '', name: i.options?.getString?.('name') || '' },
   customId: i.customId, channel: i.channelId,
 });
 
@@ -23,6 +23,7 @@ async function connect({ token, onInteraction, commands }) {
   client.on('interactionCreate', async i => {
     let slow = null, deferring = null;
     try {
+      if (i.isAutocomplete?.()) return void await i.respond((await onInteraction(normalize(i))).choices || []); // the list while typing
       if (!i.isChatInputCommand() && !i.isButton()) return;
       // Discord wants an answer within 3 seconds: acknowledge slow commands (start, stop, web lookups) ourselves after 2
       slow = setTimeout(() => { deferring = (i.isButton() ? i.deferUpdate() : i.deferReply()).catch(() => {}); }, 2000);

@@ -2,6 +2,10 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 3.2.0 (28.12.2026)
+
+- Discord-Bot: Mit `/beammp strecke` wählst du die BeamMP-Strecke aus einer Liste. Läuft der Server, startet er dabei neu.
+
 ## 3.1.0 (25.12.2026)
 
 - MX Bikes über ZeroTier: Die Datei „ZeroTier-Vorrang.bat“ (im Panel und an der Discord-Beitritts-Nachricht) sorgt dafür, dass der Server im Spiel unter „Race“ → „Local“ steht.

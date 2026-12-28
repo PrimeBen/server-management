@@ -18,6 +18,7 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto`, `/minecraft` und `
 | `/mxbikes session <sitzung>` | nur Erlaubte | startet die Session (`!start …`), Server muss laufen |
 | `/mxbikes kick <fahrer>` | nur Erlaubte | wirft den Fahrer mit dieser Startnummer raus |
 | `/mxbikes nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |
+| `/beammp strecke` | nur Erlaubte | Strecke aus der Liste wählen (mitgelieferte und die aus installierten Mods). Läuft der Server, startet er dabei neu und Mitfahrer fliegen raus |
 | `/beammp kick <spieler>` | nur Erlaubte | wirft den Spieler mit genau diesem Namen raus |
 | `/beammp nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen |
 | `/ping` | wie Status | Ping jedes Fahrers auf dem Assetto-Server (bei BeamMP gibt es den Wert nicht, bei MX Bikes wurde keiner gefunden, Minecraft bräuchte eine Zusatz-Mod) |

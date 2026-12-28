@@ -96,7 +96,8 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
         sub('kick', 'Fahrer rauswerfen (Nummer aus /mxbikes spieler)', [str('fahrer', 'Startnummer')]),
         sub('nachricht', 'Nachricht an alle im Server-Chat', [str('text', 'Text, höchstens 120 Zeichen')])],
       assetto: [sub('runden', 'Die schnellsten Runden')],
-      beammp: [sub('kick', 'Spieler rauswerfen (Name aus /beammp spieler)', [str('spieler', 'Genauer Name')]),
+      beammp: [sub('strecke', 'Strecke wechseln (der Server startet dabei neu)', [str('strecke', 'Aus der Liste wählen', { autocomplete: true })]),
+        sub('kick', 'Spieler rauswerfen (Name aus /beammp spieler)', [str('spieler', 'Genauer Name')]),
         sub('nachricht', 'Nachricht an alle im Server-Chat', [str('text', 'Text, höchstens 120 Zeichen')])],
       minecraft: [sub('backup', 'Backup der Welt anlegen'),
         sub('whitelist', 'Whitelist pflegen', [str('aktion', 'Hinzufügen oder entfernen', { choices: [{ name: 'hinzufügen', value: 'add' }, { name: 'entfernen', value: 'remove' }] }), str('name', 'Minecraft-Name')])],
@@ -182,6 +183,35 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
     return say(`${label(id)} wird neu gestartet.`);
   }
 
+  // /beammp strecke: pick from the maps the server has (built in and from mods). BeamMP reads the map at start, so a running server restarts.
+  const mapHits = (options, wish) => { // options: [[path, title]]; an exact hit beats a part of a name
+    const has = o => o.map(s => s.toLowerCase());
+    const exact = options.filter(o => has(o).includes(wish));
+    return exact.length ? exact : options.filter(o => has(o).some(s => s.includes(wish)));
+  };
+  function mapChoices(i) { // the list under the input field, narrowed while typing; Discord takes 25 entries of 100 characters
+    if (i.name !== 'beammp' || i.sub !== 'strecke' || !allowed(i)) return { choices: [] };
+    const { value, options } = bm.maps();
+    const hits = mapHits(options.filter(o => o[0].length <= 100), String(i.options?.strecke || '').trim().toLowerCase());
+    return { choices: hits.slice(0, 25).map(([path, title]) => ({ name: `${title}${path === value ? ' (gewählt)' : ''}`.slice(0, 100), value: path })) };
+  }
+  async function beammpMap(i) {
+    if (!allowed(i)) return deny('Das darfst du nicht.');
+    const wish = String(i.options?.strecke || '').trim().toLowerCase();
+    const { value, options } = bm.maps();
+    const hits = wish ? mapHits(options, wish) : [];
+    if (hits.length !== 1) return deny(hits.length ? 'Mehrere Strecken passen. Wähle eine aus der Liste.' : 'Diese Strecke gibt es nicht. Wähle eine aus der Liste.');
+    const [[map, title]] = hits;
+    if (map === value) return deny(`${clean(title, 60)} ist schon gewählt.`);
+    if (busy.has('beammp')) return deny(`Für ${label('beammp')} läuft gerade schon eine Aktion.`);
+    const c = capped(); if (c) return c;
+    log(`[Panel] Discord-Bot: ${i.user.id} beammp strecke ${map}`);
+    try { bm.setMap(map); } catch (e) { return deny(`Das hat nicht geklappt: ${clean(e.message, 120)}`); }
+    if (!status('beammp')?.running) return say(`Strecke ist jetzt ${clean(title, 60)}. Sie gilt beim nächsten Start.`);
+    const r = await doRestart('beammp', i.user.id);
+    return say(`Strecke ist jetzt ${clean(title, 60)}. ${r.content}`);
+  }
+
   // Every game has its own command (/mxbikes start, /assetto runden, ...). The older forms (/server start spiel:..., /spieler, /session ...) still work.
   const target = i => {
     if (Object.hasOwn(games, i.name)) return [i.name, i.sub];
@@ -247,6 +277,7 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
       const list = names.slice(0, 25).map(n => clean(n)).join(', ');
       return say(names.length ? `${label(id)}: ${names.length} Fahrer: ${list}` : `${label(id)}: ${s.riders ? 'gerade fährt niemand' : 'keine Spieler gemeldet'}`); // the others' [] can be a failed query
     }
+    if (id === 'beammp' && sub === 'strecke') return beammpMap(i);
     if (id === 'beammp' && ['kick', 'nachricht'].includes(sub)) { // only the allowed ones; kick checks that the name is online
       if (!allowed(i)) return deny('Das darfst du nicht.');
       if (!status(id)?.running) return deny(`${label(id)} läuft nicht.`);
@@ -314,7 +345,7 @@ function createBot({ games, startGame, stopGame, status, admin = async () => { t
     try {
       // commands and buttons only in the chosen channels (none chosen: everywhere)
       const only = ids(getConfig().commandChannels);
-      if (only.length && !only.includes(i?.channel)) return deny('In diesem Kanal nehme ich keine Befehle an.'); return i?.type === 'button' ? await button(i) : await command(i || {}); }
+      if (only.length && !only.includes(i?.channel)) return deny('In diesem Kanal nehme ich keine Befehle an.'); if (i?.type === 'autocomplete') return mapChoices(i); return i?.type === 'button' ? await button(i) : await command(i || {}); }
     catch (e) { log(`[Panel] Discord-Bot: Fehler: ${e.message}`); return deny('Das hat nicht geklappt. Details stehen im Panel.'); }
   }
   return { handle, commands };
@@ -663,7 +694,8 @@ function wire(app, { wrap, GAMES, startGame, transport = require('./discord-tran
     address: addressOf, panel: panelInfo, gratis: () => fg.current(),
     backup: { list: id => GAMES[id].backups.list(), create: id => GAMES[id].backups.create('discord') },
     mc: { backup: () => GAMES.minecraft.backups.create('discord'), whitelist: (act, name) => GAMES.minecraft.admin.action(`whitelist-${act}`, name) },
-    bm: { kick: name => GAMES.beammp.admin.action('kick', name), say: text => GAMES.beammp.command(`say ${text}`) },
+    bm: { kick: name => GAMES.beammp.admin.action('kick', name), say: text => GAMES.beammp.command(`say ${text}`),
+      maps: () => GAMES.beammp.settingsFields().find(f => f.key === 'map'), setMap: map => GAMES.beammp.saveSettings({ map }) },
     players: async id => { const l = await GAMES[id].players?.(); return Array.isArray(l) ? l.map(p => p.name || String(p)) : null; },
     laps: async id => GAMES[id].laps?.list().best || null, pings: () => GAMES.assetto.pings() });
   let overview, free, expiry, joins;
