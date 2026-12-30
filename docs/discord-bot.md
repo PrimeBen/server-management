@@ -15,6 +15,7 @@ Jedes Spiel hat einen eigenen Befehl: `/mxbikes`, `/assetto`, `/minecraft` und `
 | `/<spiel> start` | nur Erlaubte | startet den Server |
 | `/<spiel> stop` | nur Erlaubte | fragt mit den Knöpfen „Ja, stoppen“ und „Abbrechen“ nach |
 | `/<spiel> restart` | nur Erlaubte | stoppt, wartet, startet |
+| `/mxbikes strecke` | nur Erlaubte | Strecke aus der Liste wählen (die des Spiels und die installierten). Sie kommt an den Anfang der Rotation. Läuft der Server, startet er dabei neu und Mitfahrer fliegen raus |
 | `/mxbikes session <sitzung>` | nur Erlaubte | startet die Session (`!start …`), Server muss laufen |
 | `/mxbikes kick <fahrer>` | nur Erlaubte | wirft den Fahrer mit dieser Startnummer raus |
 | `/mxbikes nachricht <text>` | nur Erlaubte | Nachricht an alle im Server-Chat, höchstens 120 Zeichen, nichts mit „!“ am Anfang |

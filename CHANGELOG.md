@@ -2,6 +2,14 @@
 
 Hier steht, was sich in welcher Version geändert hat. Die neueste steht oben.
 
+## 3.3.0 (30.12.2026)
+
+- Discord-Bot: Mit `/mxbikes strecke` wählst du die MX-Bikes-Strecke aus einer Liste. Läuft der Server, startet er dabei neu.
+- MX Bikes: Das Panel weist darauf hin, dass das Admin-Fenster im Spiel abstürzen kann, und zeigt, wie es ohne geht.
+- „ZeroTier-Vorrang.bat“: Sie wartet ohne Zeitlimit auf MX Bikes, stellt den Vorrang erst zurück, wenn das Spiel 15 Sekunden zu ist, und zeigt Fehler an. Sie warnt vor einem anderen VPN mit Vorrang und startet auch aus Ordnern mit „&“ im Namen.
+- MX Bikes: „Overjump Crash“ ließ sich nicht ausschalten, wenn es noch nie gespeichert war. Es gibt jetzt „Standard“, „An“ und „Aus“.
+- ZeroTier: Ist der Server in zwei Netzen, nimmt das Panel die Adresse aus dem eingetragenen Netz.
+
 ## 3.2.0 (28.12.2026)
 
 - Discord-Bot: Mit `/beammp strecke` wählst du die BeamMP-Strecke aus einer Liste. Läuft der Server, startet er dabei neu.

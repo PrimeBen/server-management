@@ -113,7 +113,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
             <label>Max. Spieler <input name="connection.maxclient" type="number" placeholder="Standard" min="2" max="50"></label>
             <label>Passwort zum Beitreten <input name="connection.password" placeholder="leer = offen für alle" autocomplete="off"></label>
             <label>Admin-Passwort <input name="connection.admin_password" type="password" autocomplete="new-password"></label>
-            <p class="muted wide">Im Spiel: Admin-Passwort in der Serverliste unten rechts ins Passwortfeld eintragen und dann joinen. Wer über „Beitreten.bat“ (-directconnect) kommt, kann kein Passwort senden: Ihn machst du auf der Seite „Live“ mit „Admin“ neben seinem Namen zum Admin.</p>
+            <p class="muted wide">Im Spiel: Admin-Passwort in der Serverliste unten rechts ins Passwortfeld eintragen und dann joinen. Wer über „Beitreten.bat“ (-directconnect) kommt, kann kein Passwort senden: Ihn machst du auf der Seite „Live“ mit „Admin“ neben seinem Namen zum Admin. Achtung: Beim Öffnen des Admin-Fensters im Spiel ist MX Bikes bei mehreren Fahrern abgestürzt. Die Strecke wechselst du auch ohne: „Auf dem Server“ → „Jetzt fahren“.</p>
             <label>Port <input name="gamePort" type="number" placeholder="54210" min="1024" max="65535"></label>
             <div class="form-end"><button class="btn primary" type="submit" disabled>Speichern</button></div>
           </form>
@@ -172,6 +172,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <button class="btn">Senden</button>
         </form>
         <p class="state" id="adminState" role="status"></p>
+        <p class="muted">Beim Öffnen des Admin-Fensters im Spiel ist MX Bikes bei mehreren Fahrern abgestürzt. Ohne das Fenster geht es so: Strecke unter „Auf dem Server“ → „Jetzt fahren“ oder in Discord mit <code>/mxbikes strecke</code>, Wetter unter „Server“ (danach den Server neu starten).</p>
         <div id="savedAdmins" hidden>
           <h3>Gemerkte Admins</h3>
           <p class="muted">Sie bekommen beim Beitreten wieder Admin, erkannt an der GUID ihres Spiels. „Entfernen“ wirkt ab dem nächsten Beitritt.</p>
@@ -264,9 +265,9 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <h2>Regeln</h2>
           <label class="check"><input type="checkbox" name="hardcore.force_cockpit"> Nur Cockpit-Kamera</label>
           <label class="check"><input type="checkbox" name="hardcore.no_aids"> Keine Fahrhilfen</label>
-          <label class="check"><input type="checkbox" name="hardcore.overjump_crash"> Overjump Crash (braucht MX Bikes ab Beta 21e)</label>
           <label class="check"><input type="checkbox" name="collisions.disable"> Kollisionen aus</label>
           <div class="grid2">
+            <label>Overjump Crash (ab Beta 21e, gilt nach einem Neustart) <select name="hardcore.overjump_crash"><option value="">Standard</option><option value="1">An</option><option value="0">Aus</option></select></label>
             <label>Begrenzte Reifensätze <select name="hardcore.limited_tyre_sets"><option value="">Standard</option><option value="1">An</option><option value="0">Aus</option></select></label>
             <label>Wartezeit nach Sturz (Reset)
               <select name="reset.type"><option value="">Standard</option><option value="0">Keine</option><option value="1">Feste Zeit</option><option value="2">Je nach Abstand zum Bike</option><option value="3">Je nach Sturz-Tempo</option></select>

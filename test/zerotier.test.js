@@ -10,6 +10,12 @@ test('zerotier: the address comes from a ZeroTier adapter only, the network ID i
   assert.strictEqual(zerotier.ip({ eth0: v4('192.168.1.2'), ztabc123: v4('10.147.17.5') }), '10.147.17.5');
   assert.strictEqual(zerotier.ip({ 'ZeroTier One [8056c2e21c000001]': v4('10.147.17.6') }), '10.147.17.6');
   assert.strictEqual(zerotier.ip({ eth0: v4('192.168.1.2'), ztabc123: v4('169.254.1.1') }), ''); // joined, not authorised
+  const mac = (m, address) => [{ family: 'IPv4', internal: false, address, mac: m }]; // the MAC of a real adapter in f82e2997e470a896
+  const two = { ztold: mac('62:11:22:33:44:55', '10.1.1.1'), ztnew: mac('96:5d:16:05:b0:48', '10.2.2.2') };
+  assert.strictEqual(zerotier.ip(two, 'f82e2997e470a896'), '10.2.2.2');
+  assert.strictEqual(zerotier.ip(two, '166359304eb86361'), '10.1.1.1');
+  assert.strictEqual(zerotier.ip(two, ''), '10.1.1.1');
+  assert.strictEqual(zerotier.ip(two, '8056c2e21c000001'), '10.1.1.1'); // no match: the first one
   assert.ok(zerotier.validNetwork('8056c2e21c000001'));
   for (const bad of ['', '8056c2e21c00000', '8056c2e21c00000g', '8056c2e21c000001; rm -rf /']) assert.ok(!zerotier.validNetwork(bad), bad);
 });

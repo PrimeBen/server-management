@@ -234,10 +234,10 @@ await size(1264);
 await go('#server', 1500);
 ok(await ev(`(()=>{const g=document.querySelector('#gear').getBoundingClientRect();return [...document.querySelectorAll('#view-server select, #view-server input')].every(e=>{const r=e.getBoundingClientRect();return !r.width||r.right<=g.left})})()`), 'gear stays clear of fields');
 
-// the overjump box writes its key into the game's config
+// overjump crash is on in the game when the key is missing: "Aus" has to be written even if nothing was saved before
 await go('#server', 1500);
-await ev(`document.querySelector('[name="hardcore.overjump_crash"]').click();document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);
-ok(await ev(`fetch('/api/config').then(r=>r.json()).then(j=>JSON.stringify(j).includes('overjump_crash'))`), 'overjump crash is saved');
+await ev(`document.querySelector('[name="hardcore.overjump_crash"]').value='0';document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);
+ok(await ev(`fetch('/api/config').then(r=>r.json()).then(j=>/overjump_crash = 0/.test(j.raw))`), 'overjump crash off is saved');
 await ev(`for (const [n, v] of [['race.quick_race', '1'], ['reset.type', '1']]) { const el = document.querySelector('[name="' + n + '"]'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }`);
 ok(await ev(`!document.querySelector('#resetTime').hidden`), 'fixed reset time is shown for type 1');
 await ev(`document.querySelector('#cfgForm [type="submit"]').click()`); await wait(1500);

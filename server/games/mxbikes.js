@@ -8,6 +8,7 @@ const dns = require('dns').promises;
 const netIsIP = require('net').isIPv4;
 const store = require('../store');
 const ini = require('../ini');
+const files = require('../files');
 const resources = require('../resources');
 const { LiveTiming, RemoteAdmin } = require('../live');
 const { createProc, readLines, killOrphan } = require('../proc');
@@ -287,6 +288,23 @@ async function joinUrl(address) {
 const joinFile = async address => ['@echo off', 'rem MX Bikes beenden, dann diese Datei starten. Verbindet mit dem Server.',
   `start "" "${(await joinUrl(address)).replace('%20', '%%20')}"`, ''].join('\r\n');
 
+// For the Discord bot: the tracks the server can load, and "Jetzt fahren" (public/app.js): the track moves to the start of the rotation.
+function trackList() {
+  if (!store.get().gameDir) throw new Error('Erst die Spieldateien hochladen');
+  const stock = files.stockTracks(store.get().gameDir).map(t => t.name);
+  const names = [...files.listInstalled(store.paths.modsDir()).tracks.map(t => t.name), ...(stock.length ? stock : files.STOCK_FALLBACK)];
+  const rot = ini.getRotation(ini.readFile(store.paths.configPath()));
+  // with several tracks the server may be on a later one by now: then none counts as the chosen one
+  return { value: rot.length === 1 ? rot[0] : null, options: [...new Set(names)].sort((a, b) => a.localeCompare(b)).map(n => [n, n]) };
+}
+function setTrack(name) { // returns the track that no longer fits into the rotation, or undefined
+  const cfg = ini.readFile(store.paths.configPath());
+  const rot = ini.getRotation(cfg), at = rot.indexOf(name);
+  ini.setRotation(cfg, at < 0 ? [name, ...rot].slice(0, 10) : [...rot.slice(at), ...rot.slice(0, at)]);
+  ini.writeFile(store.paths.configPath(), cfg);
+  return at < 0 ? rot[9] : undefined;
+}
+
 // Config backups: dedicated.ini and the saved profiles (profiles/NAME.ini). Not mods, results or the game folder; panel.json holds the secrets and is never included.
 const profilesDir = () => path.join(store.paths.data, 'profiles');
 const PROFILE_RE = /^profiles\/(?!\.)([\w äöüÄÖÜß.-]{1,60})\.ini$/; // same characters as profile names (mxbikes-routes.js)
@@ -308,5 +326,5 @@ module.exports = {
   start, stop, command, checks, waitReady,
   tunnels, routerPorts, applyPublicPorts, usePlayit, connectHint, joinFile, joinUrl,
   // MX-only, used by mxbikes-routes.js and the connection check
-  password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR, LIVE_PORT, ADMIN_PORT,
+  trackList, setTrack, password, prepareWine, linkDocumentsMods, configureGame, liveState, setBusy, RESULTS_DIR, LIVE_PORT, ADMIN_PORT,
 };

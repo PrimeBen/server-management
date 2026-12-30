@@ -34,7 +34,7 @@ test('Befehle: jedes Spiel hat einen eigenen Befehl mit eigenen Unterbefehlen', 
   assert.deepStrictEqual(cmds.map(c => c.name), ['backup', 'server', 'panel', 'gratis', 'ping', 'mxbikes', 'minecraft', 'assetto']);
   const subs = n => cmds.find(c => c.name === n).options.map(o => o.name);
   assert.deepStrictEqual(subs('minecraft'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'backup', 'whitelist']);
-  assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'session', 'kick', 'nachricht']);
+  assert.deepStrictEqual(subs('mxbikes'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'strecke', 'session', 'kick', 'nachricht']);
   assert.deepStrictEqual(subs('assetto'), ['status', 'start', 'stop', 'restart', 'spieler', 'adresse', 'runden']);
 });
 
@@ -429,6 +429,37 @@ test('/beammp strecke: a list while typing, the pick switches the map and restar
   assert.match((await ask('command', options[2][0])).content, /Small Island.*neu gestartet/);
   await new Promise(r => setImmediate(r));
   assert.deepStrictEqual([value, restarted], [options[2][0], 1]);
+});
+
+test('/mxbikes strecke: lists installed and stock tracks, puts the pick first in the rotation', async t => {
+  const fs = require('fs'), path = require('path'), ini = require('../server/ini'), store = require('../server/store');
+  const mx = require('../server/games/mxbikes');
+  const gameDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mx-strecke-')), before = store.get().gameDir;
+  store.save({ gameDir });
+  t.after(() => { store.save({ gameDir: before }); fs.rmSync(gameDir, { recursive: true, force: true }); });
+  const dir = path.join(store.paths.modsDir(), 'tracks', 'motocross');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'walnut.pkz'), '');
+  const write = tracks => { const c = ini.defaultConfig(); ini.setRotation(c, tracks); ini.writeFile(store.paths.configPath(), c); };
+  const rotation = () => ini.getRotation(ini.readFile(store.paths.configPath()));
+  let running = true, starts = 0;
+  const b = bot.createBot({ games: { mxbikes: { name: 'MX Bikes' } }, config: () => ({ allowedUsers: [U], allowedRoles: [] }), cooldownMs: 0, log: () => {}, sleep: async () => {},
+    status: () => ({ running }), stopGame: async () => { running = false; }, startGame: async () => { running = true; starts++; }, mx: { maps: mx.trackList, setMap: mx.setTrack } });
+  const ask = (type, strecke, user = U) => b.handle({ type, user: { id: user }, roles: [], name: 'mxbikes', sub: 'strecke', options: { strecke } });
+  write(['Maryland']);
+  assert.deepStrictEqual((await ask('autocomplete', 'wal')).choices, [{ name: 'walnut', value: 'walnut' }]);
+  assert.deepStrictEqual((await ask('autocomplete', 'mary')).choices.map(c => c.name), ['Maryland (gewählt)']);
+  assert.match((await ask('command', 'walnut', U2)).content, /nicht/);
+  assert.match((await ask('command', 'Maryland')).content, /schon gewählt/);
+  assert.match((await ask('command', 'walnut')).content, /walnut.*neu gestartet/);
+  await new Promise(r => setImmediate(r));
+  assert.deepStrictEqual([rotation(), starts], [['walnut', 'Maryland'], 1]);
+  running = false;
+  assert.match((await ask('command', 'Maryland')).content, /nächsten Start/); // turns the rotation, nothing is lost
+  assert.deepStrictEqual(rotation(), ['Maryland', 'walnut']);
+  write(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']);
+  assert.match((await ask('command', 'walnut')).content, /j fällt dafür aus der Rotation/);
+  assert.deepStrictEqual(rotation(), ['walnut', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']);
 });
 
 test('Beitritts-Kanal: Assetto shows the HTTP port Content Manager asks for', () => {
